@@ -216,10 +216,7 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     // recorded here too. Only muse hosts are kept, as in the shared recorder.
     let uri_app = app.clone();
     webview.connect_notify(Some("uri"), move |webview, _| {
-        let Some(url) = webview
-            .uri()
-            .and_then(|uri| Url::parse(uri.as_str()).ok())
-        else {
+        let Some(url) = webview.uri().and_then(|uri| Url::parse(uri.as_str()).ok()) else {
             return;
         };
         if !url
