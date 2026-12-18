@@ -10,15 +10,22 @@
 //! forwarder. The callback reports the key but not the modifier state, so the
 //! Ctrl check reads it from Windows.
 
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
+#[cfg(windows)]
+use tauri::WebviewWindow;
+#[cfg(windows)]
 use webview2_com::AcceleratorKeyPressedEventHandler;
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU};
 
 use crate::config::{DEFAULT_ZOOM_FACTOR, MAX_ZOOM_FACTOR, MIN_ZOOM_FACTOR};
-use crate::state::{AppCore, WINDOW_LABEL};
+#[cfg(windows)]
+use crate::state::WINDOW_LABEL;
+use crate::state::AppCore;
 
 /// The steps the tray menu offers and the Ctrl keys walk through, as factors.
 pub const STEPS: [f64; 9] = [0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
@@ -94,6 +101,7 @@ pub fn is_current(current: f64, step: f64) -> bool {
 /// untouched. Alt or AltGr pressed with Ctrl is not a zoom shortcut: on many
 /// layouts AltGr arrives as Ctrl plus Alt, and typing a bracket or an @ must
 /// never change the zoom (B9).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn key_command(virtual_key: u32, ctrl_down: bool, alt_down: bool) -> Option<KeyCommand> {
     if !ctrl_down || alt_down {
         return None;
@@ -147,18 +155,22 @@ pub fn apply(app: &AppHandle, factor: f64, reason: &str) {
 }
 
 /// Reads Ctrl from Windows. The accelerator event carries no modifier state.
+#[cfg(windows)]
 fn ctrl_down() -> bool {
     unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 }
 }
 
 /// Reads Alt from Windows. AltGr is reported as Ctrl plus Alt on Windows
 /// keyboards, and that pair must never change the zoom (B9).
+#[cfg(windows)]
 fn alt_down() -> bool {
     unsafe { GetKeyState(VK_MENU.0 as i32) < 0 }
 }
 
 /// Installs the Ctrl key handler on the controller. Like the other WebView2
 /// hooks this fails soft: a missing callback leaves the tray menu working.
+/// Linux attaches a GTK key controller in `platform/linux.rs` instead.
+#[cfg(windows)]
 pub fn install_keys(window: &WebviewWindow, app: &AppHandle) {
     let handle = app.clone();
     let result = window.with_webview(move |platform| {

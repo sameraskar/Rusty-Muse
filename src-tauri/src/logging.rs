@@ -140,12 +140,32 @@ pub fn log_directory() -> Option<PathBuf> {
 /// A log directory usable before Tauri's paths are up. It is the same per-user
 /// folder setup uses, computed from `LOCALAPPDATA` and the bundle identifier, so
 /// lines written before setup and lines written after it land in one file.
+/// Linux uses the XDG config directory, which is where setup puts config.json
+/// too (app_config_dir).
 pub fn default_log_dir() -> PathBuf {
-    match std::env::var_os("LOCALAPPDATA") {
-        Some(base) => PathBuf::from(base)
-            .join("com.samer.musewrapper")
-            .join("logs"),
-        None => std::env::temp_dir().join("muse-logs"),
+    #[cfg(windows)]
+    {
+        match std::env::var_os("LOCALAPPDATA") {
+            Some(base) => PathBuf::from(base)
+                .join("com.samer.musewrapper")
+                .join("logs"),
+            None => std::env::temp_dir().join("muse-logs"),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|value| !value.is_empty())
+                    .map(|home| PathBuf::from(home).join(".config"))
+            });
+        match base {
+            Some(base) => base.join("com.samer.musewrapper").join("logs"),
+            None => std::env::temp_dir().join("muse-logs"),
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+#![cfg(windows)]
 //! The Windows app identity a toast needs before Windows will show one.
 //!
 //! Windows addresses a toast by AppUserModelID and shows it only when that id

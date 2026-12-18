@@ -99,6 +99,18 @@ pub fn start(app: AppHandle) {
 
 /// Tray: Check for updates. Always answers with a native dialog.
 pub fn check_from_menu(app: &AppHandle) {
+    // Linux beta: no update manifest exists for Linux yet, so the check would
+    // only report the missing platform entry. Say so plainly instead.
+    #[cfg(target_os = "linux")]
+    {
+        log::info!("manual update check skipped: updates are not wired for the Linux beta build");
+        dialogs::tell(
+            "Rusty Muse updates",
+            "Updates are not wired for this Linux beta build yet. Install a new package when one is published.",
+        );
+        return;
+    }
+    #[cfg(windows)]
     if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
         log::info!("a manual update check arrived while one is running");
         dialogs::tell(

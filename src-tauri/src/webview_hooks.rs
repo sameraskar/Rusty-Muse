@@ -1,46 +1,68 @@
-//! WebView2 event handlers installed directly on the CoreWebView2.
+//! WebView event handlers for the shell's own link, offline and download rules.
 //!
-//! The Tauri navigation and download callbacks never fire for some muse.ai
-//! interactions (a github.com click produced no blocked line on 0.1.1, and
-//! blob-URL attachments arrived nameless), so the same jobs are done one layer
-//! down, where WebView2 reports every new window and every download with its
-//! suggested name. The Tauri on_navigation handler stays as a fallback for
-//! in-page navigations only: it logs and blocks, it never opens the browser
-//! itself. The browser is opened from the NewWindowRequested handler, and a
-//! short dedupe window stops the click script and that handler from forwarding
-//! the same click twice. Every step fails soft: an interface that is missing at
-//! runtime only loses the extra behaviour, never the page.
+//! On Windows the jobs are done one layer down, directly on the CoreWebView2,
+//! because the Tauri navigation and download callbacks never fire for some
+//! muse.ai interactions (a github.com click produced no blocked line on 0.1.1,
+//! and blob-URL attachments arrived nameless), so WebView2 reports every new
+//! window and every download with its suggested name there. The Tauri
+//! on_navigation handler stays as a fallback for in-page navigations only: it
+//! logs and blocks, it never opens the browser itself. The browser is opened
+//! from the NewWindowRequested handler, and a short dedupe window stops the
+//! click script and that handler from forwarding the same click twice. Every
+//! step fails soft: an interface that is missing at runtime only loses the
+//! extra behaviour, never the page.
+//!
+//! The decisions themselves (click script, dedupe, scheme check, download name
+//! cleaning, hide notice data) are shared with the Linux WebKitGTK hooks in
+//! `platform/linux.rs`, so both platforms answer a click the same way.
 
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url};
+
+#[cfg(windows)]
+use std::ffi::OsStr;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use tauri::WebviewWindow;
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2DownloadOperation, ICoreWebView2_4, COREWEBVIEW2_DOWNLOAD_STATE,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_WEB_ERROR_STATUS,
 };
+#[cfg(windows)]
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, DownloadStartingEventHandler,
     ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NewWindowRequestedEventHandler,
     ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
 };
+#[cfg(windows)]
 use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
+#[cfg(windows)]
 use windows::Win32::System::Com::CoTaskMemFree;
 
-use crate::dialogs::{self, DownloadAnswer};
+use crate::dialogs;
+use crate::downloads::clean_file_name;
+#[cfg(windows)]
+use crate::dialogs::DownloadAnswer;
+#[cfg(windows)]
 use crate::downloads::{
-    clean_file_name, file_name_from_url, live_target, name_from_content_disposition, release,
-    suggested_name,
+    file_name_from_url, live_target, name_from_content_disposition, release, suggested_name,
 };
 use crate::navigation::origin_label;
+#[cfg(windows)]
 use crate::notify;
-use crate::state::{AppCore, Phase, WINDOW_LABEL};
+use crate::state::{AppCore, Phase};
+#[cfg(windows)]
+use crate::state::WINDOW_LABEL;
+#[cfg(windows)]
 use crate::tray;
 
 /// Two clicks this far apart with the same URI count as one click.
@@ -52,14 +74,15 @@ const DOWNLOAD_NOTICE: Duration = Duration::from_secs(8);
 
 /// Set when the offline page is showing, so a second failed load does not send
 /// the window back to it again and again.
-static OFFLINE_SHOWN: AtomicBool = AtomicBool::new(false);
+pub(crate) static OFFLINE_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Set on the first muse.ai load that completes. A failure before it is a first
 /// load that really failed; a failure after it must never replace a working
 /// chat with the offline page (B5).
-static MUSE_LOADED: AtomicBool = AtomicBool::new(false);
+pub(crate) static MUSE_LOADED: AtomicBool = AtomicBool::new(false);
 
 /// One crash dialog at a time, however many process failure events follow.
+#[cfg(windows)]
 static CRASH_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 
 /// Set when a hidden rebuild creates its window: the first completed load
@@ -68,6 +91,8 @@ static CRASH_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static SUSPEND_ON_FIRST_LOAD: AtomicBool = AtomicBool::new(false);
 
 /// Arms the suspend-on-first-load retry for a hidden rebuild (M4).
+/// Linux has no WebView2 suspend call, so the retry stays Windows only.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn arm_hidden_suspend() {
     SUSPEND_ON_FIRST_LOAD.store(true, Ordering::SeqCst);
 }
@@ -75,6 +100,7 @@ pub fn arm_hidden_suspend() {
 /// Called from every NavigationCompleted. Suspends once after a hidden rebuild
 /// has loaded, and only while the window is still hidden: a summon that landed
 /// during the load must not be frozen (M4).
+#[cfg(windows)]
 fn maybe_suspend_after_load(app: &AppHandle) {
     if !SUSPEND_ON_FIRST_LOAD.swap(false, Ordering::SeqCst) {
         return;
@@ -91,6 +117,7 @@ fn maybe_suspend_after_load(app: &AppHandle) {
 /// The first-load suspend retry runs for a rebuild that landed hidden or
 /// minimized, and only while it is still there: a summon that landed during
 /// the load must not be frozen (M4, P4 in 1.1.5).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn suspend_retry_applies(phase: Phase) -> bool {
     matches!(phase, Phase::HiddenSuspended | Phase::Minimized)
 }
@@ -98,16 +125,19 @@ pub fn suspend_retry_applies(phase: Phase) -> bool {
 /// Set when a renderer failed while the window was hidden or minimized. The
 /// reload question waits for the next summon instead of raising a topmost
 /// dialog over whatever the user is doing (P7, 1.1.5).
+#[cfg(windows)]
 static RELOAD_OWED: AtomicBool = AtomicBool::new(false);
 
 /// The reload dialog is asked straight away only while the window is on
 /// screen (P7, 1.1.5).
+#[cfg(windows)]
 pub fn reload_dialog_now(phase: Phase) -> bool {
     phase == Phase::Visible
 }
 
 /// Called on every summon: asks the reload question a failure out of sight
 /// left owing (P7, 1.1.5).
+#[cfg(windows)]
 pub fn offer_owed_reload(app: &AppHandle) {
     if RELOAD_OWED.swap(false, Ordering::SeqCst) {
         log::info!("asking about the reload that waited for this summon");
@@ -115,6 +145,7 @@ pub fn offer_owed_reload(app: &AppHandle) {
     }
 }
 
+#[cfg(windows)]
 fn offer_reload(app: &AppHandle) {
     if CRASH_DIALOG_OPEN.swap(true, Ordering::SeqCst) {
         log::info!("a crash dialog is already open");
@@ -254,6 +285,7 @@ pub fn open_blocked(app: &AppHandle, url: &Url) {
 }
 
 /// Installs the handlers on every created window, recreations included.
+#[cfg(windows)]
 pub fn install(window: &WebviewWindow, app: &AppHandle, downloads_dir: &Path) {
     // Both flags belong to the page that just went away, not to the process. A
     // rebuild starts a fresh page that has loaded nothing, so it must be allowed
@@ -508,6 +540,7 @@ pub fn install(window: &WebviewWindow, app: &AppHandle, downloads_dir: &Path) {
     }
 }
 
+#[cfg(windows)]
 fn install_click_forwarding(core: &ICoreWebView2) {
     let script: Vec<u16> = click_forward_script()
         .encode_utf16()
@@ -557,6 +590,7 @@ pub(crate) fn read_wide(
     text.filter(|text| !text.is_empty())
 }
 
+#[cfg(windows)]
 fn download_url(operation: Option<&ICoreWebView2DownloadOperation>) -> Option<Url> {
     let operation = operation?;
     read_wide(|uri| unsafe { operation.Uri(uri) })?.parse().ok()
@@ -564,6 +598,7 @@ fn download_url(operation: Option<&ICoreWebView2DownloadOperation>) -> Option<Ur
 
 /// Toasts when the download completes or fails. The Tauri finished event no
 /// longer exists for these downloads, so the state change carries both.
+#[cfg(windows)]
 fn watch_download(
     app: &AppHandle,
     operation: &ICoreWebView2DownloadOperation,
@@ -629,7 +664,13 @@ fn watch_download(
 /// this dialog cannot be refused, so it runs on its own thread, names the file
 /// and offers the folder. Silence when the tray option is off or a dialog is
 /// already up.
-fn offer_download_dialog(app: &AppHandle, name: &str) {
+pub(crate) fn offer_download_dialog(app: &AppHandle, name: &str) {
+    open_downloads_folder_after_dialog(app, name);
+}
+
+/// Shows the download-complete dialog and opens the folder when the answer asks
+/// for it. Shared by the Windows hook path and the Linux download path.
+pub(crate) fn open_downloads_folder_after_dialog(app: &AppHandle, name: &str) {
     let Some(core) = app.try_state::<AppCore>() else {
         return;
     };
@@ -794,6 +835,7 @@ mod tests {
         assert!(!suspend_retry_applies(Phase::Destroyed));
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_reload_dialog_waits_while_the_window_is_out_of_sight() {
         // P7: no topmost dialog over other work while Muse is in the tray.

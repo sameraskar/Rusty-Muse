@@ -12,13 +12,11 @@ use crate::state::{
     rebuild_target, Action, AppCore, Event, Paths, Phase, RebuildTarget, AUTOSTART_ARG, START_URL,
     WINDOW_LABEL,
 };
-use crate::{
-    downloads, hotkeys, logging, navigation, notify, permissions, screenshot, tray, webview_hooks,
-    zoom,
-};
+use crate::{downloads, hotkeys, logging, navigation, notify, tray, zoom};
 
 /// Wry's own default string. Any argument string replaces it, so it is repeated
 /// here whenever a switch of our own is needed.
+#[cfg(windows)]
 const WRYS_DEFAULT_BROWSER_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
@@ -29,13 +27,29 @@ static HOLD_LOGGED: AtomicBool = AtomicBool::new(false);
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let local = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&local)?;
+    // Windows keeps the logs beside the profile in the local data folder.
+    // Linux puts them under the XDG config directory (logging::default_log_dir
+    // names the same folder main() already logged into).
+    #[cfg(windows)]
     let log_dir = local.join("logs");
+    #[cfg(target_os = "linux")]
+    let log_dir = logging::default_log_dir();
+    std::fs::create_dir_all(&log_dir)?;
     // main() has already pointed the logger at the per-user log directory. Init
     // again now that the folder certainly exists; the same folder is used, so
     // the start up lines and the setup lines are one file.
     logging::init(&log_dir);
 
+    // Windows keeps config.json beside the WebView2 profiles. Linux keeps it in
+    // the XDG config directory (usually ~/.config/com.samer.musewrapper).
+    #[cfg(windows)]
     let config_file = local.join("config.json");
+    #[cfg(target_os = "linux")]
+    let config_file = {
+        let config_dir = app.path().app_config_dir()?;
+        std::fs::create_dir_all(&config_dir)?;
+        config_dir.join("config.json")
+    };
     let config = config::load(&config_file);
     if !config_file.exists() {
         if let Err(error) = config::save(&config_file, &config) {
@@ -43,7 +57,15 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let gpu_profile = local.join("webview2-gpu-off");
+    #[cfg(windows)]
+    let profile_gpu_on = local.join("webview2");
+    #[cfg(windows)]
+    let profile_gpu_off = local.join("webview2-gpu-off");
+    #[cfg(target_os = "linux")]
+    let profile_gpu_on = local.join("webkit-profile");
+    #[cfg(target_os = "linux")]
+    let profile_gpu_off = local.join("webkit-profile-gpu-off");
+    let gpu_profile = profile_gpu_off.clone();
     if !config.gpu_acceleration {
         log::info!(
             "gpu acceleration off, separate profile at {}",
@@ -70,8 +92,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     let core = AppCore {
         paths: Paths {
-            profile_gpu_on: local.join("webview2"),
-            profile_gpu_off: local.join("webview2-gpu-off"),
+            profile_gpu_on,
+            profile_gpu_off,
             config_file,
         },
         downloads_dir,
@@ -220,12 +242,19 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
             false
         });
 
+    #[cfg(windows)]
     if !config.gpu_acceleration {
         // Different browser arguments mean a different profile directory, which
         // is why the GPU off switch uses its own folder.
         builder =
             builder.additional_browser_args(&format!("--disable-gpu {WRYS_DEFAULT_BROWSER_ARGS}"));
     }
+
+    // Linux: the permission ask (microphone for dictation) and the download and
+    // process handlers are answered at the builder, before the webview exists.
+    #[cfg(target_os = "linux")]
+    let builder =
+        crate::platform::add_webview_handlers(builder, app.clone(), downloads_dir.clone());
 
     // N2: a rebuild that lands hidden or minimized must not take focus from
     // whatever the user is doing.
@@ -246,11 +275,16 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
 
     let window = builder.build()?;
     log::info!("window built in {} ms", created_at.elapsed().as_millis());
-    permissions::install(&window);
-    webview_hooks::install(&window, app, &downloads_dir);
-    // Before the first paint: a window rebuilt after a destroy comes back at the
-    // zoom the user last chose, not at 100 percent.
-    zoom::install_keys(&window, app);
+    #[cfg(windows)]
+    {
+        permissions::install(&window);
+        webview_hooks::install(&window, app, &downloads_dir);
+        // Before the first paint: a window rebuilt after a destroy comes back
+        // at the zoom the user last chose, not at 100 percent.
+        zoom::install_keys(&window, app);
+    }
+    #[cfg(target_os = "linux")]
+    crate::platform::after_window_built(&window, app);
     zoom::apply(app, config.zoom_factor, "window created");
     // The core exists by the time a window is built, and the phase has to match
     // the window that is really there: a window built during a rebuild is
@@ -260,7 +294,7 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
         // A summon resumes before the window appears, so the page is not shown
         // frozen for the frame or two a resume takes (M3).
         RebuildTarget::Visible => {
-            crate::webview_windows::resume(&window);
+            crate::platform::resume(&window);
             window.show()?;
             // P8, 1.1.5: a crash rebuild of a window that was on screen but not
             // focused comes back without taking focus. A summon clears this.
@@ -278,18 +312,28 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
             window.minimize()?;
             window.show()?;
             // P4, 1.1.5: the same first-load retry as a hidden rebuild.
-            crate::webview_hooks::arm_hidden_suspend();
-            crate::webview_windows::suspend(&window);
+            #[cfg(windows)]
+            {
+                crate::webview_hooks::arm_hidden_suspend();
+                crate::webview_windows::suspend(&window);
+            }
             core.set_phase(Phase::Minimized);
         }
         // The window has to be hidden before TrySuspend is requested, and the
         // hidden clock starts again from now, not from before the rebuild. The
         // first TrySuspend can land while the page is still loading, so the
         // navigation handler suspends again on the first completed load (M4).
+        // The window has to be hidden before TrySuspend is requested, and the
+        // hidden clock starts again from now, not from before the rebuild. The
+        // first TrySuspend can land while the page is still loading, so the
+        // navigation handler suspends again on the first completed load (M4).
         RebuildTarget::Hidden => {
             let _ = window.hide();
-            crate::webview_hooks::arm_hidden_suspend();
-            crate::webview_windows::suspend(&window);
+            #[cfg(windows)]
+            {
+                crate::webview_hooks::arm_hidden_suspend();
+                crate::webview_windows::suspend(&window);
+            }
             core.set_phase(Phase::HiddenSuspended);
             core.rearm_hidden();
         }
@@ -371,6 +415,7 @@ pub fn summon(app: &AppHandle) {
         apply(app, action);
     }
     // P7: a renderer failure out of sight asks its reload question now.
+    #[cfg(windows)]
     crate::webview_hooks::offer_owed_reload(app);
 }
 
@@ -440,12 +485,12 @@ fn apply(app: &AppHandle, action: Action) {
         }
         Action::Resume => {
             if let Some(window) = &window {
-                crate::webview_windows::resume(window);
+                crate::platform::resume(window);
             }
         }
         Action::Suspend => {
             if let Some(window) = &window {
-                crate::webview_windows::suspend(window);
+                crate::platform::suspend(window);
             }
         }
         Action::HideWindow => {
@@ -504,7 +549,7 @@ pub fn destroy_now(app: &AppHandle) {
     }
     save_window_state(app);
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-        crate::webview_windows::suspend(&window);
+        crate::platform::suspend(&window);
     }
     core.begin_destroy();
     destroy_window(app);
@@ -591,7 +636,7 @@ fn recreate_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        crate::webview_windows::resume(&window);
+        crate::platform::resume(&window);
         return;
     }
     let handle = app.clone();
@@ -609,7 +654,7 @@ fn recreate_window(app: &AppHandle) {
 }
 
 pub fn screenshot_to_clipboard(app: &AppHandle) {
-    match screenshot::capture_primary_to_clipboard() {
+    match crate::platform::capture_screenshot_to_clipboard() {
         Ok(()) => {
             log::info!("screenshot copied to the clipboard");
             notify::toast(
@@ -799,9 +844,9 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
 
 /// Windows is logging off, restarting or shutting down. Hiding to the tray then
 /// would make the shutdown wait on us, so the exit is allowed through (B21).
+/// On Linux there is no equivalent global flag to read, so this is false.
 fn system_is_shutting_down() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
-    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    crate::platform::system_is_shutting_down()
 }
 
 /// The exit rule as a pure function, so the two reasons to let Windows have its

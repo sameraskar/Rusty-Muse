@@ -1,33 +1,73 @@
 //! Toasts for the shell's own messages.
 //!
-//! Not through the notification plugin: on Windows its backend runs the real
+//! Windows: not through the notification plugin. Its backend runs the real
 //! WinRT call on a background task and throws the result away, so every
 //! failure looked like a success. That is how 1.1.0 logged "notification
 //! shown" on SAM_11 for a toast that never appeared. notify-rust is the same
 //! call the plugin made, minus the discarded result, so the log now carries
 //! the real outcome: accepted by Windows, or failed with the error and its
 //! HRESULT.
+//!
+//! Linux: notify-rust talks to the desktop notification service over
+//! org.freedesktop.Notifications. There is no AppUserModelID and no Windows
+//! toast code on this path.
 
 use tauri::AppHandle;
 
-/// One Windows toast, off the caller's thread. Windows accepting the toast is
-/// not proof it is on screen, so the line says accepted, never shown.
-pub fn toast(app: &AppHandle, title: &str, body: &str) {
-    let app_id = app.config().identifier.clone();
-    let title = title.to_string();
-    let body = body.to_string();
-    std::thread::spawn(move || {
-        let mut notification = notify_rust::Notification::new();
-        notification.app_id(&app_id);
-        notification.summary(&title);
-        notification.body(&body);
-        match notification.show() {
-            Ok(_) => log::info!(
-                "notification attempt: accepted by Windows, app id {app_id}, title {title}"
-            ),
-            Err(error) => {
-                log::warn!("notification attempt failed: app id {app_id}, title {title}: {error}")
+#[cfg(windows)]
+mod windows_impl {
+    use tauri::AppHandle;
+
+    /// One Windows toast, off the caller's thread. Windows accepting the toast
+    /// is not proof it is on screen, so the line says accepted, never shown.
+    pub fn toast(app: &AppHandle, title: &str, body: &str) {
+        let app_id = app.config().identifier.clone();
+        let title = title.to_string();
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            let mut notification = notify_rust::Notification::new();
+            notification.app_id(&app_id);
+            notification.summary(&title);
+            notification.body(&body);
+            match notification.show() {
+                Ok(_) => log::info!(
+                    "notification attempt: accepted by Windows, app id {app_id}, title {title}"
+                ),
+                Err(error) => log::warn!(
+                    "notification attempt failed: app id {app_id}, title {title}: {error}"
+                ),
             }
-        }
-    });
+        });
+    }
 }
+
+#[cfg(target_os = "linux")]
+mod linux_impl {
+    use tauri::AppHandle;
+
+    /// One desktop notification, off the caller's thread. Whether it is on
+    /// screen depends on the desktop environment's notification daemon, so the
+    /// log says submitted, never shown. There is no AppUserModelID here: the
+    /// daemon matches the notification to the app by name and desktop entry.
+    pub fn toast(_app: &AppHandle, title: &str, body: &str) {
+        let title = title.to_string();
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            let mut notification = notify_rust::Notification::new();
+            notification.summary(&title);
+            notification.body(&body);
+            notification.urgency(notify_rust::Urgency::Normal);
+            match notification.show() {
+                Ok(_) => log::info!(
+                    "notification attempt: submitted to the notification service, title {title}"
+                ),
+                Err(error) => log::warn!("notification attempt failed: title {title}: {error}"),
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
+pub use windows_impl::toast;
+#[cfg(target_os = "linux")]
+pub use linux_impl::toast;

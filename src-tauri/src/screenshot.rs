@@ -1,3 +1,8 @@
+//! Screenshot to the clipboard. Windows capture; the Linux twin lives in
+//! `platform/linux.rs`.
+
+#![cfg(windows)]
+
 use windows::Win32::Foundation::{HANDLE, HGLOBAL};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,

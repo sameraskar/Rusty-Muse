@@ -1,5 +1,6 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+#[cfg(windows)]
 mod app_identity;
 mod config;
 mod dialogs;
@@ -9,12 +10,15 @@ mod logging;
 mod navigation;
 mod notify;
 mod permissions;
+mod platform;
 mod report;
+#[cfg(windows)]
 mod screenshot;
 mod state;
 mod tray;
 mod updater;
 mod webview_hooks;
+#[cfg(windows)]
 mod webview_windows;
 mod windowing;
 mod zoom;
@@ -47,9 +51,13 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
+            #[cfg(windows)]
             app_identity::install(app.handle());
             windowing::setup(app.handle())?;
+            #[cfg(windows)]
             updater::start(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            log::info!("updates are not wired for the Linux beta build, continuing without them");
             Ok(())
         })
         .on_window_event(|window, event| {

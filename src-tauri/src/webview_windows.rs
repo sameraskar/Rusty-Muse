@@ -1,3 +1,8 @@
+//! WebView2 suspend and resume calls (TrySuspend and friends). Linux has no
+//! equivalent, so the window hide alone does the job there.
+
+#![cfg(windows)]
+
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,

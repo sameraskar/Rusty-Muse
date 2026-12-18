@@ -38,14 +38,23 @@ pub fn is_allowed(url: &Url) -> bool {
 }
 
 /// The local page shown when muse.ai cannot load at all. Served by Tauri's asset
-/// protocol on Windows, which is http rather than https by default.
+/// protocol on Windows, which is http rather than https by default. On Linux
+/// Tauri serves the same file from the tauri scheme.
+#[cfg(windows)]
 pub const OFFLINE_PAGE: &str = "http://tauri.localhost/offline.html";
+#[cfg(target_os = "linux")]
+pub const OFFLINE_PAGE: &str = "tauri://localhost/offline.html";
 
 /// The app's own pages are the one exception to the host allowlist: the offline
-/// page is served from tauri.localhost by the asset protocol, and the allowlist
-/// blocked it (B4).
+/// page is served from the asset protocol, and the allowlist blocked it (B4).
 pub fn is_own_page(url: &Url) -> bool {
-    url.as_str() == OFFLINE_PAGE
+    if url.as_str() == OFFLINE_PAGE {
+        return true;
+    }
+    // Linux serves local assets from tauri://localhost; accept both spellings
+    // so the offline page stays reachable whichever scheme the runtime uses.
+    let host = url.host_str().unwrap_or("");
+    host == "tauri.localhost" && url.path() == "/offline.html"
 }
 
 /// Whether a new window request is answered outside the app, in the default
