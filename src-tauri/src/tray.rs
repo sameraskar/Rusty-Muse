@@ -14,6 +14,19 @@ const TRAY_ID: &str = "muse-tray";
 /// The tooltip Rusty Muse carries when it has nothing to say.
 pub const DEFAULT_TOOLTIP: &str = "Rusty Muse";
 
+#[cfg(windows)]
+const START_WITH_LABEL: &str = "Start with Windows";
+#[cfg(target_os = "linux")]
+const START_WITH_LABEL: &str = "Start with desktop";
+#[cfg(windows)]
+const START_WITH_REFUSED: &str = "Rusty Muse start with Windows";
+#[cfg(target_os = "linux")]
+const START_WITH_REFUSED: &str = "Rusty Muse start with desktop";
+#[cfg(windows)]
+const START_WITH_REFUSED_DETAIL: &str = "Windows refused the change";
+#[cfg(target_os = "linux")]
+const START_WITH_REFUSED_DETAIL: &str = "The desktop session refused the change";
+
 pub struct TrayHandles {
     pub destroy_enabled: Mutex<CheckMenuItem<Wry>>,
     /// Greyed out while destroy is disabled.
@@ -47,7 +60,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let start_with_windows = CheckMenuItem::with_id(
         app,
         "start-with-windows",
-        "Start with Windows",
+        START_WITH_LABEL,
         true,
         config.start_with_windows,
         None::<&str>,
@@ -264,8 +277,8 @@ fn on_menu(app: &AppHandle, id: &str) {
                     }
                     crate::notify::toast(
                         app,
-                        "Rusty Muse start with Windows",
-                        &format!("Windows refused the change: {error}"),
+                        START_WITH_REFUSED,
+                        &format!("{START_WITH_REFUSED_DETAIL}: {error}"),
                     );
                 }
             }

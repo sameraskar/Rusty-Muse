@@ -12,8 +12,6 @@
 //! org.freedesktop.Notifications. There is no AppUserModelID and no Windows
 //! toast code on this path.
 
-use tauri::AppHandle;
-
 #[cfg(windows)]
 mod windows_impl {
     use tauri::AppHandle;

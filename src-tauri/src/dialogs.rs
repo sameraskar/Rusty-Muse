@@ -344,6 +344,8 @@ pub use windows_impl::{
 
 #[cfg(target_os = "linux")]
 mod linux_impl {
+    #![allow(dead_code)]
+
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
@@ -388,9 +390,9 @@ mod linux_impl {
         dialog.set_modal(true);
         dialog.set_resizable(false);
         for (label, id) in buttons {
-            dialog.add_button(*label, gtk::ResponseType::Other(*id));
+            dialog.add_button(*label, gtk::ResponseType::Other((*id) as u16));
         }
-        dialog.set_default_response(gtk::ResponseType::Other(default));
+        dialog.set_default_response(gtk::ResponseType::Other(default as u16));
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
         content.set_border_width(18);
@@ -462,7 +464,7 @@ mod linux_impl {
     }
 
     fn other(id: i32) -> gtk::ResponseType {
-        gtk::ResponseType::Other(id)
+        gtk::ResponseType::Other(id as u16)
     }
 
     /// Update now, Later, or read the release notes. Closing the dialog counts
@@ -572,6 +574,4 @@ mod linux_impl {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux_impl::{
-    ask_install_update, ask_reload, ask_retry, checking, download_complete, tell,
-};
+pub use linux_impl::{ask_install_update, ask_retry, checking, download_complete, tell};

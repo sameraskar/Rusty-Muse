@@ -10,6 +10,8 @@
 //! refused. A tampered manifest can only point at a file signed with that key,
 //! which may be an older release.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
@@ -99,6 +101,7 @@ pub fn start(app: AppHandle) {
 
 /// Tray: Check for updates. Always answers with a native dialog.
 pub fn check_from_menu(app: &AppHandle) {
+    let _ = app;
     // Linux beta: no update manifest exists for Linux yet, so the check would
     // only report the missing platform entry. Say so plainly instead.
     #[cfg(target_os = "linux")]
@@ -108,18 +111,19 @@ pub fn check_from_menu(app: &AppHandle) {
             "Rusty Muse updates",
             "Updates are not wired for this Linux beta build yet. Install a new package when one is published.",
         );
-        return;
     }
     #[cfg(windows)]
-    if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
-        log::info!("a manual update check arrived while one is running");
-        dialogs::tell(
-            "Rusty Muse updates",
-            "Rusty Muse is already checking for updates. The answer arrives on its own.",
-        );
-        return;
+    {
+        if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+            log::info!("a manual update check arrived while one is running");
+            dialogs::tell(
+                "Rusty Muse updates",
+                "Rusty Muse is already checking for updates. The answer arrives on its own.",
+            );
+            return;
+        }
+        check_manually(app.clone());
     }
-    check_manually(app.clone());
 }
 
 /// True when an automatic check is allowed and the last one is old enough.

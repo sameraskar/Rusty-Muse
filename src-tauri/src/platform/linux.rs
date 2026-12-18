@@ -12,11 +12,11 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use gtk::glib::object::{Cast, IsA};
+use gtk::glib::object::{Cast, IsA, ObjectExt};
 use gtk::prelude::*;
 use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder};
-use webkit2gtk::prelude::*;
+use webkit2gtk::{PermissionRequestExt, WebViewExt};
 
 use crate::state::AppCore;
 
@@ -50,11 +50,11 @@ pub fn on_main<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
 /// so they are wired here, before the webview exists. The decisions are the
 /// shared ones the Windows hooks use: the same name cleaning, the same free
 /// name reservation, the same external link opener and scheme check.
-pub fn add_webview_handlers(
-    mut builder: WebviewWindowBuilder<tauri::Wry>,
+pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
+    mut builder: WebviewWindowBuilder<'_, tauri::Wry, M>,
     app: AppHandle<tauri::Wry>,
     downloads_dir: PathBuf,
-) -> WebviewWindowBuilder<tauri::Wry> {
+) -> WebviewWindowBuilder<'_, tauri::Wry, M> {
     builder = builder.on_download(move |_webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
             let file_name = crate::webview_hooks::cleaned_or_default(
@@ -180,13 +180,13 @@ fn attach_webview_signals(window: &WebviewWindow, app: &AppHandle) {
 }
 
 /// Walks the widget tree for the WebView widget.
-fn find_webview(widget: &impl IsA<gtk::Widget>) -> Option<webkit2gtk::WebView> {
-    if let Ok(webview) = widget.clone().downcast::<webkit2gtk::WebView>() {
-        return Some(webview);
-    }
-    if let Ok(container) = widget.clone().downcast::<gtk::Container>() {
-        for child in container.children() {
-            if let Some(found) = find_webview(&child) {
+fn find_webview<C: IsA<gtk::Container>>(container: &C) -> Option<webkit2gtk::WebView> {
+    for child in container.children() {
+        if let Ok(webview) = child.clone().downcast::<webkit2gtk::WebView>() {
+            return Some(webview);
+        }
+        if let Ok(inner) = child.clone().downcast::<gtk::Container>() {
+            if let Some(found) = find_webview(&inner) {
                 return Some(found);
             }
         }
@@ -213,8 +213,8 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     webview.connect_permission_request(|webview, request| {
         let on_muse = webview
             .uri()
-            .and_then(|uri| Url::parse(&uri).ok())
-            .and_then(|url| url.host_str().map(str::to_string))
+            .and_then(|uri| Url::parse(uri.as_str()).ok())
+            .and_then(|url| url.host_str().map(|host| host.to_string()))
             .is_some_and(|host| crate::navigation::is_muse_host(&host));
         let is_device = request.is::<webkit2gtk::DeviceInfoPermissionRequest>();
         if is_device && on_muse {
