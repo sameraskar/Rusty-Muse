@@ -67,7 +67,7 @@ mod linux_impl {
     }
 }
 
-#[cfg(windows)]
-pub use windows_impl::toast;
 #[cfg(target_os = "linux")]
 pub use linux_impl::toast;
+#[cfg(windows)]
+pub use windows_impl::toast;

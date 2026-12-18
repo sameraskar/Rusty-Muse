@@ -10,9 +10,9 @@
 //! forwarder. The callback reports the key but not the modifier state, so the
 //! Ctrl check reads it from Windows.
 
-use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use tauri::WebviewWindow;
+use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use webview2_com::AcceleratorKeyPressedEventHandler;
 #[cfg(windows)]
@@ -23,9 +23,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU};
 
 use crate::config::{DEFAULT_ZOOM_FACTOR, MAX_ZOOM_FACTOR, MIN_ZOOM_FACTOR};
+use crate::state::AppCore;
 #[cfg(windows)]
 use crate::state::WINDOW_LABEL;
-use crate::state::AppCore;
 
 /// The steps the tray menu offers and the Ctrl keys walk through, as factors.
 pub const STEPS: [f64; 9] = [0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];

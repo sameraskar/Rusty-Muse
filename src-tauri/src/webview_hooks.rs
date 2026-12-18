@@ -49,9 +49,9 @@ use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
 use windows::Win32::System::Com::CoTaskMemFree;
 
 use crate::dialogs;
-use crate::downloads::clean_file_name;
 #[cfg(windows)]
 use crate::dialogs::DownloadAnswer;
+use crate::downloads::clean_file_name;
 #[cfg(windows)]
 use crate::downloads::{
     file_name_from_url, live_target, name_from_content_disposition, release, suggested_name,
@@ -59,9 +59,9 @@ use crate::downloads::{
 use crate::navigation::origin_label;
 #[cfg(windows)]
 use crate::notify;
-use crate::state::{AppCore, Phase};
 #[cfg(windows)]
 use crate::state::WINDOW_LABEL;
+use crate::state::{AppCore, Phase};
 #[cfg(windows)]
 use crate::tray;
 

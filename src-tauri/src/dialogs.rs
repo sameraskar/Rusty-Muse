@@ -306,8 +306,7 @@ mod windows_impl {
             Ok(()) => download_answer(pressed),
             Err(error) => {
                 log::warn!("the download dialog could not be shown: {error}");
-                let question =
-                    format!("{file_name} has finished downloading.\n\nOpen the folder?");
+                let question = format!("{file_name} has finished downloading.\n\nOpen the folder?");
                 if ask("Rusty Muse", &question, MB_YESNO | MB_ICONINFORMATION) == IDYES {
                     DownloadAnswer::OpenFolder
                 } else {
@@ -377,7 +376,13 @@ mod linux_impl {
     /// buttons. Each button answers with its own id so closing the window or
     /// pressing Esc (which answers with a GTK standard value) is easy to tell
     /// apart from a real choice.
-    fn build(title: &str, heading: &str, body: &str, buttons: &[(&str, i32)], default: i32) -> gtk::Dialog {
+    fn build(
+        title: &str,
+        heading: &str,
+        body: &str,
+        buttons: &[(&str, i32)],
+        default: i32,
+    ) -> gtk::Dialog {
         let dialog = gtk::Dialog::new();
         dialog.set_title(title);
         dialog.set_modal(true);
@@ -470,11 +475,7 @@ mod linux_impl {
                 "Rusty Muse update",
                 &heading,
                 &body,
-                &[
-                    ("Update now", 1),
-                    ("Later", 2),
-                    ("View release notes", 3),
-                ],
+                &[("Update now", 1), ("Later", 2), ("View release notes", 3)],
                 1,
             );
             match run(dialog, None) {

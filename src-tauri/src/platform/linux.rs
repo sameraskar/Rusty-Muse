@@ -57,8 +57,9 @@ pub fn add_webview_handlers(
 ) -> WebviewWindowBuilder<tauri::Wry> {
     builder = builder.on_download(move |_webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
-            let file_name =
-                crate::webview_hooks::cleaned_or_default(&crate::downloads::file_name_from_url(&url));
+            let file_name = crate::webview_hooks::cleaned_or_default(
+                &crate::downloads::file_name_from_url(&url),
+            );
             let target = crate::downloads::live_target(&downloads_dir, &file_name);
             log::info!("download requested: {url} -> {}", target.display());
             crate::downloads::download_started();
