@@ -221,7 +221,7 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
         };
         if !url
             .host_str()
-            .is_some_and(|host| crate::navigation::is_muse_host(host))
+            .is_some_and(crate::navigation::is_muse_host)
         {
             return;
         }
