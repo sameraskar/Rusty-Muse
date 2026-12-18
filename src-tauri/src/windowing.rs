@@ -14,7 +14,7 @@ use crate::state::{
 };
 use crate::{downloads, hotkeys, logging, navigation, notify, tray, zoom};
 #[cfg(windows)]
-use crate::{permissions, webview_hooks};
+use crate::permissions;
 
 /// Wry's own default string. Any argument string replaces it, so it is repeated
 /// here whenever a switch of our own is needed.
@@ -255,8 +255,10 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
     // Linux: the permission ask (microphone for dictation) and the download and
     // process handlers are answered at the builder, before the webview exists.
     #[cfg(target_os = "linux")]
-    let builder =
-        crate::platform::add_webview_handlers(builder, app.clone(), downloads_dir.clone());
+    {
+        builder =
+            crate::platform::add_webview_handlers(builder, app.clone(), downloads_dir.clone());
+    }
 
     // N2: a rebuild that lands hidden or minimized must not take focus from
     // whatever the user is doing.
@@ -280,10 +282,10 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
     #[cfg(windows)]
     {
         permissions::install(&window);
-        webview_hooks::install(&window, app, &downloads_dir);
+        crate::platform::install_webview_hooks(&window, app, &downloads_dir);
         // Before the first paint: a window rebuilt after a destroy comes back
         // at the zoom the user last chose, not at 100 percent.
-        zoom::install_keys(&window, app);
+        crate::platform::install_zoom_keys(&window, app);
     }
     #[cfg(target_os = "linux")]
     crate::platform::after_window_built(&window, app);

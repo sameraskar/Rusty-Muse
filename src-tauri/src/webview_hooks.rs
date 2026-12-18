@@ -49,7 +49,6 @@ use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
 use windows::Win32::System::Com::CoTaskMemFree;
 
 use crate::dialogs;
-#[cfg(windows)]
 use crate::dialogs::DownloadAnswer;
 use crate::downloads::clean_file_name;
 #[cfg(windows)]
@@ -577,6 +576,7 @@ fn install_click_forwarding(core: &ICoreWebView2) {
 /// Reads a WebView2 owned wide string and frees it. Every `PWSTR` the API hands
 /// back is allocated with `CoTaskMemAlloc`; reading it without freeing leaks
 /// once per event, and these events fire for every download and new window.
+#[cfg(windows)]
 pub(crate) fn read_wide(
     get: impl FnOnce(&mut PWSTR) -> windows::core::Result<()>,
 ) -> Option<String> {

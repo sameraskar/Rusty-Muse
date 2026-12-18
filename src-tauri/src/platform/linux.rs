@@ -55,6 +55,7 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
     app: AppHandle<tauri::Wry>,
     downloads_dir: PathBuf,
 ) -> WebviewWindowBuilder<'_, tauri::Wry, M> {
+    let download_app = app.clone();
     builder = builder.on_download(move |_webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
             let file_name = crate::webview_hooks::cleaned_or_default(
@@ -78,17 +79,19 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| "download".to_string());
                 log::info!("download finished: {name}");
-                report_download_done(&app, &name);
+                report_download_done(&download_app, &name);
             } else {
                 let name = path
                     .as_ref()
                     .map(|path| path.display().to_string())
                     .unwrap_or_else(|| url.to_string());
                 log::warn!("download failed: {name}");
-                crate::notify::toast(&app, "Download failed", &name);
+                crate::notify::toast(&download_app, "Download failed", &name);
             }
             true
         }
+        // A variant added by a later Tauri keeps the default allow.
+        _ => true,
     });
 
     // A new window request is an external page by definition: the allowlist
