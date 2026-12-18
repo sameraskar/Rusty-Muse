@@ -2,6 +2,46 @@
 
 All user facing changes to Rusty Muse. Versions match the installer version.
 
+## [Unreleased beta] - Linux beta on the beta branch
+
+No version bump, no tag, no release and no update manifest change; Windows
+stable users see no update from this work. Windows behaviour is unchanged.
+
+- One source compiles for Windows and Linux from the `beta` branch. Tauri v2
+  on Linux uses WebKitGTK with target gated `gtk` and `webkit2gtk`
+  dependencies; Windows keeps its WebView2 code path behind `cfg(windows)` and
+  the same shared logic.
+- Linux build: window, single instance, tray icon and menu with the same
+  items and **Enable destroy** semantics, close to tray, config and logs under
+  `~/.config/com.samer.musewrapper/` with the same keys and defaults as
+  Windows, WebKit profiles under `~/.local/share/com.samer.musewrapper/`.
+- Linux links: navigation allowlist, partner links through the system opener
+  to the default browser, sign-in stays in the app.
+- Linux downloads save to `~/Downloads` without silent overwrite and notify
+  through the desktop notification service.
+- Linux microphone permission for muse.ai hosts, GTK file picker attach,
+  drag and drop attach.
+- Linux hotkeys on X11 (`Ctrl+Alt+M`, `Ctrl+Alt+S`, and the page zoom keys
+  `Ctrl+=`, `Ctrl+-`, `Ctrl+0`);
+  Wayland compositors block global shortcuts, so the app logs it and keeps
+  running without crashing.
+- Linux screenshot to the clipboard on X11; Wayland degrades with a logged
+  reason.
+- Linux autostart off by default; ticking **Start with desktop** writes an
+  XDG autostart entry in `~/.config/autostart/`.
+- Linux hide keeps the chat, draft and attachment while the tray is resident
+  with **Enable destroy** off; with it ticked the hidden threshold destroys the
+  WebKit view to the small shell and summoning restores the last page. No
+  Linux memory numbers are claimed until a tester measures them.
+- Linux updates are not wired in beta: the manual check shows a plain notice
+  and the automatic check does nothing.
+- Packaging: `.deb` (dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
+  `libayatana-appindicator3-1`, `librsvg2-2`) and `.AppImage`, with a custom
+  desktop entry named Rusty Muse and generated icons. The CI workflow runs
+  `windows-latest` and `ubuntu-latest`: format, clippy with warnings denied,
+  locked tests and locked builds; artifacts carry the short commit hash.
+- Docs: README Linux beta section, TESTING-LINUX.md tester checklist.
+
 ## [1.1.6] - Rusty Muse
 
 Muse is now Rusty Muse. The new name shows in the window title, the tray

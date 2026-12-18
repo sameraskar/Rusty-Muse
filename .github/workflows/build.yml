@@ -117,6 +117,24 @@ jobs:
       - name: Build the deb and AppImage packages
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
 
+      - name: Install the deb and check every shared library resolves
+        run: |
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          dpkg-deb -I "$deb"
+          sudo apt-get install -y "$PWD/$deb"
+          pkg=$(dpkg-deb -f "$deb" Package)
+          echo "package: $pkg"
+          dpkg -L "$pkg"
+          test -n "$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')"
+          missing=0
+          for f in $(dpkg -L "$pkg" | grep -E '^/usr/(bin|lib)/'); do
+            if [ -f "$f" ] && file "$f" | grep -q ELF; then
+              echo "checking $f"
+              if ldd "$f" | grep -F "not found"; then missing=1; fi
+            fi
+          done
+          test "$missing" -eq 0
+
       - name: Read the version and short commit
         id: version
         run: |

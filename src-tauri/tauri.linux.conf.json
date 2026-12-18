@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "category": "Utility",
+    "shortDescription": "Unofficial desktop wrapper for muse.ai",
+    "longDescription": "Rusty Muse is an unofficial open source desktop wrapper for muse.ai on Linux. It is not made by, endorsed by or connected to muse.ai or Meta. It opens muse.ai in the system WebKitGTK webview inside a small Rust shell, keeps the same config keys, defaults and Enable destroy behaviour as the Windows build, and sends partner links to your default browser.",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1",
+          "librsvg2-2"
+        ],
+        "section": "utils",
+        "desktopTemplate": "linux/rusty-muse.desktop"
+      }
+    }
+  }
+}

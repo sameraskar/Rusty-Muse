@@ -1,0 +1,228 @@
+# Testing Rusty Muse on Linux (beta)
+
+This checklist is for a volunteer with a real Linux desktop. Rusty Muse on
+Linux is a beta: the GitHub Actions ubuntu job proves that the same source
+compiles, passes clippy with warnings denied, passes the unit tests and
+packages a `.deb` and an `.AppImage`. Nothing below has been through a real
+Linux desktop session yet. Your results are the first evidence it works.
+
+Rusty Muse is an unofficial open source wrapper for
+[muse.ai](https://muse.ai). It is not made by, endorsed by or affiliated with
+muse.ai or Meta.
+
+## What you need
+
+- A Debian, Ubuntu or Linux Mint machine (for the `.deb`) and, if you can, a
+  second distribution such as Fedora or Arch (for the AppImage).
+- Both beta artifacts from the same green Actions run on the `beta` branch:
+  `muse-beta-linux-x64-deb-1.1.6-<short>` and
+  `muse-beta-linux-x64-appimage-1.1.6-<short>` (the artifact names carry the
+  short commit hash).
+- Note your distribution, version, desktop environment and session type:
+  `echo $XDG_SESSION_TYPE` prints `x11` or `wayland`.
+- Run the X11 steps and the Wayland steps separately where a session type is
+  named. Where a step cannot work on Wayland, this document says so: mark it
+  as a documented limit, not a failure, and check that the app did not crash
+  and logged the reason.
+
+## Install
+
+### The .deb
+
+1. Install it:
+   `sudo apt install ./muse-beta-linux-x64-deb-1.1.6-<short>.deb`
+   (the artifact is a zip containing the `.deb`; unzip it first).
+2. The package must install with no missing dependency prompt on a fresh
+   Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
+   `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
+3. Start **Rusty Muse** from your applications menu. On GNOME, check the
+   launcher shows the name Rusty Muse and the app icon, not a generic gear.
+4. `dpkg -L <package>` should list the desktop entry under
+   `/usr/share/applications/` and icons under `/usr/share/icons/`.
+
+### The AppImage
+
+1. Unzip the artifact `muse-beta-linux-x64-appimage-1.1.6-<short>` and
+   `chmod +x` the `.AppImage` inside it.
+2. Run the `.AppImage` file.
+   If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
+   later) or run it with `--appimage-extract-and-run`.
+3. The same window and tray icon appear as with the `.deb`.
+
+## Checklist
+
+Write Pass, Fail or Limit in the result column, with a note where something
+differs. Do not edit the steps to make them pass; a fail is useful.
+
+### 1. First start and sign-in
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
+| Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
+
+### 2. Persistence
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Quit from the tray and start again | Still signed in, last chat restored | |
+| Check `~/.config/com.samer.musewrapper/config.json` | File exists with the same keys and defaults as Windows (see README) | |
+| Check `~/.local/share/com.samer.musewrapper/webkit-profile` | Profile folder exists and is reused on restart | |
+| Check `~/.config/com.samer.musewrapper/logs/muse.log` | Lifecycle lines only, no page content, no full URLs | |
+| Change zoom (`Ctrl+=`), quit, restart | Zoom is kept | |
+
+### 3. Tray and close to tray
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Check for updates, Download complete dialog, Check for updates automatically, Zoom, Save log for support, Open Downloads folder, Destroy now, Quit Rusty Muse | |
+| Close the window with X | App keeps running, stays in the tray | |
+| Left click the tray icon while hidden | Window comes back | |
+| Left click the tray icon while visible and focused | Window hides to the tray | |
+| On GNOME without the AppIndicator extension | The app still runs with a window; note this as a desktop limit and say which extension, if any, you enabled | |
+
+### 4. Hotkeys
+
+Run on X11 first, then on Wayland.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| X11: `Ctrl+Alt+M` | Hides and shows the window | |
+| X11: `Ctrl+Alt+S` | Primary screen goes to the clipboard, window comes forward, paste with `Ctrl+V` shows it | |
+| Wayland: start the app | No crash. The log records that hotkey registration was unavailable and the app keeps running with tray and window | |
+| Both: zoom keys `Ctrl+=`, `Ctrl+-`, `Ctrl+0` with the window focused | Page zoom steps and resets | |
+
+### 5. Dictation, attach, drag and drop
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Use dictation on muse.ai | Microphone permission is granted for muse.ai, dictation records | |
+| Attach a file with the site's file picker | Native file picker opens, chosen file attaches | |
+| Drag a file from the file manager onto the window | File attaches | |
+
+### 6. Screenshot to clipboard
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| X11: `Ctrl+Alt+S` | Screenshot reaches the clipboard and pastes into an image tool | |
+| Wayland: `Ctrl+Alt+S` | Graceful failure: no crash, log names the Wayland restriction, app keeps running. Documented limit | |
+
+### 7. Downloads
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Download a file from muse.ai | Saved to `~/Downloads` with its real name | |
+| Download the same file again | Saved as a numbered copy, nothing overwritten | |
+| Wait for the finish | Desktop notification appears (needs a running notification daemon) | |
+
+### 8. Partner links and external links
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Click a plain external link in a chat | Opens in the default browser, chat and draft untouched | |
+| Open a facebook.com, meta.com or instagram.com page link from a chat | Opens in the default browser, chat and draft untouched | |
+| Sign-in flow navigation | Stays inside the app window | |
+| Open a muse.ai link inside a chat | Stays inside the app | |
+
+### 9. Enable destroy, off and on
+
+**Enable destroy** is off by default, for new installs and upgraders, the
+same as Windows.
+
+Off:
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Fresh config or default start, tray **Enable destroy** | Unchecked, **Destroy now** greyed out | |
+| Type a draft and attach a file, hide to tray with `Ctrl+Alt+M` | Draft and attachment survive while the tray icon is resident, even after the hidden threshold | |
+| Summon with `Ctrl+Alt+M` | Same page, draft and attachment still there | |
+
+On:
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Tick **Enable destroy** in the tray | Setting saved as `destroy_enabled: true` in the config | |
+| Hide to tray and wait past the hidden threshold (set `hidden_threshold_minutes` to 1 to shorten the wait) | WebView is destroyed, small Rust shell and tray icon remain | |
+| **Destroy now** while hidden | Destroys immediately | |
+| Summon with `Ctrl+Alt+M` | Last chat reloads, signed in; draft is gone (expected) | |
+| Untick and restart | Destroy stays off, **Destroy now** greyed again | |
+
+### 10. Autostart
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Fresh start | No entry in `~/.config/autostart/`; autostart off by default | |
+| Tick **Start with desktop** in the tray | Entry appears in `~/.config/autostart/` | |
+| Log out and back in | App starts hidden in the tray | |
+| Untick | Entry removed | |
+
+### 11. Memory figures to measure
+
+Rusty Muse makes no memory claims for Linux until these are measured on real
+hardware. Please fill in what your system reports. Use `ps` or your desktop
+monitor. Report `RSS` and `PSS` if you can (`smem` or
+`/proc/<pid>/smaps_rollup`); say which tool you used.
+
+| State | How to reach it | Your measurement |
+| --- | --- | --- |
+| Visible, resting, one chat loaded | Fresh start, 2 minutes idle | RSS: PSS: processes: |
+| Hidden in tray, Enable destroy off | `Ctrl+Alt+M`, wait 2 minutes | RSS: PSS: CPU: processes: |
+| Destroyed shell, Enable destroy on | Tick Enable destroy, set threshold to 1 minute, hide, wait 2 minutes | RSS: processes: |
+| Summon from destroyed | `Ctrl+Alt+M` after threshold, count seconds until chat is visible | seconds: |
+| AppImage size on disk | `ls -l` the AppImage | bytes: |
+| Installed deb size | `dpkg-query -s <package>` Installed-Size | KB: |
+
+### 12. Crash rebuild and single instance
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| Start the app a second time | The existing window comes forward, no second instance | |
+| Kill the WebKit web process while the window is visible (`pkill -f WebKitWebProcess`) | Window rebuilds on the last chat | |
+| Hide to tray, kill the web process | Rebuilds without stealing focus; summon shows the last chat | |
+
+## Results
+
+| Area | Passed | Failed | Limit or note |
+| --- | --- | --- | --- |
+| Install | | | |
+| Sign-in and persistence | | | |
+| Tray | | | |
+| Hotkeys | | | |
+| Dictation, attach, drop | | | |
+| Screenshot | | | |
+| Downloads | | | |
+| Links | | | |
+| Enable destroy | | | |
+| Autostart | | | |
+| Memory numbers | | | |
+| Crash rebuild, single instance | | | |
+
+Report the result on the GitHub issue tracker with your distribution,
+desktop environment, session type, the commit hash in the artifact name and
+the log tail from `~/.config/com.samer.musewrapper/logs/muse.log`.
+
+## Known limits to expect on Linux
+
+- **Wayland global hotkeys**: most Wayland compositors do not allow an app to
+  register global keyboard shortcuts. Rusty Muse logs this, keeps running,
+  and the tray icon and window still work.
+- **Wayland screenshots**: a Wayland client may not read the screen, so
+  `Ctrl+Alt+S` fails with a logged reason. Use your desktop's own screenshot
+  tool.
+- **Tray**: the tray icon needs AppIndicator support on your desktop
+  (`libayatana-appindicator3-1` is a package dependency). GNOME Shell needs
+  the AppIndicator extension.
+- **Notifications**: they go through your desktop notification service. With
+  no notification daemon running, nothing appears and the log records it.
+- **No page suspension**: WebKitGTK has no equivalent of the WebView2
+  suspend call. With **Enable destroy** off the page stays alive while
+  hidden in the tray. With it on, the webview is destroyed at the hidden
+  threshold and the shell stays in the tray.
+- **Offline page**: the offline page with its Retry button is part of the
+  Windows WebView2 handler. On Linux a failed load shows WebKitGTK's built-in
+  error page instead.
+- **Tray tooltip**: AppIndicator has no tray tooltip, so the download notice
+  on the tooltip is Windows only. Linux gets the download completion
+  notification and the download complete dialog instead.
+- **Updates**: not wired for the Linux beta. The in-app check shows a notice
+  instead of an update dialog, and the automatic check does nothing.

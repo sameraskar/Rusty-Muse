@@ -95,6 +95,95 @@ installer has no code signing certificate. MIT licensed.
 Uninstalling keeps your sign-in profile: the uninstaller asks about deleting
 application data and leaves it alone unless you tick the box.
 
+## Linux beta
+
+The `beta` branch builds the same Rusty Muse source for Windows and Linux from
+one code base. Windows behaviour and stable releases are unchanged; this
+section describes the Linux beta build only.
+
+- **Status**: beta. GitHub Actions proves the Linux build compiles, passes
+  formatting, clippy with warnings denied, the locked unit tests, and packages
+  a `.deb` and an `.AppImage`. It has not yet completed a round of real desktop
+  testing by a Linux volunteer tester. A checklist for that tester is in
+  [TESTING-LINUX.md](TESTING-LINUX.md). Until that report arrives, treat the
+  Linux build as untested on real hardware.
+- **Where it comes from**: the `beta` branch. Download the Linux workflow
+  artifacts from a green `beta` run on the Actions page. They are named
+  `muse-beta-linux-x64-deb-1.1.6-<short>` and
+  `muse-beta-linux-x64-appimage-1.1.6-<short>`, where `<short>` is the short
+  commit hash. There is no Linux release page, no Linux update manifest and no
+  version bump while Linux is in beta. Stable Windows users see no update from
+  this work.
+- **Install**: the `.deb` artifact is a zip containing a Debian package for
+  Debian, Ubuntu and Linux Mint:
+  `sudo apt install ./muse-beta-linux-x64-deb-1.1.6-<short>.deb`.
+  The AppImage artifact downloads as a zip too and covers most other
+  distributions: unzip it, then
+  `chmod +x *.AppImage` and run the file in it.
+  If an older distribution lacks FUSE 2, install `libfuse2` or run the file
+  with `--appimage-extract-and-run`.
+- **Desktop entry**: the package installs a menu entry named Rusty Muse under
+  the Utility category, with icons at the standard sizes and the declared
+  dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
+  `libayatana-appindicator3-1` and `librsvg2-2`.
+- **Engine**: Tauri v2 with WebKitGTK, using the WebKitGTK runtime your
+  distribution ships.
+- **Same config and defaults as Windows**: config keys and their defaults are
+  the ones in the Configuration section, stored in
+  `~/.config/com.samer.musewrapper/config.json`, logs in
+  `~/.config/com.samer.musewrapper/logs/`, and WebKit profiles in
+  `~/.local/share/com.samer.musewrapper/webkit-profile` (plus
+  `webkit-profile-gpu-off` when started with `--gpu-off`). Sign-in, settings
+  and zoom survive restarts and the hidden threshold the same way.
+- **Enable destroy works the same way**: off by default for new installs and
+  for anyone upgrading a Windows config, and the tray item is called
+  **Enable destroy**. While it is off, a hidden window stays alive in the tray
+  so the chat, the draft and any attachment are preserved, and **Destroy now**
+  is greyed out and does nothing. Ticking **Enable destroy** allows the
+  hidden threshold (30 minutes by default) to destroy the WebKit view and
+  leave the small Rust shell and the tray icon, and makes **Destroy now**
+  clickable. Summoning restores the last muse.ai page.
+- **Links and sign-in**: partner hosts (`facebook.com`, `meta.com`,
+  `instagram.com` and subdomains) and other external links open in the default
+  browser through the system opener, sign-in navigation stays inside the app,
+  and the click-forwarding script keeps its Windows scope.
+- **Hotkeys**: on an X11 session `Ctrl+Alt+M` (show and hide) and `Ctrl+Alt+S`
+  (screenshot to the clipboard) use the same choices and fallbacks as Windows,
+  and the page zoom keys `Ctrl+=`, `Ctrl+-` and `Ctrl+0` act while the window
+  is focused. On Wayland most compositors block global shortcuts for apps:
+  Rusty Muse logs that registration failed and keeps running with the window
+  and tray icon, with no crash.
+- **Tray**: the tray icon uses AppIndicator. It needs
+  `libayatana-appindicator3-1` (declared by the `.deb`). GNOME Shell needs the
+  AppIndicator extension enabled; on desktops without AppIndicator support the
+  window still works and the tray is absent.
+- **Screenshots**: `Ctrl+Alt+S` captures the primary screen to the clipboard
+  on X11. Wayland clients may not read the screen, so on Wayland the capture
+  fails gracefully with a logged reason and no crash; use your desktop's own
+  screenshot tool there.
+- **Notifications**: download completion and other shell messages go through
+  the desktop notification service, not Windows toasts, and there is no
+  `AppUserModelID` anywhere on Linux. With no notification daemon running
+  nothing appears and the log says so.
+- **Autostart**: off by default. Ticking **Start with desktop** in the tray
+  writes an XDG autostart entry in `~/.config/autostart/`; unticking removes
+  it.
+- **Permissions, attach and drag and drop**: the microphone prompt is granted
+  for muse.ai hosts and left closed elsewhere; the site's file picker opens the
+  GTK file chooser; files dropped on the window attach like on Windows.
+- **Offline page**: the offline page with its Retry button is Windows only.
+  On Linux a failed load shows WebKitGTK's built-in error page.
+- **Updates**: not wired for the Linux beta. There is no Linux entry in the
+  update manifest, so **Check for updates** opens a notice saying updates are
+  not wired yet, and the automatic check does nothing.
+- **Memory**: no memory figures are claimed for Linux. The hidden and
+  destroyed states are expected to behave like the Windows ladder, but the
+  numbers depend on WebKitGTK and the distribution's browser engine, so they
+  are measured by the tester and recorded in TESTING-LINUX.md before any
+  number is published.
+- **macOS**: out of scope for this beta; no macOS build or package is
+  produced.
+
 ## First five minutes
 
 - Sign in to muse.ai in the window. It stays signed in across restarts.
