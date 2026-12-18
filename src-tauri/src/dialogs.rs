@@ -390,7 +390,7 @@ mod linux_impl {
         dialog.set_modal(true);
         dialog.set_resizable(false);
         for (label, id) in buttons {
-            dialog.add_button(*label, gtk::ResponseType::Other((*id) as u16));
+            dialog.add_button(label, gtk::ResponseType::Other((*id) as u16));
         }
         dialog.set_default_response(gtk::ResponseType::Other(default as u16));
 
@@ -416,7 +416,7 @@ mod linux_impl {
             content.pack_start(&body_label, false, false, 0);
         }
 
-        if let Some(area) = dialog.content_area().downcast::<gtk::Box>().ok() {
+        if let Ok(area) = dialog.content_area().downcast::<gtk::Box>() {
             area.set_spacing(10);
             area.pack_start(&content, true, true, 0);
         }

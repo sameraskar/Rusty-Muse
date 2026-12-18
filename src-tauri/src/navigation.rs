@@ -63,6 +63,7 @@ pub fn is_own_page(url: &Url) -> bool {
 /// there, and that is as true for a sign in partner page as for a muse.ai link
 /// (B10, 1.1.3). Sign in itself is normal navigation, which `is_allowed` keeps
 /// inside the window, so only the new window path changed.
+#[cfg(windows)]
 pub fn new_window_opens_in_browser(_url: &Url) -> bool {
     true
 }
@@ -95,6 +96,7 @@ pub fn click_opens_in_browser(document_host: &str, anchor: &Url) -> bool {
 }
 
 /// How the shell answers a WebView2 process failure kind.
+#[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum FailureResponse {
     /// A subprocess died. The page still works; log only.
@@ -109,6 +111,7 @@ pub enum FailureResponse {
 /// exited, 2 renderer unresponsive, 3 and up subprocesses and plugins. Every
 /// unknown value is treated as a subprocess, so a future kind can never stack
 /// crash dialogs (B7).
+#[cfg(windows)]
 pub fn failure_response(kind: i32) -> FailureResponse {
     match kind {
         0 => FailureResponse::Rebuild,
@@ -120,6 +123,7 @@ pub fn failure_response(kind: i32) -> FailureResponse {
 /// WebView2 status values whose request never reached a server: server
 /// unreachable, timeout, connection aborted, connection reset, disconnected,
 /// cannot connect, host name not resolved.
+#[cfg(windows)]
 pub fn is_network_failure(status: i32) -> bool {
     matches!(status, 6 | 7 | 9 | 10 | 11 | 12 | 13)
 }
@@ -127,11 +131,12 @@ pub fn is_network_failure(status: i32) -> bool {
 /// The offline page is for a first load that really failed at the network. A
 /// failure after a successful load, a certificate or HTTP error, and a page
 /// already showing the offline view are all left alone (B5).
+#[cfg(windows)]
 pub fn offline_fallback_allowed(status: i32, loaded_before: bool, already_shown: bool) -> bool {
     !already_shown && !loaded_before && is_network_failure(status)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod failure_tests {
     use super::*;
 
@@ -182,10 +187,12 @@ mod new_window_tests {
     /// order: the forwarding rule never consults the URL, and the scheme gate
     /// inside `open_blocked` drops what the browser cannot open. Both gates
     /// must agree with the handler for every request.
+    #[cfg(windows)]
     fn new_window_request_leaves(url: &Url) -> bool {
         crate::webview_hooks::browser_can_open(url.scheme()) && new_window_opens_in_browser(url)
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_new_window_never_replaces_the_chat() {
         // Every web URL is forwarded, partner hosts, muse pages and bare

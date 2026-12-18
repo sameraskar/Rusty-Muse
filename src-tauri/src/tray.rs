@@ -193,7 +193,9 @@ pub fn sync_zoom_checks(app: &AppHandle, factor: f64) {
 }
 
 /// Sets the tray tooltip. A missing tray or a refused call is logged, never
-/// fatal: the tooltip is a courtesy, not part of the download itself.
+/// fatal: the tooltip is a courtesy, not part of the download itself. AppIndicator
+/// carries no tooltip on Linux, so the notice lives in the Windows path only.
+#[cfg(windows)]
 pub fn set_tooltip(app: &AppHandle, text: &str) {
     match app.tray_by_id(TRAY_ID) {
         Some(tray) => {
@@ -206,6 +208,7 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
 }
 
 /// Puts the plain tooltip back once a download notice has had its run.
+#[cfg(windows)]
 pub fn restore_tooltip_after(app: &AppHandle, delay: Duration) {
     let app = app.clone();
     thread::spawn(move || {

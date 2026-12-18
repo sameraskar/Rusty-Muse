@@ -210,6 +210,27 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
         });
     });
 
+    // Last page tracking for the crash rebuild. WebKitGTK updates the uri
+    // property on every committed navigation and on history changes inside the
+    // single page app, so the page the Windows source-changed hook records is
+    // recorded here too. Only muse hosts are kept, as in the shared recorder.
+    let uri_app = app.clone();
+    webview.connect_notify(Some("uri"), move |webview, _| {
+        let Some(url) = webview
+            .uri()
+            .and_then(|uri| Url::parse(uri.as_str()).ok())
+        else {
+            return;
+        };
+        if !url
+            .host_str()
+            .is_some_and(|host| crate::navigation::is_muse_host(host))
+        {
+            return;
+        }
+        uri_app.state::<AppCore>().record_muse_url(&url);
+    });
+
     // Microphone for dictation on the muse hosts, everything else follows the
     // WebKit default (deny). Same rule as the Windows permission handler: the
     // device permission is granted only when the page is on a muse host.

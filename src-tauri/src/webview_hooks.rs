@@ -68,16 +68,21 @@ use crate::tray;
 pub const DEDUPE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How long a download notice stays on the tray tooltip before the plain one
-/// comes back.
+/// comes back. The tooltip notice is Windows only: AppIndicator on Linux has no
+/// tooltip.
+#[cfg(windows)]
 const DOWNLOAD_NOTICE: Duration = Duration::from_secs(8);
 
 /// Set when the offline page is showing, so a second failed load does not send
-/// the window back to it again and again.
+/// the window back to it again and again. The offline view is the WebView2
+/// handler's, so this stays with the Windows path.
+#[cfg(windows)]
 pub(crate) static OFFLINE_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Set on the first muse.ai load that completes. A failure before it is a first
 /// load that really failed; a failure after it must never replace a working
 /// chat with the offline page (B5).
+#[cfg(windows)]
 pub(crate) static MUSE_LOADED: AtomicBool = AtomicBool::new(false);
 
 /// One crash dialog at a time, however many process failure events follow.
@@ -663,7 +668,9 @@ fn watch_download(
 /// The guaranteed report that a download finished. Windows can refuse a toast,
 /// this dialog cannot be refused, so it runs on its own thread, names the file
 /// and offers the folder. Silence when the tray option is off or a dialog is
-/// already up.
+/// already up. Linux calls the shared dialog helper directly from its download
+/// handler, so the Windows hook keeps this wrapper.
+#[cfg(windows)]
 pub(crate) fn offer_download_dialog(app: &AppHandle, name: &str) {
     open_downloads_folder_after_dialog(app, name);
 }

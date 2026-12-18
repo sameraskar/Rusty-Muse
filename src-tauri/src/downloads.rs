@@ -193,7 +193,10 @@ fn is_reserved_device_name(name: &str) -> bool {
 /// The file name inside a `Content-Disposition` header, plain or RFC 5987
 /// encoded. `None` when the header carries no name. A parameter without an `=`
 /// is skipped, and the encoded `filename*` always wins over a plain
-/// `filename`, whatever order the server writes them in.
+/// `filename`, whatever order the server writes them in. WebView2 hands the
+/// header through the download event; WebKitGTK does not, so this is Windows
+/// only.
+#[cfg(windows)]
 pub fn name_from_content_disposition(header: &str) -> Option<String> {
     let mut plain: Option<String> = None;
     let mut encoded: Option<String> = None;
@@ -227,7 +230,9 @@ pub fn name_from_content_disposition(header: &str) -> Option<String> {
 
 /// The file name WebView2 suggests through `ResultFilePath`, when it carries a
 /// real name. The default it falls back to is a bare `download`, which is the
-/// same as having no suggestion.
+/// same as having no suggestion. WebView2's download event supplies the path,
+/// so this is Windows only.
+#[cfg(windows)]
 pub fn suggested_name(result_path: &str) -> Option<String> {
     let file_name = Path::new(result_path).file_name()?.to_string_lossy();
     let cleaned = clean_file_name(&file_name);
@@ -363,6 +368,7 @@ mod tests {
         assert!(!file_name_from_url(&url).contains('\\'));
     }
 
+    #[cfg(windows)]
     #[test]
     fn content_disposition_names_are_parsed() {
         assert_eq!(
@@ -381,6 +387,7 @@ mod tests {
         assert_eq!(name_from_content_disposition(""), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_parameter_without_a_value_does_not_lose_the_name() {
         assert_eq!(
@@ -389,6 +396,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_encoded_name_wins_whatever_the_order() {
         let encoded =
@@ -458,6 +466,7 @@ mod tests {
         assert!(!is_reserved(&reused));
     }
 
+    #[cfg(windows)]
     #[test]
     fn suggested_names_are_taken_from_the_path_tail() {
         assert_eq!(
