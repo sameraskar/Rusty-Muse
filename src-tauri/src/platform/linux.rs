@@ -219,10 +219,7 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
         let Some(url) = webview.uri().and_then(|uri| Url::parse(uri.as_str()).ok()) else {
             return;
         };
-        if !url
-            .host_str()
-            .is_some_and(crate::navigation::is_muse_host)
-        {
+        if !url.host_str().is_some_and(crate::navigation::is_muse_host) {
             return;
         }
         uri_app.state::<AppCore>().record_muse_url(&url);
