@@ -12,9 +12,9 @@ use crate::state::{
     rebuild_target, Action, AppCore, Event, Paths, Phase, RebuildTarget, AUTOSTART_ARG, START_URL,
     WINDOW_LABEL,
 };
+use crate::{downloads, hotkeys, logging, navigation, notify, tray, zoom};
 #[cfg(windows)]
 use crate::{permissions, webview_hooks};
-use crate::{downloads, hotkeys, logging, navigation, notify, tray, zoom};
 
 /// Wry's own default string. Any argument string replaces it, so it is repeated
 /// here whenever a switch of our own is needed.
