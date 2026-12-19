@@ -81,9 +81,9 @@ pub fn download_save_name(destination: &Path, url: &Url) -> String {
         .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("download"));
     match suggested {
         Some(name) => name,
-        None => crate::webview_hooks::cleaned_or_default(
-            &crate::downloads::file_name_from_url(url),
-        ),
+        None => {
+            crate::webview_hooks::cleaned_or_default(&crate::downloads::file_name_from_url(url))
+        }
     }
 }
 
@@ -102,7 +102,10 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
         DownloadEvent::Requested { url, destination } => {
             let file_name = download_save_name(&destination, &url);
             let target = crate::downloads::live_target(&downloads_dir, &file_name);
-            log::info!("download requested: {} -> {file_name}", download_origin(&url));
+            log::info!(
+                "download requested: {} -> {file_name}",
+                download_origin(&url)
+            );
             crate::downloads::download_started();
             *destination = target;
             true
