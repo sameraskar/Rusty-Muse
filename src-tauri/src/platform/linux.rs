@@ -97,7 +97,7 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
     let download_app = app.clone();
     builder = builder.on_download(move |_webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
-            let file_name = download_save_name(&destination, &url);
+            let file_name = download_save_name(destination, &url);
             let target = crate::downloads::live_target(&downloads_dir, &file_name);
             log::info!(
                 "download requested: {} -> {file_name}",
