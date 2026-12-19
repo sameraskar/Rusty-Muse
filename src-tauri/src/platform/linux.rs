@@ -9,6 +9,7 @@
 //! exactly like the Windows permission handler.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -31,6 +32,20 @@ pub fn system_is_shutting_down() -> bool {
 pub fn suspend(_window: &WebviewWindow) {}
 
 pub fn resume(_window: &WebviewWindow) {}
+
+/// Whether the desktop accepted a tray icon at startup. Some sessions, a stock
+/// GNOME without the AppIndicator extension for one, have no tray protocol. With
+/// no tray there is nothing to restore a hidden window from, so closing quits
+/// and hiding is refused.
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(true);
+
+pub fn tray_available() -> bool {
+    TRAY_AVAILABLE.load(Ordering::SeqCst)
+}
+
+pub fn set_tray_available(available: bool) {
+    TRAY_AVAILABLE.store(available, Ordering::SeqCst);
+}
 
 /// Runs the work on the GTK main loop and waits for its answer, so GTK calls
 /// are safe from the updater and download threads as well as the window thread.

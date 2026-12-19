@@ -115,16 +115,39 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     let registered = hotkeys::register(app);
     app.manage(registered);
+    // Linux desktops do not all have a tray protocol. A refused tray icon is
+    // logged and the app keeps running with the no-tray rules below; Windows
+    // still stops setup on a tray failure.
+    #[cfg(target_os = "linux")]
+    match tray::build(app) {
+        Ok(()) => {}
+        Err(error) => {
+            crate::platform::set_tray_available(false);
+            log::warn!(
+                "the desktop did not accept a tray icon: {error}; closing the window will quit Rusty Muse"
+            );
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
     tray::build(app)?;
 
     // After the tray exists: the tick in the menu is set here from what Windows
     // really has, and before the tray is built the write is silently dropped
     // (N4).
     sync_autostart(app, &config);
-    if started_by_windows {
+    // Without a tray there is nowhere to wait: an automatic start opens the
+    // window instead of staying hidden where nothing could summon it.
+    let started_hidden = started_by_windows && crate::platform::tray_available();
+    if started_hidden {
         log::info!("started by Windows, staying in the tray until summoned");
-    } else if let Err(error) = create_window(app) {
-        log::error!("could not create the window: {error}");
+    } else {
+        if started_by_windows {
+            log::info!("no tray icon, so the window opens instead of waiting in the tray");
+            app.state::<AppCore>().set_phase(Phase::Visible);
+        }
+        if let Err(error) = create_window(app) {
+            log::error!("could not create the window: {error}");
+        }
     }
 
     start_threshold_watch(app.clone());
@@ -445,7 +468,12 @@ pub fn toggle(app: &AppHandle) {
             let visible = window.is_visible().unwrap_or(false);
             let focused = window.is_focused().unwrap_or(false);
             let minimized = window.is_minimized().unwrap_or(false);
-            if visible && focused && !minimized {
+            if toggle_hides_to_tray(
+                visible,
+                focused,
+                minimized,
+                crate::platform::tray_available(),
+            ) {
                 hide_to_tray(app);
                 return;
             }
@@ -455,6 +483,10 @@ pub fn toggle(app: &AppHandle) {
 }
 
 pub fn hide_to_tray(app: &AppHandle) {
+    if !crate::platform::tray_available() {
+        log::info!("no tray icon, keeping the window in place");
+        return;
+    }
     save_window_state(app);
     let actions = app.state::<AppCore>().dispatch(Event::Hide);
     for action in actions {
@@ -756,9 +788,15 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 }
                 return;
             }
-            api.prevent_close();
-            first_hide_notice(app);
-            hide_to_tray(app);
+            if close_hides_to_tray(false, crate::platform::tray_available()) {
+                api.prevent_close();
+                first_hide_notice(app);
+                hide_to_tray(app);
+            } else {
+                log::info!("no tray icon, closing quits Rusty Muse");
+                save_window_state(app);
+                app.exit(0);
+            }
         }
         WindowEvent::Destroyed => {
             let core = app.state::<AppCore>();
@@ -840,7 +878,11 @@ fn first_hide_notice_steps(
 pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
     if let RunEvent::ExitRequested { api, code, .. } = event {
         save_window_state(app);
-        if exit_is_prevented(code.is_none(), system_is_shutting_down()) {
+        if exit_is_prevented_with_tray(
+            code.is_none(),
+            system_is_shutting_down(),
+            crate::platform::tray_available(),
+        ) {
             api.prevent_exit();
         }
     }
@@ -857,6 +899,34 @@ fn system_is_shutting_down() -> bool {
 /// way are covered by tests.
 pub fn exit_is_prevented(code_is_none: bool, system_shutting_down: bool) -> bool {
     code_is_none && !system_shutting_down
+}
+
+/// The same exit rule with the tray included: with no tray icon nothing can
+/// bring a hidden window back, so the exit is allowed through.
+pub fn exit_is_prevented_with_tray(
+    code_is_none: bool,
+    system_shutting_down: bool,
+    tray_available: bool,
+) -> bool {
+    exit_is_prevented(code_is_none, system_shutting_down) && tray_available
+}
+
+/// Whether a close request that is not a destroy hides to the tray. With no
+/// tray it does not: the close quits instead of leaving an unreachable process
+/// running.
+pub fn close_hides_to_tray(destroy_allowed: bool, tray_available: bool) -> bool {
+    !destroy_allowed && tray_available
+}
+
+/// Whether the toggle hotkey hides a focused visible window. Without a tray it
+/// always summons, because hiding would strand the window.
+pub fn toggle_hides_to_tray(
+    visible: bool,
+    focused: bool,
+    minimized: bool,
+    tray_available: bool,
+) -> bool {
+    visible && focused && !minimized && tray_available
 }
 
 fn start_threshold_watch(app: AppHandle) {
@@ -1053,5 +1123,30 @@ mod tests {
             || *calls.borrow_mut() += 1
         ));
         assert_eq!(*calls.borrow(), 0, "nothing runs when the hint was shown");
+    }
+
+    #[test]
+    fn a_close_without_a_tray_quits_instead_of_hiding() {
+        assert!(close_hides_to_tray(false, true));
+        assert!(!close_hides_to_tray(false, false));
+        assert!(!close_hides_to_tray(true, true));
+        assert!(!close_hides_to_tray(true, false));
+    }
+
+    #[test]
+    fn the_hotkey_never_hides_without_a_tray() {
+        assert!(toggle_hides_to_tray(true, true, false, true));
+        assert!(!toggle_hides_to_tray(true, true, false, false));
+        assert!(!toggle_hides_to_tray(true, false, false, true));
+        assert!(!toggle_hides_to_tray(true, true, true, true));
+        assert!(!toggle_hides_to_tray(false, true, false, true));
+    }
+
+    #[test]
+    fn exit_is_allowed_when_no_tray_can_restore_the_app() {
+        assert!(exit_is_prevented_with_tray(true, false, true));
+        assert!(!exit_is_prevented_with_tray(true, false, false));
+        assert!(!exit_is_prevented_with_tray(false, false, true));
+        assert!(!exit_is_prevented_with_tray(true, true, true));
     }
 }

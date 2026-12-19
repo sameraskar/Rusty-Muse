@@ -13,6 +13,12 @@ pub fn system_is_shutting_down() -> bool {
     unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
+/// On Windows a tray build failure stops setup instead of continuing, so the
+/// tray is always there once the window exists.
+pub fn tray_available() -> bool {
+    true
+}
+
 pub fn suspend(window: &WebviewWindow) {
     crate::webview_windows::suspend(window);
 }
