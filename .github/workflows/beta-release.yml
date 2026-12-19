@@ -1,0 +1,270 @@
+name: beta-release
+
+on:
+  push:
+    tags:
+      - "v*-beta.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing beta tag to build and publish, for example v1.2.0-beta.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-release-${{ github.ref }}-${{ inputs.tag || '' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.guard.outputs.tag }}
+      version: ${{ steps.guard.outputs.version }}
+    steps:
+      - name: Checkout the beta tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate beta tag and version files
+        id: guard
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          if [[ "$tag" != v*-beta.* ]]; then
+            echo "::error::beta releases require a v<version>-beta.<number> tag, received: $tag"
+            exit 1
+          fi
+          if [[ -e package-lock.json ]]; then
+            echo "::error::package-lock.json is intentionally absent in this repository"
+            exit 1
+          fi
+
+          version="${tag#v}"
+          package_version=$(node -p "require('./package.json').version")
+          tauri_version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo_version=$(awk '
+            /^\[package\]$/ { in_package = 1; next }
+            in_package && /^\[/ { in_package = 0 }
+            in_package && /^version[[:space:]]*=/ { gsub(/[\" ]/, "", $3); print $3; exit }
+          ' src-tauri/Cargo.toml)
+          lock_version=$(awk '
+            /^\[\[package\]\]$/ { target = 0 }
+            /^name = "muse-wrapper"$/ { target = 1; next }
+            target && /^version = / { gsub(/[\" ]/, "", $3); print $3; exit }
+          ' src-tauri/Cargo.lock)
+
+          printf 'tag=%s package.json=%s tauri.conf.json=%s Cargo.toml=%s Cargo.lock=%s\n' \
+            "$tag" "$package_version" "$tauri_version" "$cargo_version" "$lock_version"
+          for file_version in "$package_version" "$tauri_version" "$cargo_version" "$lock_version"; do
+            if [[ "$file_version" != "$version" ]]; then
+              echo "::error::tag $tag does not match every version file; expected $version, found $file_version"
+              exit 1
+            fi
+          done
+
+          notes="docs/releases/v${version}.md"
+          if [[ ! -s "$notes" ]]; then
+            echo "::error::release notes file is missing or empty: $notes"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-latest
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout the beta tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.platform }}
+
+      - name: Install the WebKitGTK and Tauri Linux build dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file patchelf libxdo-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libx11-dev pkg-config
+
+      - name: Install the Tauri CLI
+        run: npm install --no-audit --no-fund
+
+      - name: Generate the icon set
+        run: npx tauri icon src-tauri/icon-source.png
+
+      - name: Format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Build the Windows NSIS installer
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+
+      - name: Build the Linux deb and AppImage packages
+        if: matrix.os == 'ubuntu-latest'
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
+
+      - name: Install the deb and check package contents and shared libraries
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print -quit)
+          test -n "$deb"
+          dpkg-deb -I "$deb"
+          sudo apt-get install -y "$PWD/$deb"
+          pkg=$(dpkg-deb -f "$deb" Package)
+          dpkg -L "$pkg"
+          desktop=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')
+          test -n "$desktop"
+          grep -qx 'Name=Rusty Muse' "$desktop"
+          grep -qx 'Categories=Utility;' "$desktop"
+          grep -qx 'Icon=muse-wrapper' "$desktop"
+          depends=$(dpkg-deb -f "$deb" Depends)
+          for dependency in libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2; do
+            grep -Fq "$dependency" <<< "$depends"
+          done
+          for icon in 32x32 128x128 256x256@2 512x512; do
+            dpkg -L "$pkg" | grep -qxF "/usr/share/icons/hicolor/$icon/apps/muse-wrapper.png"
+          done
+          missing=0
+          while IFS= read -r file; do
+            if [[ -f "$file" ]] && file "$file" | grep -q ELF; then
+              echo "checking $file"
+              if ldd "$file" | grep -F 'not found'; then missing=1; fi
+            fi
+          done < <(dpkg -L "$pkg" | grep -E '^/usr/(bin|lib)/')
+          test "$missing" -eq 0
+
+      - name: Prepare direct Windows download
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t installers < <(find src-tauri/target/release/bundle/nsis -maxdepth 1 -type f -name '*.exe')
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "expected exactly one NSIS installer, found ${#installers[@]}"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${installers[0]}" "dist/Rusty-Muse-${VERSION}-Windows-x64-setup.exe"
+
+      - name: Prepare direct Linux downloads
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print -quit)
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -n "$deb"
+          test -n "$appimage"
+          mkdir -p dist
+          cp "$deb" "dist/Rusty-Muse-${VERSION}-Linux-x64.deb"
+          cp "$appimage" "dist/Rusty-Muse-${VERSION}-Linux-x64.AppImage"
+
+      - name: Upload build assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: beta-assets-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the beta tag for reviewed release notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: beta-assets-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check assets and write SHA-256 sums
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          test -s "Rusty-Muse-${VERSION}-Windows-x64-setup.exe"
+          test -s "Rusty-Muse-${VERSION}-Linux-x64.deb"
+          test -s "Rusty-Muse-${VERSION}-Linux-x64.AppImage"
+          sha256sum \
+            "Rusty-Muse-${VERSION}-Windows-x64-setup.exe" \
+            "Rusty-Muse-${VERSION}-Linux-x64.deb" \
+            "Rusty-Muse-${VERSION}-Linux-x64.AppImage" \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: Rusty Muse ${{ needs.validate.outputs.version }}
+          body_path: docs/releases/v${{ needs.validate.outputs.version }}.md
+          files: |
+            dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Windows-x64-setup.exe
+            dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Linux-x64.deb
+            dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Linux-x64.AppImage
+            dist/SHA256SUMS.txt
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true

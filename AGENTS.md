@@ -24,6 +24,11 @@ muse.ai or Meta, and nothing here may suggest otherwise.
   scratch target directories. GitHub Actions is the only machine that compiles
   anything here, so when a check needs cargo, push a branch and read the run.
   Build artifacts come back through the Actions API, never from a local build.
+- Do not run npm install or download packages locally. GitHub Actions is the
+  only build machine, and no local toolchain or package downloads are allowed.
+  `package-lock.json` is intentionally absent and gitignored. Keep it absent;
+  the version is recorded in `package.json` only, alongside the Rust and Tauri
+  version files.
 
 ## Files and code
 

@@ -1,7 +1,7 @@
 {
   "name": "muse-wrapper",
   "private": true,
-  "version": "1.1.6",
+  "version": "1.2.0-beta.1",
   "description": "Build tooling for the Muse desktop wrapper (Tauri CLI only, no frontend build step)",
   "scripts": {
     "tauri": "tauri"

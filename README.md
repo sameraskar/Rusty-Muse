@@ -99,29 +99,30 @@ application data and leaves it alone unless you tick the box.
 
 The `beta` branch builds the same Rusty Muse source for Windows and Linux from
 one code base. Windows behaviour and stable releases are unchanged; this
-section describes the Linux beta build only.
+section describes Linux beta behavior and the shared beta release downloads.
 
-- **Status**: beta. GitHub Actions proves the Linux build compiles, passes
-  formatting, clippy with warnings denied, the locked unit tests, and packages
-  a `.deb` and an `.AppImage`. It has not yet completed a round of real desktop
-  testing by a Linux volunteer tester. A checklist for that tester is in
-  [TESTING-LINUX.md](TESTING-LINUX.md). Until that report arrives, treat the
-  Linux build as untested on real hardware.
-- **Where it comes from**: the `beta` branch. Download the Linux workflow
-  artifacts from a green `beta` run on the Actions page. They are named
-  `muse-beta-linux-x64-deb-1.1.6-<short>` and
-  `muse-beta-linux-x64-appimage-1.1.6-<short>`, where `<short>` is the short
-  commit hash. There is no Linux release page, no Linux update manifest and no
-  version bump while Linux is in beta. Stable Windows users see no update from
-  this work.
-- **Install**: the `.deb` artifact is a zip containing a Debian package for
-  Debian, Ubuntu and Linux Mint:
-  `sudo apt install ./muse-beta-linux-x64-deb-1.1.6-<short>.deb`.
-  The AppImage artifact downloads as a zip too and covers most other
-  distributions: unzip it, then
-  `chmod +x *.AppImage` and run the file in it.
+- **Status**: beta. GitHub Actions builds and tests Windows and Linux and
+  packages the Windows installer, Linux `.deb` and Linux AppImage. The Linux
+  app has not yet completed a round of real desktop testing. A checklist is in
+  [TESTING-LINUX.md](TESTING-LINUX.md).
+  The first prerelease also records the open X11 AltGr check.
+- **Where it comes from**: beta prereleases are published on the
+  [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
+  Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
+  checksums. Linux updates are not automatic. Download each beta prerelease
+  manually. The Linux code's current beta version is `1.2.0-beta.1`. Stable
+  Windows users see no update from this work.
+- **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
+  Mint, then run
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.1-Linux-x64.deb`.
+  For other distributions, download the direct AppImage asset, then run
+  `chmod +x Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
+  Windows beta testers can download the Windows installer from the same page.
+  Install it over the existing Rusty Muse copy. Do not uninstall first, so the
+  sign-in profile and settings stay in place.
 - **Desktop entry**: the package installs a menu entry named Rusty Muse under
   the Utility category, with icons at 32, 128, 256 and 512 pixels and the
   declared dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,

@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "muse-wrapper"
-version = "1.1.6"
+version = "1.2.0-beta.1"
 dependencies = [
  "gtk",
  "log",

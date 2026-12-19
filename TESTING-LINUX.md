@@ -14,10 +14,12 @@ muse.ai or Meta.
 
 - A Debian, Ubuntu or Linux Mint machine (for the `.deb`) and, if you can, a
   second distribution such as Fedora or Arch (for the AppImage).
-- Both beta artifacts from the same green Actions run on the `beta` branch:
-  `muse-beta-linux-x64-deb-1.1.6-<short>` and
-  `muse-beta-linux-x64-appimage-1.1.6-<short>` (the artifact names carry the
-  short commit hash).
+- The direct Linux assets from the
+  [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
+  `Rusty-Muse-1.2.0-beta.1-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
+- The checklist remains a real desktop test. The CI package and test results
+  do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
   `echo $XDG_SESSION_TYPE` prints `x11` or `wayland`.
 - Run the X11 steps and the Wayland steps separately where a session type is
@@ -30,8 +32,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./muse-beta-linux-x64-deb-1.1.6-<short>.deb`
-   (the artifact is a zip containing the `.deb`; unzip it first).
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.1-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -42,9 +43,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Unzip the artifact `muse-beta-linux-x64-appimage-1.1.6-<short>` and
-   `chmod +x` the `.AppImage` inside it.
-2. Run the `.AppImage` file.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.

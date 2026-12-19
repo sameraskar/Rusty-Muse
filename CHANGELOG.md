@@ -2,10 +2,12 @@
 
 All user facing changes to Rusty Muse. Versions match the installer version.
 
-## [Unreleased beta] - Linux beta on the beta branch
+## [1.2.0-beta.1] - 2026-12-19
 
-No version bump, no tag, no release and no update manifest change; Windows
-stable users see no update from this work. Windows behaviour is unchanged.
+First beta prerelease for the Linux build and the beta release system. This is
+not a stable release and does not change the Windows updater manifest. Stable
+Windows users see no update from this prerelease. Windows behaviour is
+unchanged.
 
 - One source compiles for Windows and Linux from the `beta` branch. Tauri v2
   on Linux uses WebKitGTK with target gated `gtk` and `webkit2gtk`
@@ -37,9 +39,10 @@ stable users see no update from this work. Windows behaviour is unchanged.
   and the automatic check does nothing.
 - Packaging: `.deb` (dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
   `libayatana-appindicator3-1`, `librsvg2-2`) and `.AppImage`, with a custom
-  desktop entry named Rusty Muse and generated icons. The CI workflow runs
-  `windows-latest` and `ubuntu-latest`: format, clippy with warnings denied,
-  locked tests and locked builds; artifacts carry the short commit hash.
+  desktop entry named Rusty Muse and generated icons. The beta prerelease page
+  includes direct Windows, deb and AppImage downloads with SHA-256 checksums.
+  CI runs format, Clippy with warnings denied, locked tests and locked builds
+  on `windows-latest` and `ubuntu-latest`.
 - Docs: README Linux beta section, TESTING-LINUX.md tester checklist.
 - Linux audit fixes: downloads keep the file name muse.ai suggests (the
   Content-Disposition name WebKitGTK reports, else the URL's last segment)
@@ -51,6 +54,9 @@ stable users see no update from this work. Windows behaviour is unchanged.
 - Linux package: menu icons at 32, 128, 256 and 512 pixels, without the
   Windows `.ico`; CI checks the built `.deb` for the Rusty Muse desktop entry,
   the AppIndicator dependency and every installed icon size.
+- First GitHub beta prerelease with direct Windows, Debian package and
+  AppImage downloads, checked SHA-256 sums and versioned notes. Beta tags are
+  excluded from the stable Windows release workflow and updater manifest.
 
 ## [1.1.6] - Rusty Muse
 
