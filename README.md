@@ -123,8 +123,8 @@ section describes the Linux beta build only.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Desktop entry**: the package installs a menu entry named Rusty Muse under
-  the Utility category, with icons at the standard sizes and the declared
-  dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
+  the Utility category, with icons at 32, 128, 256 and 512 pixels and the
+  declared dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
   `libayatana-appindicator3-1` and `librsvg2-2`.
 - **Engine**: Tauri v2 with WebKitGTK, using the WebKitGTK runtime your
   distribution ships.
@@ -155,8 +155,11 @@ section describes the Linux beta build only.
   and tray icon, with no crash.
 - **Tray**: the tray icon uses AppIndicator. It needs
   `libayatana-appindicator3-1` (declared by the `.deb`). GNOME Shell needs the
-  AppIndicator extension enabled; on desktops without AppIndicator support the
-  window still works and the tray is absent.
+  AppIndicator extension enabled. If the desktop refuses the tray icon, the
+  window still opens and works, closing the window is meant to quit the app
+  instead of hiding it, and `Ctrl+Alt+M` only brings the window forward. That
+  fallback is intended behaviour and is pending the no-AppIndicator check in
+  `TESTING-LINUX.md`.
 - **Screenshots**: `Ctrl+Alt+S` captures the primary screen to the clipboard
   on X11. Wayland clients may not read the screen, so on Wayland the capture
   fails gracefully with a logged reason and no crash; use your desktop's own
@@ -168,9 +171,10 @@ section describes the Linux beta build only.
 - **Autostart**: off by default. Ticking **Start with desktop** in the tray
   writes an XDG autostart entry in `~/.config/autostart/`; unticking removes
   it.
-- **Permissions, attach and drag and drop**: the microphone prompt is granted
-  for muse.ai hosts and left closed elsewhere; the site's file picker opens the
-  GTK file chooser; files dropped on the window attach like on Windows.
+- **Permissions, attach and drag and drop**: the microphone and camera prompts
+  are granted for muse.ai hosts and left closed elsewhere; the site's file
+  picker opens the GTK file chooser; files dropped on the window attach like
+  on Windows.
 - **Offline page**: the offline page with its Retry button is Windows only.
   On Linux a failed load shows WebKitGTK's built-in error page.
 - **Updates**: not wired for the Linux beta. There is no Linux entry in the

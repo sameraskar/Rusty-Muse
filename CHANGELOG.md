@@ -41,6 +41,16 @@ stable users see no update from this work. Windows behaviour is unchanged.
   `windows-latest` and `ubuntu-latest`: format, clippy with warnings denied,
   locked tests and locked builds; artifacts carry the short commit hash.
 - Docs: README Linux beta section, TESTING-LINUX.md tester checklist.
+- Linux audit fixes: downloads keep the file name muse.ai suggests (the
+  Content-Disposition name WebKitGTK reports, else the URL's last segment)
+  instead of saving as `download`, and repeat downloads still get numbered
+  copies. A desktop that refuses the tray icon no longer stops the app from
+  starting: the window opens, closing it quits instead of hiding, and the
+  hide hotkey only brings the window forward. Linux download logs carry only
+  scheme, host and file name, never the full URL.
+- Linux package: menu icons at 32, 128, 256 and 512 pixels, without the
+  Windows `.ico`; CI checks the built `.deb` for the Rusty Muse desktop entry,
+  the AppIndicator dependency and every installed icon size.
 
 ## [1.1.6] - Rusty Muse
 

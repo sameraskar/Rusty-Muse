@@ -125,7 +125,15 @@ jobs:
           pkg=$(dpkg-deb -f "$deb" Package)
           echo "package: $pkg"
           dpkg -L "$pkg"
-          test -n "$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')"
+          desktop=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')
+          test -n "$desktop"
+          grep -qx 'Name=Rusty Muse' "$desktop"
+          grep -qx 'Categories=Utility;' "$desktop"
+          grep -qx 'Icon=muse-wrapper' "$desktop"
+          dpkg-deb -f "$deb" Depends | tr ',' '\n' | sed 's/^ *//' | grep -qx 'libayatana-appindicator3-1'
+          for icon in 32x32 128x128 256x256@2 512x512; do
+            dpkg -L "$pkg" | grep -qxF "/usr/share/icons/hicolor/$icon/apps/muse-wrapper.png"
+          done
           missing=0
           for f in $(dpkg -L "$pkg" | grep -E '^/usr/(bin|lib)/'); do
             if [ -f "$f" ] && file "$f" | grep -q ELF; then

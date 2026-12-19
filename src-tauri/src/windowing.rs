@@ -350,10 +350,6 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
         // hidden clock starts again from now, not from before the rebuild. The
         // first TrySuspend can land while the page is still loading, so the
         // navigation handler suspends again on the first completed load (M4).
-        // The window has to be hidden before TrySuspend is requested, and the
-        // hidden clock starts again from now, not from before the rebuild. The
-        // first TrySuspend can land while the page is still loading, so the
-        // navigation handler suspends again on the first completed load (M4).
         RebuildTarget::Hidden => {
             let _ = window.hide();
             #[cfg(windows)]

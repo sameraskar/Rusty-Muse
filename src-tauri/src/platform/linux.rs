@@ -60,6 +60,15 @@ pub fn on_main<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
     rx.recv().ok()
 }
 
+/// Scheme and host of a download URL only, never its path or query string, for
+/// log lines and failure messages.
+pub fn download_origin(url: &Url) -> String {
+    match url.host_str() {
+        Some(host) => format!("{}://{host}", url.scheme()),
+        None => url.scheme().to_string(),
+    }
+}
+
 /// The save name for a Linux download. wry builds the destination from the name
 /// WebKitGTK suggests from the response (Content-Disposition, or the URL's last
 /// segment), so a real suggested name wins over the URL path, which on muse.ai
@@ -93,7 +102,7 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
         DownloadEvent::Requested { url, destination } => {
             let file_name = download_save_name(&destination, &url);
             let target = crate::downloads::live_target(&downloads_dir, &file_name);
-            log::info!("download requested: {url} -> {file_name}");
+            log::info!("download requested: {} -> {file_name}", download_origin(&url));
             crate::downloads::download_started();
             *destination = target;
             true
@@ -114,9 +123,10 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
             } else {
                 let name = path
                     .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| url.to_string());
-                log::warn!("download failed: {name}");
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| crate::downloads::file_name_from_url(&url));
+                log::warn!("download failed: {} {name}", download_origin(&url));
                 crate::notify::toast(&download_app, "Download failed", &name);
             }
             true
@@ -364,5 +374,16 @@ mod tests {
             download_save_name(&destination, &parse("https://muse.ai/blob/9f3a2c")),
             "abc.txt"
         );
+    }
+
+    #[test]
+    fn a_download_log_names_only_the_origin_and_the_file_name() {
+        let origin = download_origin(&parse(
+            "https://muse.ai/blob/9f3a2c/clip.mp4?token=secret&sig=abc",
+        ));
+        assert_eq!(origin, "https://muse.ai");
+        assert!(!origin.contains("secret"));
+        assert!(!origin.contains("9f3a2c"));
+        assert_eq!(download_origin(&parse("data:text/plain,hello")), "data");
     }
 }

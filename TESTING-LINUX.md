@@ -79,7 +79,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | Close the window with X | App keeps running, stays in the tray | |
 | Left click the tray icon while hidden | Window comes back | |
 | Left click the tray icon while visible and focused | Window hides to the tray | |
-| On GNOME without the AppIndicator extension | The app still runs with a window; note this as a desktop limit and say which extension, if any, you enabled | |
+| On GNOME without the AppIndicator extension | Intended behaviour, pending this check: no tray icon appears, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward. Record desktop, version, whether the app kept running, and whether closing quit it | |
 
 ### 4. Hotkeys
 
@@ -91,6 +91,7 @@ Run on X11 first, then on Wayland.
 | X11: `Ctrl+Alt+S` | Primary screen goes to the clipboard, window comes forward, paste with `Ctrl+V` shows it | |
 | Wayland: start the app | No crash. The log records that hotkey registration was unavailable and the app keeps running with tray and window | |
 | Both: zoom keys `Ctrl+=`, `Ctrl+-`, `Ctrl+0` with the window focused | Page zoom steps and resets | |
+| X11 with a German layout: focus the window and type `@`, `{` and `}` with AltGr (AltGr+Q, AltGr+7, AltGr+9) | The characters appear in the page and page zoom does not change | |
 
 ### 5. Dictation, attach, drag and drop
 
@@ -111,7 +112,7 @@ Run on X11 first, then on Wayland.
 
 | Step | Expect | Result |
 | --- | --- | --- |
-| Download a file from muse.ai | Saved to `~/Downloads` with its real name | |
+| Download a file from muse.ai (a chat attachment) | Saved to `~/Downloads` with the name muse.ai sends for the file, not a bare `download` | |
 | Download the same file again | Saved as a numbered copy, nothing overwritten | |
 | Wait for the finish | Desktop notification appears (needs a running notification daemon) | |
 
@@ -211,7 +212,11 @@ the log tail from `~/.config/com.samer.musewrapper/logs/muse.log`.
   tool.
 - **Tray**: the tray icon needs AppIndicator support on your desktop
   (`libayatana-appindicator3-1` is a package dependency). GNOME Shell needs
-  the AppIndicator extension.
+  the AppIndicator extension. Where the desktop refuses the tray icon, the
+  intended behaviour is that the window still opens and works, closing the
+  window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only
+  brings the window forward. That fallback is pending the no-AppIndicator
+  hardware check in section 3.
 - **Notifications**: they go through your desktop notification service. With
   no notification daemon running, nothing appears and the log records it.
 - **No page suspension**: WebKitGTK has no equivalent of the WebView2
