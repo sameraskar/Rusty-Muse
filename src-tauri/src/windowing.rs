@@ -119,14 +119,11 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // logged and the app keeps running with the no-tray rules below; Windows
     // still stops setup on a tray failure.
     #[cfg(target_os = "linux")]
-    match tray::build(app) {
-        Ok(()) => {}
-        Err(error) => {
-            crate::platform::set_tray_available(false);
-            log::warn!(
-                "the desktop did not accept a tray icon: {error}; closing the window will quit Rusty Muse"
-            );
-        }
+    if let Err(error) = tray::build(app) {
+        crate::platform::set_tray_available(false);
+        log::warn!(
+            "the desktop did not accept a tray icon: {error}; closing the window will quit Rusty Muse"
+        );
     }
     #[cfg(not(target_os = "linux"))]
     tray::build(app)?;

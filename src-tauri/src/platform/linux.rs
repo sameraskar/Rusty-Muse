@@ -79,12 +79,9 @@ pub fn download_save_name(destination: &Path, url: &Url) -> String {
         .file_name()
         .map(|name| crate::downloads::clean_file_name(&name.to_string_lossy()))
         .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("download"));
-    match suggested {
-        Some(name) => name,
-        None => {
-            crate::webview_hooks::cleaned_or_default(&crate::downloads::file_name_from_url(url))
-        }
-    }
+    suggested.unwrap_or_else(|| {
+        crate::webview_hooks::cleaned_or_default(&crate::downloads::file_name_from_url(url))
+    })
 }
 
 /// Attaches the handlers that on Windows live in `webview_hooks::install`. On
