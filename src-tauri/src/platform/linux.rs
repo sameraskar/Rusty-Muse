@@ -363,6 +363,10 @@ mod tests {
         );
         assert_eq!(
             download_save_name(&destination, &parse("https://muse.ai/blob/9f3a2c")),
+            "9f3a2c"
+        );
+        assert_eq!(
+            download_save_name(&destination, &parse("https://muse.ai/")),
             "download"
         );
     }
