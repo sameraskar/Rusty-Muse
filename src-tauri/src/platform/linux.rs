@@ -8,7 +8,7 @@
 //! read the screen. Microphone permission is granted for the muse hosts only,
 //! exactly like the Windows permission handler.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -45,6 +45,24 @@ pub fn on_main<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
     rx.recv().ok()
 }
 
+/// The save name for a Linux download. wry builds the destination from the name
+/// WebKitGTK suggests from the response (Content-Disposition, or the URL's last
+/// segment), so a real suggested name wins over the URL path, which on muse.ai
+/// blob downloads has no file name. The generic "download" placeholder falls
+/// through to the URL name and then to "download" itself.
+pub fn download_save_name(destination: &Path, url: &Url) -> String {
+    let suggested = destination
+        .file_name()
+        .map(|name| crate::downloads::clean_file_name(&name.to_string_lossy()))
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("download"));
+    match suggested {
+        Some(name) => name,
+        None => crate::webview_hooks::cleaned_or_default(
+            &crate::downloads::file_name_from_url(url),
+        ),
+    }
+}
+
 /// Attaches the handlers that on Windows live in `webview_hooks::install`. On
 /// Linux the Tauri builder is the layer that sees downloads and new windows,
 /// so they are wired here, before the webview exists. The decisions are the
@@ -58,11 +76,9 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
     let download_app = app.clone();
     builder = builder.on_download(move |_webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
-            let file_name = crate::webview_hooks::cleaned_or_default(
-                &crate::downloads::file_name_from_url(&url),
-            );
+            let file_name = download_save_name(&destination, &url);
             let target = crate::downloads::live_target(&downloads_dir, &file_name);
-            log::info!("download requested: {url} -> {}", target.display());
+            log::info!("download requested: {url} -> {file_name}");
             crate::downloads::download_started();
             *destination = target;
             true
@@ -294,4 +310,44 @@ fn report_download_done(app: &AppHandle, name: &str) {
     std::thread::spawn(move || {
         crate::webview_hooks::open_downloads_folder_after_dialog(&app, &name);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(raw: &str) -> Url {
+        Url::parse(raw).expect("test URL")
+    }
+
+    #[test]
+    fn a_download_uses_the_suggested_name_when_the_url_has_none() {
+        let destination = PathBuf::from("/home/user/Downloads/Holiday clip.mp4");
+        assert_eq!(
+            download_save_name(&destination, &parse("https://muse.ai/blob/9f3a2c")),
+            "Holiday clip.mp4"
+        );
+    }
+
+    #[test]
+    fn a_download_falls_back_from_the_placeholder_to_the_url_name_then_download() {
+        let destination = PathBuf::from("/home/user/Downloads/download");
+        assert_eq!(
+            download_save_name(&destination, &parse("https://muse.ai/files/report.pdf")),
+            "report.pdf"
+        );
+        assert_eq!(
+            download_save_name(&destination, &parse("https://muse.ai/blob/9f3a2c")),
+            "download"
+        );
+    }
+
+    #[test]
+    fn a_suggested_name_is_cleaned_before_use() {
+        let destination = PathBuf::from("/home/user/Downloads/a:b*c?.txt");
+        assert_eq!(
+            download_save_name(&destination, &parse("https://muse.ai/blob/9f3a2c")),
+            "abc.txt"
+        );
+    }
 }
