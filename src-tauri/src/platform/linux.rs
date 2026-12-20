@@ -52,7 +52,7 @@ fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> Work
     }
     let variables = APPLIED_VARIABLES
         .into_iter()
-        .filter(|name| !user_set(*name))
+        .filter(|name| !user_set(name))
         .collect();
     WorkaroundPlan { variables }
 }
