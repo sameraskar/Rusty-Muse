@@ -60,6 +60,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11 or a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -197,10 +198,50 @@ monitor. Report `RSS` and `PSS` if you can (`smem` or
 | Autostart | | | |
 | Memory numbers | | | |
 | Crash rebuild, single instance | | | |
+| Wayland NVIDIA rendering | | | |
+| AppImage GStreamer lines | | | |
 
 Report the result on the GitHub issue tracker with your distribution,
 desktop environment, session type, the commit hash in the artifact name and
 the log tail from `~/.config/com.samer.musewrapper/logs/muse.log`.
+
+## If the window is blank white on Wayland
+
+One tester on CachyOS (KDE Plasma, Wayland, proprietary NVIDIA driver,
+AppImage) saw a blank white window that crashed or hung with
+`Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`. The same AppImage loaded with
+`env GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1`.
+
+From the next build on `beta`, Rusty Muse applies the WebKitGTK and NVIDIA
+switches from that workaround by itself when it detects a Wayland session and
+the proprietary NVIDIA driver (`/proc/driver/nvidia/version` or
+`/sys/module/nvidia`): `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
+`__NV_DISABLE_EXPLICIT_SYNC=1`. Each variable is set only when it is not
+already set, so a value you set yourself is never overwritten. X11, and
+Wayland with another driver such as Nouveau, Intel or AMD, get no variables,
+and the app never sets `WEBKIT_DISABLE_COMPOSITING_MODE` or `GDK_BACKEND`.
+The log line `Wayland NVIDIA workaround applied: ...` in
+`~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
+
+If the window is still blank or hangs, please try the runs below and report
+each result:
+
+1. Run with no variables set and paste the log lines from
+   `~/.config/com.samer.musewrapper/logs/muse.log`, including any
+   `Wayland NVIDIA workaround applied` line:
+
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+
+2. Report the session and desktop:
+   `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
+3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
+4. Run each switch on its own, one run each, and say which one, if any,
+   makes the window render:
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux
 

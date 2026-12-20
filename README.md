@@ -199,6 +199,14 @@ section describes Linux beta behavior and the shared beta release downloads.
   lines appear with working audio and video, note them as a log line only in
   `TESTING-LINUX.md`; no packaging change is planned until the cause is
   confirmed.
+- **Wayland with NVIDIA**: on a Wayland session with the proprietary NVIDIA
+  driver the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
+  `__NV_DISABLE_EXPLICIT_SYNC=1` before the window starts, because WebKitGTK
+  can otherwise open a blank white window or hang. A variable you already set
+  is never overwritten, X11 and non-NVIDIA drivers get no variables, and
+  `WEBKIT_DISABLE_COMPOSITING_MODE` and `GDK_BACKEND` are never set by the
+  app. If the window is still blank, see the troubleshooting steps in
+  [TESTING-LINUX.md](TESTING-LINUX.md).
 - **macOS**: out of scope for this beta; no macOS build or package is
   produced.
 

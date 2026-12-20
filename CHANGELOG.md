@@ -2,6 +2,16 @@
 
 All user facing changes to Rusty Muse. Versions match the installer version.
 
+## [Unreleased]
+
+- Linux: on a Wayland session with the proprietary NVIDIA driver the app now
+  sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `__NV_DISABLE_EXPLICIT_SYNC=1`
+  at startup to avoid the blank white window reported with the first beta.
+  Values you set yourself are kept, and X11 and other drivers are unchanged.
+- Docs: README and TESTING-LINUX cover the blank Wayland window, the switches
+  to try and what to report, and the AppImage GStreamer `appsink` and
+  `autoaudiosink` log lines that may be log-only.
+
 ## [1.2.0-beta.1] - 2026-12-19
 
 First beta prerelease for the Linux build and the beta release system. This is
