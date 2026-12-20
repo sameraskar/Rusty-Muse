@@ -50,7 +50,10 @@ fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> Work
     if session != Session::Wayland || !nvidia {
         return WorkaroundPlan::default();
     }
-    let variables = APPLIED_VARIABLES.into_iter().filter(|name| !user_set(*name)).collect();
+    let variables = APPLIED_VARIABLES
+        .into_iter()
+        .filter(|name| !user_set(*name))
+        .collect();
     WorkaroundPlan { variables }
 }
 
@@ -58,7 +61,10 @@ fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> Work
 /// when it is unset or empty does a non-empty `WAYLAND_DISPLAY` stand in for
 /// it. An explicit `x11` or any other value is not Wayland.
 fn detect_session(session_type: Option<&str>, wayland_display: Option<&str>) -> Session {
-    if let Some(value) = session_type.map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(value) = session_type
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         return if value.eq_ignore_ascii_case("wayland") {
             Session::Wayland
         } else {
@@ -101,7 +107,10 @@ pub fn apply_wayland_gpu_workaround() {
     for name in &planned.variables {
         std::env::set_var(name, "1");
     }
-    log::info!("Wayland NVIDIA workaround applied: {}", planned.variables.join(", "));
+    log::info!(
+        "Wayland NVIDIA workaround applied: {}",
+        planned.variables.join(", ")
+    );
 }
 
 /// Linux has no equivalent global flag to read, so this is false and the exit
@@ -481,7 +490,9 @@ mod tests {
             planned.variables,
             vec![NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER]
         );
-        assert!(!planned.variables.contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
+        assert!(!planned
+            .variables
+            .contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
         assert!(!planned.variables.contains(&"GDK_BACKEND"));
     }
 
@@ -512,7 +523,9 @@ mod tests {
                     assert!(planned.variables.contains(&expected));
                 }
             }
-            assert!(!planned.variables.contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
+            assert!(!planned
+                .variables
+                .contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
             assert!(!planned.variables.contains(&"GDK_BACKEND"));
         }
     }
@@ -521,8 +534,14 @@ mod tests {
     fn the_session_is_wayland_only_when_the_desktop_says_so() {
         assert_eq!(detect_session(Some("wayland"), None), Session::Wayland);
         assert_eq!(detect_session(Some(" Wayland "), None), Session::Wayland);
-        assert_eq!(detect_session(Some("x11"), Some("wayland-0")), Session::Other);
-        assert_eq!(detect_session(Some(""), Some("wayland-0")), Session::Wayland);
+        assert_eq!(
+            detect_session(Some("x11"), Some("wayland-0")),
+            Session::Other
+        );
+        assert_eq!(
+            detect_session(Some(""), Some("wayland-0")),
+            Session::Wayland
+        );
         assert_eq!(detect_session(None, Some("wayland-0")), Session::Wayland);
         assert_eq!(detect_session(None, Some("  ")), Session::Other);
         assert_eq!(detect_session(None, None), Session::Other);
