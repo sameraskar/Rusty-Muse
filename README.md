@@ -186,6 +186,19 @@ section describes Linux beta behavior and the shared beta release downloads.
   numbers depend on WebKitGTK and the distribution's browser engine, so they
   are measured by the tester and recorded in TESTING-LINUX.md before any
   number is published.
+- **Media and GStreamer**: one AppImage tester on CachyOS saw `appsink` and
+  `autoaudiosink` not found lines in the AppImage log while the host GStreamer
+  plugins were installed. This is a log report, not yet a confirmed media
+  failure: the tester has not said whether audio, video or the microphone
+  actually fail, or whether the `.deb` shows the same lines. The likely cause
+  is that the AppImage's bundled WebKitGTK runtime looks for GStreamer plugins
+  in its own path and does not see the host plugins. On Arch and CachyOS the
+  host packages are `gst-plugins-base` (provides `appsink`) and
+  `gst-plugins-good` (provides `autoaudiosink`), with `gst-libav`,
+  `gst-plugins-bad` and `gst-plugins-ugly` for wider codec coverage. If those
+  lines appear with working audio and video, note them as a log line only in
+  `TESTING-LINUX.md`; no packaging change is planned until the cause is
+  confirmed.
 - **macOS**: out of scope for this beta; no macOS build or package is
   produced.
 

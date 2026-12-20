@@ -231,3 +231,12 @@ the log tail from `~/.config/com.samer.musewrapper/logs/muse.log`.
   notification and the download complete dialog instead.
 - **Updates**: not wired for the Linux beta. The in-app check shows a notice
   instead of an update dialog, and the automatic check does nothing.
+- **AppImage GStreamer lines**: the AppImage may log `appsink` and
+  `autoaudiosink` not found even when the host plugins are installed, because
+  the bundled runtime can use its own plugin path. On Arch and CachyOS the
+  host packages are `gst-plugins-base`, `gst-plugins-good` and, for wider
+  codec coverage, `gst-libav`, `gst-plugins-bad` and `gst-plugins-ugly`.
+  This is not yet confirmed as a real media failure. Please report whether
+  audio, video or the microphone actually fail, whether the `.deb` shows the
+  same lines, and the GStreamer lines from the terminal, so it can be
+  recorded as a log-only limit or a real bug.
