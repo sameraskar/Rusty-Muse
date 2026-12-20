@@ -6,7 +6,9 @@
 //! Screenshot uses the GTK way of reading the screen, so it works on an X11
 //! session and degrades to a clear error on Wayland, where a client cannot
 //! read the screen. Microphone permission is granted for the muse hosts only,
-//! exactly like the Windows permission handler.
+//! exactly like the Windows permission handler. The startup environment
+//! switches for Wayland with the proprietary NVIDIA driver are decided and set
+//! here too.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +22,87 @@ use tauri::{AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder};
 use webkit2gtk::{PermissionRequestExt, WebViewExt};
 
 use crate::state::AppCore;
+
+/// The two environment switches the Wayland NVIDIA workaround may add. The
+/// other two variables in the tester's workaround,
+/// `WEBKIT_DISABLE_COMPOSITING_MODE` and `GDK_BACKEND`, are never set by the
+/// app: the first is a heavier fallback, and the second would force X11 and
+/// lose native Wayland where it already works.
+const NV_DISABLE_EXPLICIT_SYNC: &str = "__NV_DISABLE_EXPLICIT_SYNC";
+const WEBKIT_DISABLE_DMABUF_RENDERER: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+const APPLIED_VARIABLES: [&str; 2] = [NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Session {
+    Wayland,
+    Other,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WorkaroundPlan {
+    variables: Vec<&'static str>,
+}
+
+/// Decides which switches the workaround adds. Only a Wayland session with the
+/// proprietary NVIDIA driver gets anything, and a variable that is already set
+/// is left exactly as the user set it.
+fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> WorkaroundPlan {
+    if session != Session::Wayland || !nvidia {
+        return WorkaroundPlan::default();
+    }
+    let variables = APPLIED_VARIABLES.into_iter().filter(|name| !user_set(*name)).collect();
+    WorkaroundPlan { variables }
+}
+
+/// The desktop session type. `XDG_SESSION_TYPE` is the documented answer; only
+/// when it is unset or empty does a non-empty `WAYLAND_DISPLAY` stand in for
+/// it. An explicit `x11` or any other value is not Wayland.
+fn detect_session(session_type: Option<&str>, wayland_display: Option<&str>) -> Session {
+    if let Some(value) = session_type.map(str::trim).filter(|value| !value.is_empty()) {
+        return if value.eq_ignore_ascii_case("wayland") {
+            Session::Wayland
+        } else {
+            Session::Other
+        };
+    }
+    if wayland_display.is_some_and(|value| !value.trim().is_empty()) {
+        Session::Wayland
+    } else {
+        Session::Other
+    }
+}
+
+/// Proprietary NVIDIA driver detection: the driver's proc entry or its loaded
+/// kernel module. The paths are parameters so tests can point at a temporary
+/// folder without the hardware.
+fn nvidia_driver_present(proc_version: &Path, sys_module: &Path) -> bool {
+    proc_version.exists() || sys_module.exists()
+}
+
+/// On a Wayland session with the proprietary NVIDIA driver WebKitGTK can open
+/// a blank white window or hang. The two switches applied here are the
+/// WebKitGTK and NVIDIA settings for that combination: they keep the DMA-BUF
+/// renderer and explicit sync out of the failing path. Nothing is set on X11,
+/// on Wayland with another driver, or for a variable the user already set, so
+/// working desktops keep their normal rendering. Called once at startup before
+/// Tauri and GTK start.
+pub fn apply_wayland_gpu_workaround() {
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let session = detect_session(session_type.as_deref(), wayland_display.as_deref());
+    let nvidia = nvidia_driver_present(
+        Path::new("/proc/driver/nvidia/version"),
+        Path::new("/sys/module/nvidia"),
+    );
+    let planned = plan(session, nvidia, |name| std::env::var_os(name).is_some());
+    if planned.variables.is_empty() {
+        return;
+    }
+    for name in &planned.variables {
+        std::env::set_var(name, "1");
+    }
+    log::info!("Wayland NVIDIA workaround applied: {}", planned.variables.join(", "));
+}
 
 /// Linux has no equivalent global flag to read, so this is false and the exit
 /// path keeps its normal tray semantics.
@@ -389,5 +472,81 @@ mod tests {
         assert!(!origin.contains("secret"));
         assert!(!origin.contains("9f3a2c"));
         assert_eq!(download_origin(&parse("data:text/plain,hello")), "data");
+    }
+
+    #[test]
+    fn wayland_with_nvidia_applies_both_switches_and_nothing_heavier() {
+        let planned = plan(Session::Wayland, true, |_| false);
+        assert_eq!(
+            planned.variables,
+            vec![NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER]
+        );
+        assert!(!planned.variables.contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
+        assert!(!planned.variables.contains(&"GDK_BACKEND"));
+    }
+
+    #[test]
+    fn wayland_without_nvidia_applies_nothing() {
+        let planned = plan(Session::Wayland, false, |_| false);
+        assert!(planned.variables.is_empty());
+    }
+
+    #[test]
+    fn x11_with_nvidia_applies_nothing() {
+        let planned = plan(Session::Other, true, |_| false);
+        assert!(planned.variables.is_empty());
+    }
+
+    #[test]
+    fn a_variable_the_user_already_set_is_respected() {
+        for present in [
+            NV_DISABLE_EXPLICIT_SYNC,
+            WEBKIT_DISABLE_DMABUF_RENDERER,
+            "WEBKIT_DISABLE_COMPOSITING_MODE",
+            "GDK_BACKEND",
+        ] {
+            let planned = plan(Session::Wayland, true, |name| name == present);
+            assert!(!planned.variables.contains(&present));
+            for expected in APPLIED_VARIABLES {
+                if expected != present {
+                    assert!(planned.variables.contains(&expected));
+                }
+            }
+            assert!(!planned.variables.contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
+            assert!(!planned.variables.contains(&"GDK_BACKEND"));
+        }
+    }
+
+    #[test]
+    fn the_session_is_wayland_only_when_the_desktop_says_so() {
+        assert_eq!(detect_session(Some("wayland"), None), Session::Wayland);
+        assert_eq!(detect_session(Some(" Wayland "), None), Session::Wayland);
+        assert_eq!(detect_session(Some("x11"), Some("wayland-0")), Session::Other);
+        assert_eq!(detect_session(Some(""), Some("wayland-0")), Session::Wayland);
+        assert_eq!(detect_session(None, Some("wayland-0")), Session::Wayland);
+        assert_eq!(detect_session(None, Some("  ")), Session::Other);
+        assert_eq!(detect_session(None, None), Session::Other);
+    }
+
+    #[test]
+    fn nvidia_is_detected_from_proc_or_the_loaded_module() {
+        let base =
+            std::env::temp_dir().join(format!("rusty-muse-nvidia-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let proc_version = base.join("proc/driver/nvidia/version");
+        let sys_module = base.join("sys/module/nvidia");
+        assert!(!nvidia_driver_present(&proc_version, &sys_module));
+
+        std::fs::create_dir_all(&sys_module).expect("temp sys module dir");
+        assert!(nvidia_driver_present(&proc_version, &sys_module));
+        std::fs::remove_dir_all(&sys_module).expect("remove temp sys module dir");
+        assert!(!nvidia_driver_present(&proc_version, &sys_module));
+
+        let proc_parent = proc_version.parent().expect("proc parent");
+        std::fs::create_dir_all(proc_parent).expect("temp proc dir");
+        std::fs::write(&proc_version, "test").expect("temp proc version file");
+        assert!(nvidia_driver_present(&proc_version, &sys_module));
+
+        std::fs::remove_dir_all(&base).expect("remove temp base dir");
     }
 }
