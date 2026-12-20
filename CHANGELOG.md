@@ -4,6 +4,9 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+- Linux: first start on Wayland with the proprietary NVIDIA driver should
+  render a working window instead of the blank white window reported on
+  CachyOS; if it is still blank, follow the report steps in `TESTING-LINUX.md`.
 - Linux: on a Wayland session with the proprietary NVIDIA driver the app now
   sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `__NV_DISABLE_EXPLICIT_SYNC=1`
   at startup to avoid the blank white window reported with the first beta.
