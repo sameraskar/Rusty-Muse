@@ -266,6 +266,7 @@ impl ExternalOpenLimiter {
 }
 
 /// Only user-initiated new window requests may open the default browser (F-15).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn allow_new_window(user_initiated: bool) -> bool {
     user_initiated
 }

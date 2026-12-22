@@ -118,14 +118,11 @@ fn nvidia_driver_present(proc_version: &Path, sys_module: &Path) -> bool {
 /// working desktops keep their normal rendering. Called once at startup before
 /// Tauri and GTK start.
 pub fn apply_wayland_gpu_workaround() {
-    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
-    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
-    let gdk_backend = std::env::var("GDK_BACKEND").ok();
-    let session = detect_session(
-        session_type.as_deref(),
-        wayland_display.as_deref(),
-        gdk_backend.as_deref(),
-    );
+    let session = if is_wayland_session() {
+        Session::Wayland
+    } else {
+        Session::Other
+    };
     let nvidia = nvidia_driver_present(
         Path::new("/proc/driver/nvidia/version"),
         Path::new("/sys/module/nvidia"),
@@ -503,7 +500,7 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     // F-06: honor `gpu_acceleration: false` in WebKitGTK itself, not just by
     // switching profile directories.
     if !app.state::<AppCore>().config_snapshot().gpu_acceleration {
-        if let Some(settings) = webkit2gtk::WebViewExt::settings(&webview) {
+        if let Some(settings) = webkit2gtk::WebViewExt::settings(webview) {
             settings
                 .set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
             log::info!("WebKitGTK hardware acceleration disabled via config");
