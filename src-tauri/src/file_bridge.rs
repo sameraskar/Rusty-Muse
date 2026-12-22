@@ -137,6 +137,23 @@ pub fn has_forbidden_raw_syntax(raw: &str) -> Option<&'static str> {
     None
 }
 
+/// Strips Windows `\\?\` verbatim prefix from a drive path returned by
+/// `fs::canonicalize`, leaving UNC/device paths intact so they stay rejected.
+pub fn clean_display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest.to_string();
+        }
+    }
+    text.to_string()
+}
+
 /// Rejects dotfiles and well-known credential/key filenames inside granted folders.
 pub fn is_denied_secret_component(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -166,18 +183,16 @@ pub fn is_denied_secret_component(name: &str) -> bool {
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
+        meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
     }
-    false
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Walks every existing segment from `root` to `target` rejecting any symlink,
@@ -215,13 +230,14 @@ pub fn resolve_scoped_path(
     allowed_roots: &[String],
     allow_missing_leaf: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
-    if let Some(reason) = has_forbidden_raw_syntax(root_raw) {
+    let cleaned_root = clean_display_path(Path::new(root_raw));
+    if let Some(reason) = has_forbidden_raw_syntax(&cleaned_root) {
         return Err(reason.to_string());
     }
     if let Some(reason) = has_forbidden_raw_syntax(relative_raw) {
         return Err(reason.to_string());
     }
-    let root_input = Path::new(root_raw);
+    let root_input = Path::new(&cleaned_root);
     let canonical_root =
         fs::canonicalize(root_input).map_err(|_| "granted folder does not exist".to_string())?;
 

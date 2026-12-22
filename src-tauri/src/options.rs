@@ -368,7 +368,7 @@ pub fn options_pick_folder(
         );
         return Err(reason.to_string());
     }
-    let display = canonical.to_string_lossy().to_string();
+    let display = file_bridge::clean_display_path(&canonical);
     windowing::change_config(&app, |config| {
         if !config.file_access.allowed_folders.contains(&display) {
             config.file_access.allowed_folders.push(display.clone());
