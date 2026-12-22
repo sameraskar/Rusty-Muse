@@ -34,7 +34,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.1-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.2-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -45,8 +45,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -275,8 +275,17 @@ If the window is still blank or hangs, please try the runs below on
 - **Tray tooltip**: AppIndicator has no tray tooltip, so the download notice
   on the tooltip is Windows only. Linux gets the download completion
   notification and the download complete dialog instead.
-- **Updates**: not wired for the Linux beta. The in-app check shows a notice
-  instead of an update dialog, and the automatic check does nothing.
+- **Updates**: beta builds default to the `beta` channel (`beta-latest.json`
+  on the rolling `beta-channel` prerelease). Signed AppImage builds update in
+  place when `APPIMAGE` is set; `.deb` installs cannot self-install and show a
+  manual download notice instead. Test both paths during beta hardware checks.
+- **Rusty Options & optional MCP bridges**: verify **Rusty Options** opens
+  above **Quit Rusty Muse**, syncs toggles with the tray menu, shows file
+  access and computer use as `off` by default (zero listeners bound), and
+  closes cleanly (window destroyed on close).
+- **X11 computer use note**: `computer_type_text` handles ASCII characters only;
+  non-ASCII characters are skipped. On Wayland, computer use returns an
+  explicit restriction error without crashing.
 - **AppImage GStreamer lines**: the AppImage may log `appsink` and
   `autoaudiosink` not found even when the host plugins are installed, because
   the bundled runtime can use its own plugin path. On Arch and CachyOS the

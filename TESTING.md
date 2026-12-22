@@ -114,6 +114,17 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.2
+
+| Check | How | Expected |
+| --- | --- | --- |
+| beta.2-A (Rusty Options) | Right click the tray, click **Rusty Options** (above **Quit Rusty Muse**) | Opens isolated local settings window; toggling **Enable destroy**, zoom or download dialog stays in sync with the tray menu; closing destroys the window |
+| beta.2-B (Update channel) | In **Rusty Options**, verify default channel is `beta`, switch to `stable` and back to `beta`, run **Check for updates** | Beta checks `beta-latest.json`; stable checks `latest.json`; no downgrade offered from `1.2.0-beta.2` to `1.1.6` |
+| beta.2-C (Zero listeners by default) | With file access `off` and computer use `off`, run `netstat -ano` (or `Get-NetTCPConnection -LocalPort 38451`) | Nothing listening on port `38451` |
+| beta.2-D (File access & default Deny) | Enable `read_write_ask`, pick a non-system test folder, confirm token appears in Options, issue an MCP `fs_read_file` and `fs_write_file` | Read succeeds inside granted folder; `..` traversal and dotfiles are denied; write raises native dialog with **Deny** as default button; audit log records action without file contents |
+| beta.2-E (Computer use & kill switch) | Enable `observe_only` or `ask_every_action`, test `computer_screenshot` and an action, then press `Ctrl+Alt+Shift+K` (or tray/Options kill switch) | Screenshot returns PNG; elevated window is refused; input asks with default **Deny**; kill switch stops the MCP listener immediately and sets both levels back to `off` |
+| beta.2-F (Main isolation) | Verify main `muse.ai` page has no access to Options commands | `window.__TAURI__` is not exposed; main capability remains `permissions: []` |
+
 ## Owner machine tests for 1.1.5
 
 | Check | How | Expected |

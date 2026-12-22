@@ -4,6 +4,11 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+## [1.2.0-beta.2] - 2026-12-22
+
+Second beta prerelease across Windows and Linux. Stable Windows `1.1.6` and
+`latest.json` remain untouched.
+
 - Group 1 audit fixes (F-01, F-02, F-04, F-06, F-07, F-08, F-09, F-10, F-12,
   F-13, F-15, F-16, F-18):
   - Linux permissions now grant `UserMediaPermissionRequest` (mic/camera),
@@ -28,21 +33,50 @@ All user facing changes to Rusty Muse. Versions match the installer version.
     opens are rate-limited.
   - Support issue prefill text and bug report template are now OS-aware.
 - Group 2 packaging, CI and docs alignment (F-03, F-11, F-14, F-17, F-19,
-  F-20): Linux CI and beta builds target `ubuntu-22.04` for a lower glibc
+  F-20): Linux CI and beta builds target `ubuntu-22.04` for a lower glibc 2.35
   floor, CI sanity-checks extracted AppImage contents and bundled media libs,
   `build.yml` artifact names reflect the branch, and `README.md`, `SECURITY.md`,
   `TESTING.md`, `TESTING-LINUX.md` and `AGENTS.md` are aligned with the code
   (including reminding maintainers to merge the `!v*-beta.*` guard into `main`).
-- Linux: first start on Wayland with the proprietary NVIDIA driver should
-  render a working window instead of the blank white window reported on
-  CachyOS; if it is still blank, follow the report steps in `TESTING-LINUX.md`.
-- Linux: on a Wayland session with the proprietary NVIDIA driver the app now
-  sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `__NV_DISABLE_EXPLICIT_SYNC=1`
-  at startup to avoid the blank white window reported with the first beta.
-  Values you set yourself are kept, and X11 and other drivers are unchanged.
-- Docs: README and TESTING-LINUX cover the blank Wayland window, the switches
-  to try and what to report, and the AppImage GStreamer `appsink` and
-  `autoaudiosink` log lines that may be log-only.
+- Group 3 update channels and beta auto-update (F-05): added `update_channel`
+  (`stable` or `beta`, defaulting to `beta` on `-beta.` builds), dynamic
+  endpoints (`latest.json` untouched for stable, `beta-latest.json` on the
+  rolling `beta-channel` prerelease for beta), forward-only SemVer check,
+  per-platform URL sanity checks, download progress logging, signed Windows
+  NSIS and Linux AppImage auto-install (`APPIMAGE` set), and manual notice for
+  `.deb` installs.
+- Group 4 Rusty Options: added isolated local `options` window above **Quit
+  Rusty Muse** with its own capability manifest (`capabilities/options.json`),
+  strict CSP, destroyed on close, leaving the main `muse.ai` window at
+  `permissions: []`. Syncs update channel, auto-check, check now, version,
+  **Enable destroy**, hidden threshold, autostart, zoom, download dialog, GPU
+  acceleration (restart warning), folders, log zip, file access and computer
+  use levels, kill switch, and append-only audit log view with the tray menu.
+- Group 5 optional local file access (disabled by default): localhost-only
+  Streamable HTTP MCP server (`127.0.0.1:<port>/mcp`, zero listeners until
+  enabled and a folder is granted) with loopback `Host` check and 256-bit
+  bearer token. Exposes `fs_list_grants`, `fs_list_dir`, `fs_read_file` and
+  `fs_write_file` with native folder picker, read-only default, per-write
+  native approval (default **Deny**), system/secret/app-dir denylist, canonical
+  confinement, symlink/junction/reparse/UNC/ADS/NUL/dotfile rejection, 1 MB and
+  30 req/min limits, and append-only audit log without file contents.
+- Group 6 optional computer use (disabled by default): adds levels `off`,
+  `observe_only`, `ask_every_action` and `trusted_allowlist` over the same
+  local MCP server (`computer_screenshot`, `computer_mouse_move`,
+  `computer_mouse_click`, `computer_mouse_scroll`, `computer_type_text`,
+  `computer_key_press`), pure-Rust PNG/Base64 encoders, elevated/root window
+  refusal, per-action approval defaulting to **Deny**, 30 req/min limit,
+  Wayland explicit restriction errors, X11 runtime `dlopen` (`libX11.so.6`,
+  `libXtst.so.6`), and dynamic global kill-switch hotkey `Ctrl+Alt+Shift+K`
+  registered only while the MCP server is running.
+- Linux: on a Wayland session with the proprietary NVIDIA driver the app sets
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `__NV_DISABLE_EXPLICIT_SYNC=1` at
+  startup unless already set by the user. X11, `GDK_BACKEND=x11`, and other
+  drivers are unchanged.
+- Docs: release notes `docs/releases/v1.2.0-beta.2.md`, updated `README.md`,
+  `SECURITY.md`, `TESTING.md` and `TESTING-LINUX.md` covering Rusty Options,
+  update channels, optional MCP bridges, Stage 0 `muse.ai` custom connector
+  notes, and hardware-pending Linux retest steps.
 
 ## [1.2.0-beta.1] - 2026-12-19
 

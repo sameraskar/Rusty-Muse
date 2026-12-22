@@ -24,10 +24,48 @@ is useful, but read it first and remove anything personal.
   update checks are on. Nothing about you is sent: the request carries no
   identifiers, and the response is a public release manifest.
 - Nothing else is sent anywhere except what muse.ai itself loads in the window.
-- No native API is exposed to the page. The page is muse.ai in the system
-  WebView2 runtime and cannot call into the Rust side. Update checks, the support
-  log and every tray action run in the shell, so a compromised page cannot reach
-  the updater.
+- No native API is exposed to the remote `muse.ai` page. The `main` window
+  keeps `permissions: []` in `src-tauri/capabilities/default.json` and cannot
+  call into the Rust side. Update checks, the support log, every tray action,
+  and the optional local bridges run in the shell, so a compromised page cannot
+  reach them.
+- **Rusty Options** runs in a separate local window (`label = "options"`) with
+  its own capability manifest (`src-tauri/capabilities/options.json`), a strict
+  CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data:; connect-src 'none'`), no click-forwarding script, no
+  external navigation, and is destroyed on close. Every Options command checks
+  that the caller window label is `"options"`.
+- **Optional local MCP bridges (disabled by default)**: file access and
+  computer use are both `off` by default, never prompt on their own, and bind
+  zero TCP listeners until explicitly enabled (and, for file access, at least
+  one folder is granted). When active, the Streamable HTTP server binds
+  `127.0.0.1:<port>/mcp` only (default `38451`), validates loopback `Host`
+  headers against DNS rebinding, and checks a per-session 256-bit CSPRNG bearer
+  token in constant time.
+  - File access denies filesystem/home roots, Rusty Muse app directories,
+    system, credential and browser profile folders; rejects symlinks,
+    junctions/reparse points, `..` traversal, UNC/device prefixes, ADS, NUL and
+    dotfiles; enforces 1 MB and 30 req/min limits; and requires a native
+    approval dialog (default **Deny**) for every write. Note: `fs_write_file`
+    validates canonical confinement before showing the dialog, leaving a small
+    TOCTOU window if another local process swaps a parent directory while the
+    dialog is open.
+  - Computer use refuses elevated or root windows (fail closed), defaults every
+    action approval dialog to **Deny** (except foreground apps listed in
+    `allowed_apps` under `trusted_allowlist`), enforces 30 req/min limits,
+    refuses synthetic input and capture on Wayland with explicit errors, and
+    never logs typed text or screenshot bytes.
+  - The kill switch stops both bridges immediately from the tray menu, **Rusty
+    Options**, or the dynamic global hotkey `Ctrl+Alt+Shift+K` (registered only
+    while the MCP server is running).
+  - The append-only audit log records timestamp, bridge, action, decision,
+    sanitized target and reason, never file contents, typed text or images.
+- Update channel switching uses `latest.json` for `stable` (untouched) and
+  `beta-latest.json` on the rolling `beta-channel` prerelease for `beta`. Both
+  verify installer signatures against `plugins.updater.pubkey` and enforce
+  forward-only SemVer (no automatic downgrades). Linux `.deb` installs cannot
+  self-install and only show a manual download notice; AppImage installs update
+  in place only when `APPIMAGE` is set.
 - Native permissions are narrower than the navigation allowlist. Microphone,
   camera and site notifications are granted to `https://muse.ai` (and
   subdomains) only on both Windows (WebView2) and Linux (WebKitGTK). The

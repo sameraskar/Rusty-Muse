@@ -18,13 +18,15 @@ separate, independent project with its own focus:
   Windows already ships, so there is no bundled Chromium.
 - **Light.** The installer is about 2.7 MB. With **Enable destroy** ticked, the
   hidden app falls to a shell of about 7.4 MB.
-- **Fewer permissions.** The page gets no access to your local files and no
-  control of your PC. Nothing is asked beyond sign-in; on `https://muse.ai`
-  specifically, microphone, camera and site notifications are granted so voice
-  dictation, video and in-page notices work without repeated prompts, while
-  geolocation, clipboard reads and all other permissions are explicitly denied.
-  Partner sign-in hosts receive no permissions. A download you start yourself
-  is saved to your Downloads folder.
+- **Fewer permissions.** By default the page gets no access to your local
+  files and no control of your PC. Nothing is asked beyond sign-in; on
+  `https://muse.ai` specifically, microphone, camera and site notifications are
+  granted so voice dictation, video and in-page notices work without repeated
+  prompts, while geolocation, clipboard reads and all other permissions are
+  explicitly denied. Partner sign-in hosts receive no permissions. A download
+  you start yourself is saved to your Downloads folder. Optional,
+  disabled-by-default local MCP bridges for scoped file access and computer use
+  are available in **Rusty Options** on beta builds.
 - **Desktop extras.** Tray resident, `Ctrl+Alt+M` to summon, a screenshot
   shortcut straight to the clipboard, downloads, and zoom that persists across
   restarts.
@@ -59,11 +61,32 @@ links to your browser when the site's own script swallows the click. It reads
 nothing, writes nothing and sends nothing except that one `window.open`. It is
 described under External links.
 
-### A possible folder bridge
+### Optional local file access and computer use (beta, disabled by default)
 
-Not present now. If one is ever built, it will be disabled by default, will
-never ask for access, and will only reach the narrowly scoped folder you grant
-it yourself.
+On `1.2.0-beta.2` and later beta builds, **Rusty Options** offers two optional
+local MCP bridges, both **off by default**:
+
+- **File access** (`off`, `read_only`, `read_write_ask`): native folder picker
+  only, scoped grants, system/secret/app-dir denylist, canonical confinement,
+  symlink/junction/reparse/traversal/UNC/ADS/NUL/dotfile rejection, 1 MB and
+  30 req/min limits, and native approval (default **Deny**) on every write.
+- **Computer use** (`off`, `observe_only`, `ask_every_action`,
+  `trusted_allowlist`): screenshot and mouse/keyboard tools with elevated/root
+  refusal, approval defaulting to **Deny**, 30 req/min limits, and Wayland
+  explicit restriction errors. On X11, text typing is ASCII-only.
+
+Zero TCP listeners bind until you explicitly turn a bridge on (and, for file
+access, grant a folder). Both stop immediately via the kill switch in the tray
+menu, **Rusty Options**, or `Ctrl+Alt+Shift+K` (registered only while active).
+Actions are recorded to an append-only audit log without file contents, typed
+text or screenshot bytes.
+
+The server listens on localhost only (`POST http://127.0.0.1:<port>/mcp`,
+default port `38451`) with loopback `Host` checks and a per-session 256-bit
+bearer token. Because `muse.ai` runs in Meta's cloud, connecting it via
+Settings, Connectors, Add custom connector requires your own HTTPS tunnel (for
+example Cloudflare Tunnel or Tailscale Funnel). Rusty Muse ships no relay
+service and never reverse-engineers the official app's protocol.
 
 ### Active development
 
@@ -112,15 +135,18 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. Linux updates are not automatic. Download each beta prerelease
-  manually. The Linux code's current beta version is `1.2.0-beta.1`. Stable
-  Windows users see no update from this work.
+  checksums. The current beta version is `1.2.0-beta.2`. Beta builds default
+  to the `beta` update channel (`beta-latest.json` on the rolling
+  `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
+  (`APPIMAGE` set) auto-update with signature verification, while `.deb`
+  installs check and show a manual download notice. Stable Windows users on
+  `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.1-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.2-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
   Windows beta testers can download the Windows installer from the same page.
@@ -186,9 +212,11 @@ section describes Linux beta behavior and the shared beta release downloads.
   Windows.
 - **Offline page**: the offline page with its Retry button is Windows only.
   On Linux a failed load shows WebKitGTK's built-in error page.
-- **Updates**: not wired for the Linux beta. There is no Linux entry in the
-  update manifest, so **Check for updates** opens a notice saying updates are
-  not wired yet, and the automatic check does nothing.
+- **Updates**: beta builds default to the `beta` channel (`beta-latest.json`
+  on the rolling `beta-channel` prerelease). Signed AppImage builds update in
+  place when `APPIMAGE` is set; `.deb` installs cannot self-install and show a
+  manual download notice instead. You can switch between `stable` and `beta`
+  in **Rusty Options**.
 - **Memory**: no memory figures are claimed for Linux. The hidden and
   destroyed states are expected to behave like the Windows ladder, but the
   numbers depend on WebKitGTK and the distribution's browser engine, so they
@@ -500,9 +528,13 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 
 ## Known limits
 
-- No local file bridge. Rusty Muse adds no native file picker of its own and no native
-  API to the page: uploads go through muse.ai's own file picker and drag and drop,
-  and the site's browser-side uploader does the rest.
+- Optional local MCP file access and computer use bridges are off by default
+  on beta builds and listen only on `127.0.0.1` when enabled. Connecting
+  cloud `muse.ai` requires a user-managed HTTPS tunnel. On X11,
+  `computer_type_text` handles ASCII characters only; Wayland refuses input
+  and screen capture explicitly. The local MCP server handles requests
+  sequentially on one thread, and `fs_write_file` has a small TOCTOU window
+  while its native approval dialog is open.
 - An unsent draft, a running recording or an upload in flight is lost if the
   window is destroyed at the threshold, which only happens with **Enable
   destroy** ticked. It is off by default and **Destroy now** is disabled while
@@ -521,8 +553,9 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 - The installer and the exe are not Authenticode signed, so SmartScreen may warn
   on first install. The update itself is signed with the project's updater key
   and checked before it runs.
-- No Microsoft Store listing, no settings window. The tray toggles and the config
-  file are the settings.
+- No Microsoft Store listing. On `1.2.0-beta.2`, **Rusty Options** in the
+  tray menu opens an isolated local settings window alongside the tray toggles
+  and `config.json`.
 - No watched folder, no screenshot region selection, no configurable hotkeys.
 - Toasts need a registered app identity and Windows notifications on; when a
   toast is refused Rusty Muse logs the reason and the download completion still arrives
