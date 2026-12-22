@@ -93,8 +93,8 @@ pub fn capture_screen_png() -> Result<Vec<u8>, String> {
         return Err(WAYLAND_SCREENSHOT_ERR.to_string());
     }
     platform::on_main(|| {
-        let Some(root) = gtk::gdk::Display::default()
-            .and_then(|display| display.default_screen().root_window())
+        let Some(root) =
+            gtk::gdk::Display::default().and_then(|display| display.default_screen().root_window())
         else {
             return Err("no display available to capture".to_string());
         };
@@ -193,9 +193,17 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
             return Err("could not open X11 display".to_string());
         }
         let root = root_fn(display);
-        let active = read_cardinal_prop(display, root, "_NET_ACTIVE_WINDOW", intern, get_prop, free);
+        let active =
+            read_cardinal_prop(display, root, "_NET_ACTIVE_WINDOW", intern, get_prop, free);
         let pid = active.and_then(|win| {
-            read_cardinal_prop(display, win as c_ulong, "_NET_WM_PID", intern, get_prop, free)
+            read_cardinal_prop(
+                display,
+                win as c_ulong,
+                "_NET_WM_PID",
+                intern,
+                get_prop,
+                free,
+            )
         });
         close(display);
 

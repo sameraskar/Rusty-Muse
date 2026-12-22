@@ -251,11 +251,7 @@ fn gate_input(
     }
 }
 
-pub fn call_tool(
-    name: &str,
-    args: &Value,
-    cfg: &ComputerUseConfig,
-) -> Result<ToolOutput, String> {
+pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<ToolOutput, String> {
     if cfg.level == ComputerUseLevel::Off {
         audit::record("computer_use", name, "denied", "", "computer use is off");
         return Err("computer use is disabled".to_string());
@@ -279,7 +275,13 @@ pub fn call_tool(
                 Ok(ToolOutput::ImagePngBase64(encoded))
             }
             Err(error) => {
-                audit::record("computer_use", "computer_screenshot", "denied", "screen", &error);
+                audit::record(
+                    "computer_use",
+                    "computer_screenshot",
+                    "denied",
+                    "screen",
+                    &error,
+                );
                 Err(error)
             }
         },
