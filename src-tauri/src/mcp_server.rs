@@ -41,7 +41,6 @@ const ALLOW_METHODS_NO_GET: &str = "POST, HEAD, OPTIONS";
 struct ServerState {
     port: u16,
     token: String,
-    session_id: String,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -215,7 +214,7 @@ pub fn reconcile(app: &AppHandle) {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let thread_stop = stop_flag.clone();
     let thread_token = token.clone();
-    let thread_session = session_id.clone();
+    let thread_session = session_id;
     let thread_app = app.clone();
     let spawned = thread::Builder::new()
         .name("muse-mcp".to_string())
@@ -282,7 +281,6 @@ pub fn reconcile(app: &AppHandle) {
                 *guard = Some(ServerState {
                     port: target_port,
                     token,
-                    session_id,
                     stop: stop_flag,
                     handle: Some(handle),
                 });
