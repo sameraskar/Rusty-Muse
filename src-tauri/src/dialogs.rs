@@ -117,29 +117,6 @@ mod windows_impl {
         }
     }
 
-    /// Manual update notice for Linux `.deb` installs (no self-overwrite).
-    /// Returns `true` when the user chooses to open the release download page.
-    pub fn ask_manual_update(version: &str, notes: &str) -> bool {
-        let heading = format!("Rusty Muse {version} is available");
-        let extra = "This copy was installed from a .deb package, so updates are downloaded and installed manually.";
-        let body = if notes.trim().is_empty() {
-            extra.to_string()
-        } else {
-            format!("{extra}\n\n{}", notes.trim())
-        };
-        on_main(move || {
-            let dialog = build(
-                "Rusty Muse update",
-                &heading,
-                &body,
-                &[("Download / Release notes", 1), ("Later", 2)],
-                1,
-            );
-            run(dialog, None) == other(1)
-        })
-        .unwrap_or(false)
-    }
-
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
         let _ = ask(title, body, MB_OK | MB_ICONINFORMATION);
