@@ -478,7 +478,13 @@ pub fn options_tunnel_action(
         "disable" => {
             windowing::change_config(&app, |config| config.tunnel_enabled = false);
             tunnel::stop();
-            audit::record("tunnel", "disable", "allowed", "cloudflared", "user stopped");
+            audit::record(
+                "tunnel",
+                "disable",
+                "allowed",
+                "cloudflared",
+                "user stopped",
+            );
         }
         "cancel" => {
             windowing::change_config(&app, |config| config.tunnel_enabled = false);

@@ -248,7 +248,13 @@ pub fn cancel(app: &AppHandle) {
     stop();
     let part = tunnel_dir(app).join(format!("{}.part", ARTIFACT.filename));
     let _ = fs::remove_file(part);
-    audit::record("tunnel", "cancel", "allowed", "cloudflared", "user cancelled");
+    audit::record(
+        "tunnel",
+        "cancel",
+        "allowed",
+        "cloudflared",
+        "user cancelled",
+    );
     options::notify_changed(app);
 }
 
@@ -524,7 +530,12 @@ fn start_and_monitor(
     port: u16,
     token: &str,
 ) -> Result<(), String> {
-    set_state("starting", "Starting Cloudflare quick tunnel...", None, false);
+    set_state(
+        "starting",
+        "Starting Cloudflare quick tunnel...",
+        None,
+        false,
+    );
     options::notify_changed(app);
 
     let local_url = format!("http://127.0.0.1:{port}");
