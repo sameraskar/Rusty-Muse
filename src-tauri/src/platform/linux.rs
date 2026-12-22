@@ -195,7 +195,7 @@ pub fn status_notifier_watcher_present() -> bool {
             "org.freedesktop.DBus",
             "NameHasOwner",
             Some(&params),
-            reply_type.as_deref(),
+            reply_type,
             gtk::gio::DBusCallFlags::NONE,
             500,
             gtk::gio::Cancellable::NONE,
