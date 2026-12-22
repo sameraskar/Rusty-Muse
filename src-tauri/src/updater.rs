@@ -787,14 +787,12 @@ mod tests {
             "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0-beta.2/Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage",
         )
         .unwrap();
-        let bad_host = Url::parse(
-            "https://evil.example/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe",
-        )
-        .unwrap();
-        let bad_http = Url::parse(
-            "http://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe",
-        )
-        .unwrap();
+        let bad_host =
+            Url::parse("https://evil.example/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe")
+                .unwrap();
+        let bad_http =
+            Url::parse("http://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe")
+                .unwrap();
 
         assert!(is_valid_download_url(&win_ok, "windows"));
         assert!(!is_valid_download_url(&win_ok, "linux"));
