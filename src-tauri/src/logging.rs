@@ -250,7 +250,7 @@ fn mask_url_path(word: &str) -> String {
                 masked.push('/');
                 masked.push_str(after);
             } else if after.starts_with('#') {
-                masked.push("/#[redacted]");
+                masked.push_str("/#[redacted]");
             } else {
                 masked.push_str("/[path]");
                 if let Some(question) = after.find('?') {

@@ -503,7 +503,7 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     // F-06: honor `gpu_acceleration: false` in WebKitGTK itself, not just by
     // switching profile directories.
     if !app.state::<AppCore>().config_snapshot().gpu_acceleration {
-        if let Some(settings) = webview.settings() {
+        if let Some(settings) = webkit2gtk::WebViewExt::settings(&webview) {
             settings
                 .set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
             log::info!("WebKitGTK hardware acceleration disabled via config");
