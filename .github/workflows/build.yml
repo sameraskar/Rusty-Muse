@@ -60,17 +60,22 @@ jobs:
         run: |
           echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_name }}" = "beta" ]; then
+            echo "prefix=muse-beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "prefix=muse" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
-          name: muse-beta-windows-x64-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
+          name: ${{ steps.version.outputs.prefix }}-windows-x64-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
 
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -117,6 +122,24 @@ jobs:
       - name: Build the deb and AppImage packages
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
 
+      - name: Sanity-check the AppImage contents and bundled media libraries
+        run: |
+          set -euo pipefail
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -n "$appimage"
+          chmod +x "$appimage"
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
+          test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
+          file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
+          find "$tmpdir/squashfs-root/usr/share/applications" -name '*.desktop' | grep -q .
+          find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | grep -q .
+          echo "glibc floor check (objdump max GLIBC symbol):"
+          objdump -T "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
+          echo "bundled GStreamer / WebKit libraries:"
+          find "$tmpdir/squashfs-root" -name '*gst*.so*' -o -name '*webkit2gtk*.so*' | sort | head -n 40 || true
+
       - name: Install the deb and check every shared library resolves
         run: |
           deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
@@ -148,11 +171,16 @@ jobs:
         run: |
           echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_name }}" = "beta" ]; then
+            echo "prefix=muse-beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "prefix=muse" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload the deb package
         uses: actions/upload-artifact@v4
         with:
-          name: muse-beta-linux-x64-deb-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
+          name: ${{ steps.version.outputs.prefix }}-linux-x64-deb-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
           path: src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 30
@@ -160,7 +188,7 @@ jobs:
       - name: Upload the AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: muse-beta-linux-x64-appimage-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
+          name: ${{ steps.version.outputs.prefix }}-linux-x64-appimage-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short }}
           path: src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 30

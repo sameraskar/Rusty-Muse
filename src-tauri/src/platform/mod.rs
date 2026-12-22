@@ -1,9 +1,8 @@
 //! The small platform surface shared by the window, tray and webview code.
 //!
-//! Windows keeps its WebView2 and Win32 paths untouched behind `cfg(windows)`.
-//! Linux uses WebKitGTK and GTK behind `cfg(target_os = "linux")`. Anything
-//! that is neither (macOS, for a later run) falls back to the Linux-free
-//! neutral implementation so the crate stays portable where that is free.
+//! Windows keeps its WebView2 and Win32 paths behind `cfg(windows)`.
+//! Linux uses WebKitGTK and GTK behind `cfg(target_os = "linux")`.
+//! Only Windows and Linux are implemented targets in this crate.
 
 #[cfg(windows)]
 mod windows;

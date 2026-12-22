@@ -1,12 +1,12 @@
-# Testing Rusty Muse 1.1.4
+# Testing Rusty Muse (Windows)
 
 This is the acceptance script. Anyone can run it on their own Windows machine:
 do the steps in order, write the result in the table at the end, and compare
 weight against the frozen bar below. It is written for a tester, not a developer:
 nothing here needs a command prompt except where it says so.
 
-Installer for this run: `Muse_1.1.4_x64-setup.exe`, attached to the GitHub
-release `v1.1.4`.
+Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
+Current beta branch: `1.2.0-beta.2` (`Rusty-Muse-1.2.0-beta.2-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -132,7 +132,7 @@ the audit items they close.
 
 ## Before you start
 
-1. Install `Muse_1.1.4_x64-setup.exe`. If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.2-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

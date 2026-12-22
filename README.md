@@ -19,9 +19,12 @@ separate, independent project with its own focus:
 - **Light.** The installer is about 2.7 MB. With **Enable destroy** ticked, the
   hidden app falls to a shell of about 7.4 MB.
 - **Fewer permissions.** The page gets no access to your local files and no
-  control of your PC. Nothing is asked beyond sign-in, and the microphone only
-  when you use it. A download you start yourself is saved to your Downloads
-  folder.
+  control of your PC. Nothing is asked beyond sign-in; on `https://muse.ai`
+  specifically, microphone, camera and site notifications are granted so voice
+  dictation, video and in-page notices work without repeated prompts, while
+  geolocation, clipboard reads and all other permissions are explicitly denied.
+  Partner sign-in hosts receive no permissions. A download you start yourself
+  is saved to your Downloads folder.
 - **Desktop extras.** Tray resident, `Ctrl+Alt+M` to summon, a screenshot
   shortcut straight to the clipboard, downloads, and zoom that persists across
   restarts.
@@ -62,12 +65,12 @@ Not present now. If one is ever built, it will be disabled by default, will
 never ask for access, and will only reach the narrowly scoped folder you grant
 it yourself.
 
-### Development pause
+### Active development
 
-Development is paused until mid January 2027. Further development depends
-heavily on adoption: if people use it and ask for more, it continues; if not,
-there is no point. Bug reports are still welcome, and critical fixes will be
-considered.
+Development resumed on the `beta` branch in December 2026 for Linux support,
+audit fixes and beta release tooling. Stable Windows releases stay on `main`
+(`1.1.6`) until beta hardware checks pass. Bug reports and test results are
+welcome on GitHub Issues.
 
 ### Names kept for installed copies
 
@@ -134,7 +137,8 @@ section describes Linux beta behavior and the shared beta release downloads.
   `~/.config/com.samer.musewrapper/config.json`, logs in
   `~/.config/com.samer.musewrapper/logs/`, and WebKit profiles in
   `~/.local/share/com.samer.musewrapper/webkit-profile` (plus
-  `webkit-profile-gpu-off` when started with `--gpu-off`). Sign-in, settings
+  `webkit-profile-gpu-off` when `gpu_acceleration` is set to `false` in
+  `config.json`). Sign-in, settings
   and zoom survive restarts and the hidden threshold the same way.
 - **Enable destroy works the same way**: off by default for new installs and
   for anyone upgrading a Windows config, and the tray item is called
@@ -156,11 +160,13 @@ section describes Linux beta behavior and the shared beta release downloads.
   and tray icon, with no crash.
 - **Tray**: the tray icon uses AppIndicator. It needs
   `libayatana-appindicator3-1` (declared by the `.deb`). GNOME Shell needs the
-  AppIndicator extension enabled. If the desktop refuses the tray icon, the
-  window still opens and works, closing the window is meant to quit the app
-  instead of hiding it, and `Ctrl+Alt+M` only brings the window forward. That
-  fallback is intended behaviour and is pending the no-AppIndicator check in
-  `TESTING-LINUX.md`.
+  AppIndicator extension enabled. Under AppIndicator, left-clicking the tray
+  icon opens the tray menu rather than toggling the window directly (unlike
+  Windows). At startup Rusty Muse checks D-Bus for a `StatusNotifierWatcher`
+  host; if none is running (for example stock GNOME without the extension),
+  the window still opens and works, closing the window quits the app instead
+  of hiding it, and `Ctrl+Alt+M` only brings the window forward. That fallback
+  is pending the no-AppIndicator hardware check in `TESTING-LINUX.md`.
 - **Screenshots**: `Ctrl+Alt+S` captures the primary screen to the clipboard
   on X11. Wayland clients may not read the screen, so on Wayland the capture
   fails gracefully with a logged reason and no crash; use your desktop's own
@@ -172,10 +178,12 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Autostart**: off by default. Ticking **Start with desktop** in the tray
   writes an XDG autostart entry in `~/.config/autostart/`; unticking removes
   it.
-- **Permissions, attach and drag and drop**: the microphone and camera prompts
-  are granted for muse.ai hosts and left closed elsewhere; the site's file
-  picker opens the GTK file chooser; files dropped on the window attach like
-  on Windows.
+- **Permissions, attach and drag and drop**: microphone, camera and site
+  notifications (`UserMediaPermissionRequest`, `DeviceInfoPermissionRequest`,
+  `NotificationPermissionRequest`) are granted for `https://muse.ai` hosts only
+  and explicitly denied elsewhere (matching Windows); the site's file picker
+  opens the GTK file chooser; files dropped on the window attach like on
+  Windows.
 - **Offline page**: the offline page with its Retry button is Windows only.
   On Linux a failed load shows WebKitGTK's built-in error page.
 - **Updates**: not wired for the Linux beta. There is no Linux entry in the
@@ -203,9 +211,12 @@ section describes Linux beta behavior and the shared beta release downloads.
   driver the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
   `__NV_DISABLE_EXPLICIT_SYNC=1` before the window starts, because WebKitGTK
   can otherwise open a blank white window or hang. A variable you already set
-  is never overwritten, X11 and non-NVIDIA drivers get no variables, and
-  `WEBKIT_DISABLE_COMPOSITING_MODE` and `GDK_BACKEND` are never set by the
-  app. If the window is still blank, see the troubleshooting steps in
+  is never overwritten, `GDK_BACKEND=x11` is respected as non-Wayland, X11 and
+  non-NVIDIA drivers get no variables, and `WEBKIT_DISABLE_COMPOSITING_MODE` and
+  `GDK_BACKEND` are never set by the app. Note for hybrid Intel/AMD + NVIDIA
+  laptops: if the `nvidia` kernel module is loaded, these switches apply even
+  when rendering on the iGPU unless you explicitly set them to `0`. If the
+  window is still blank, see the troubleshooting steps in
   [TESTING-LINUX.md](TESTING-LINUX.md).
 - **macOS**: out of scope for this beta; no macOS build or package is
   produced.
@@ -378,10 +389,10 @@ defaults instead of failing.
 | `download_complete_dialog` | boolean | `true` | Native dialog naming a finished download, with Open folder and Close. The tray toggle writes this. |
 | `zoom_factor` | number | `1.0` | Page zoom as a factor: `1.5` is 150 percent. The tray **Zoom** menu and the Ctrl keys write this. Clamped to 0.5 to 3.0. |
 | `update_check_enabled` | boolean | `true` | Automatic update checks, at most one every 24 hours. The tray toggle writes this. |
-| `last_update_check` | string or null | `null` | UTC timestamp of the last finished check, written by Rusty Muse. |
-| `last_update_failure` | string or null | `null` | UTC timestamp of the last failed automatic check. The next automatic attempt waits six hours from it. |
+| `last_update_check` | string or null | `null` | Unix epoch seconds (as a string) of the last finished check, written by Rusty Muse. |
+| `last_update_failure` | string or null | `null` | Unix epoch seconds (as a string) of the last failed automatic check. The next automatic attempt waits six hours from it. |
 | `dismissed_version` | string or null | `null` | Version you answered Later on. Automatic checks skip that version; manual checks still offer it. |
-| `dismissed_at` | string or null | `null` | UTC timestamp of that Later answer. |
+| `dismissed_at` | string or null | `null` | Unix epoch seconds (as a string) of that Later answer. |
 
 ### The GPU switch uses its own profile
 

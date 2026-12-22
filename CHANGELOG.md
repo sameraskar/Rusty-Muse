@@ -4,6 +4,35 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+- Group 1 audit fixes (F-01, F-02, F-04, F-06, F-07, F-08, F-09, F-10, F-12,
+  F-13, F-15, F-16, F-18):
+  - Linux permissions now grant `UserMediaPermissionRequest` (mic/camera),
+    `DeviceInfoPermissionRequest` and `NotificationPermissionRequest` on
+    `https://muse.ai` hosts only (matching Windows) and deny everything else.
+  - Linux checks D-Bus for a `StatusNotifierWatcher` host at startup so stock
+    GNOME without AppIndicator reliably falls back to quit-on-close.
+  - Log redaction now masks Linux `/home/<user>` paths, Windows user names with
+    spaces, and URL `#fragment` values, without collapsing digit-host URLs.
+  - Linux `gpu_acceleration: false` now applies WebKitGTK
+    `HardwareAccelerationPolicy::Never`.
+  - Linux downloads now release reserved names even when `path` is `None`,
+    always submit a desktop notification, and avoid double thread spawning.
+  - Linux GTK dialogs destroy widgets after closing, guard against double
+    `source.remove()`, and run the manual update notice off the tray callback.
+  - Linux zoom keys reject `MOD5_MASK` (AltGr), `SUPER_MASK` and `META_MASK`.
+  - Linux `detect_session` respects explicit `GDK_BACKEND=x11` overrides.
+  - Windows permission handler explicitly denies unparseable URIs and requires
+    `https`; `navigation::is_allowed` requires `https`; `is_own_page` uses an
+    exact URL match.
+  - Windows new-window requests require `IsUserInitiated` and external browser
+    opens are rate-limited.
+  - Support issue prefill text and bug report template are now OS-aware.
+- Group 2 packaging, CI and docs alignment (F-03, F-11, F-14, F-17, F-19,
+  F-20): Linux CI and beta builds target `ubuntu-22.04` for a lower glibc
+  floor, CI sanity-checks extracted AppImage contents and bundled media libs,
+  `build.yml` artifact names reflect the branch, and `README.md`, `SECURITY.md`,
+  `TESTING.md`, `TESTING-LINUX.md` and `AGENTS.md` are aligned with the code
+  (including reminding maintainers to merge the `!v*-beta.*` guard into `main`).
 - Linux: first start on Wayland with the proprietary NVIDIA driver should
   render a working window instead of the blank white window reported on
   CachyOS; if it is still blank, follow the report steps in `TESTING-LINUX.md`.

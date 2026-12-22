@@ -62,6 +62,9 @@ muse.ai or Meta, and nothing here may suggest otherwise.
   installer.
 - Never force-push. Add commits.
 - `TESTING.md` version references and the frozen regression bar stay current.
+- Before merging `beta` into `main`, ensure `.github/workflows/release.yml` on
+  `main` carries the `!v*-beta.*` tag exclusion and job `if:` guard so a beta
+  tag can never overwrite stable `latest.json` (F-14).
 
 ## Documentation
 

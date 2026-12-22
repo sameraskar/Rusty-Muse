@@ -91,7 +91,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             platform: linux-x64
     runs-on: ${{ matrix.os }}
     steps:
@@ -117,7 +117,7 @@ jobs:
           key: ${{ matrix.platform }}
 
       - name: Install the WebKitGTK and Tauri Linux build dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -146,11 +146,31 @@ jobs:
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
 
       - name: Build the Linux deb and AppImage packages
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
 
+      - name: Sanity-check the AppImage contents and bundled media libraries
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -n "$appimage"
+          chmod +x "$appimage"
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
+          test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
+          file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
+          find "$tmpdir/squashfs-root/usr/share/applications" -name '*.desktop' | grep -q .
+          find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | grep -q .
+          echo "glibc floor check (objdump max GLIBC symbol):"
+          objdump -T "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
+          echo "bundled GStreamer / WebKit libraries:"
+          find "$tmpdir/squashfs-root" -name '*gst*.so*' -o -name '*webkit2gtk*.so*' | sort | head -n 40 || true
+
       - name: Install the deb and check package contents and shared libraries
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         shell: bash
         run: |
           set -euo pipefail
@@ -197,7 +217,7 @@ jobs:
           cp "${installers[0]}" "dist/Rusty-Muse-${VERSION}-Windows-x64-setup.exe"
 
       - name: Prepare direct Linux downloads
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         shell: bash
         env:
           VERSION: ${{ needs.validate.outputs.version }}

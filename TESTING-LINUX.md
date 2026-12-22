@@ -16,8 +16,10 @@ muse.ai or Meta.
   second distribution such as Fedora or Arch (for the AppImage).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.1-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`.
+  `Rusty-Muse-1.2.0-beta.2-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
+  steps below on `1.2.0-beta.2` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -60,7 +62,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11 or a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -78,9 +80,8 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Check for updates, Download complete dialog, Check for updates automatically, Zoom, Save log for support, Open Downloads folder, Destroy now, Quit Rusty Muse | |
 | Close the window with X | App keeps running, stays in the tray | |
-| Left click the tray icon while hidden | Window comes back | |
-| Left click the tray icon while visible and focused | Window hides to the tray | |
-| On GNOME without the AppIndicator extension | Intended behaviour, pending this check: no tray icon appears, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward. Record desktop, version, whether the app kept running, and whether closing quit it | |
+| Left click the tray icon (AppIndicator) | Under AppIndicator on Linux, left-clicking opens the tray menu (unlike Windows where it toggles visibility). Use **Open Rusty Muse** or `Ctrl+Alt+M` on X11 to show/hide | |
+| On GNOME without the AppIndicator extension | Intended behaviour (checked via D-Bus `StatusNotifierWatcher` at startup), pending this hardware check: no tray icon appears, the log notes no `StatusNotifierWatcher` on D-Bus, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward | |
 
 ### 4. Hotkeys
 
@@ -212,35 +213,39 @@ AppImage) saw a blank white window that crashed or hung with
 `Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`. The same AppImage loaded with
 `env GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1`.
 
-From the next build on `beta`, Rusty Muse applies the WebKitGTK and NVIDIA
+From `1.2.0-beta.2` on `beta`, Rusty Muse applies the WebKitGTK and NVIDIA
 switches from that workaround by itself when it detects a Wayland session and
 the proprietary NVIDIA driver (`/proc/driver/nvidia/version` or
 `/sys/module/nvidia`): `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
 `__NV_DISABLE_EXPLICIT_SYNC=1`. Each variable is set only when it is not
-already set, so a value you set yourself is never overwritten. X11, and
+already set, so a value you set yourself is never overwritten. Explicit
+`GDK_BACKEND=x11` is treated as non-Wayland, so troubleshooting step 4 tests
+`GDK_BACKEND=x11` cleanly without injecting the other two switches. X11, and
 Wayland with another driver such as Nouveau, Intel or AMD, get no variables,
 and the app never sets `WEBKIT_DISABLE_COMPOSITING_MODE` or `GDK_BACKEND`.
-The log line `Wayland NVIDIA workaround applied: ...` in
+On hybrid Intel/AMD + NVIDIA laptops where the `nvidia` kernel module is
+loaded, the switches apply even on the iGPU unless you explicitly set them to
+`0`. The log line `Wayland NVIDIA workaround applied: ...` in
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
-If the window is still blank or hangs, please try the runs below and report
-each result:
+If the window is still blank or hangs, please try the runs below on
+`1.2.0-beta.2` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux
