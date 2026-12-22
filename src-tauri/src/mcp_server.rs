@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::config::{ComputerUseLevel, Config, FileAccessLevel};
-use crate::file_bridge;
 use crate::state::AppCore;
+use crate::{computer_use, file_bridge, hotkeys};
 
 const MAX_HTTP_BYTES: usize = 262_144;
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -121,6 +121,7 @@ pub fn reconcile(app: &AppHandle) {
     let config = app.state::<AppCore>().config_snapshot();
     if !should_listen(&config) {
         stop();
+        hotkeys::sync_kill_switch_hotkey(app, false);
         return;
     }
     let target_port = config.mcp_port;
@@ -130,6 +131,7 @@ pub fn reconcile(app: &AppHandle) {
         .and_then(|g| g.as_ref().map(|s| s.port == target_port))
         .unwrap_or(false);
     if already_ok {
+        hotkeys::sync_kill_switch_hotkey(app, true);
         return;
     }
     stop();
@@ -137,6 +139,7 @@ pub fn reconcile(app: &AppHandle) {
         Ok(token) => token,
         Err(error) => {
             log::warn!("cannot start local MCP server: {error}");
+            hotkeys::sync_kill_switch_hotkey(app, false);
             return;
         }
     };
@@ -145,11 +148,13 @@ pub fn reconcile(app: &AppHandle) {
         Ok(listener) => listener,
         Err(error) => {
             log::warn!("cannot bind local MCP server at {addr}: {error}");
+            hotkeys::sync_kill_switch_hotkey(app, false);
             return;
         }
     };
     if let Err(error) = listener.set_nonblocking(true) {
         log::warn!("cannot set nonblocking on MCP listener: {error}");
+        hotkeys::sync_kill_switch_hotkey(app, false);
         return;
     }
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -187,9 +192,11 @@ pub fn reconcile(app: &AppHandle) {
                     handle: Some(handle),
                 });
             }
+            hotkeys::sync_kill_switch_hotkey(app, true);
         }
         Err(error) => {
             log::warn!("could not spawn MCP server thread: {error}");
+            hotkeys::sync_kill_switch_hotkey(app, false);
         }
     }
 }
@@ -343,7 +350,8 @@ pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
         }),
         "ping" => id.map(|id| json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
         "tools/list" => {
-            let tools = file_bridge::tool_definitions(config.file_access.level);
+            let mut tools = file_bridge::tool_definitions(config.file_access.level);
+            tools.extend(computer_use::tool_definitions(config.computer_use.level));
             id.map(|id| json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools } }))
         }
         "tools/call" => {
@@ -352,29 +360,73 @@ pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let outcome = if file_bridge::handles_tool(name) {
-                file_bridge::call_tool(name, &args, &config.file_access)
+            if file_bridge::handles_tool(name) {
+                let outcome = file_bridge::call_tool(name, &args, &config.file_access);
+                id.map(|id| match outcome {
+                    Ok(value) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": value.to_string() }],
+                            "isError": false
+                        }
+                    }),
+                    Err(error) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": error }],
+                            "isError": true
+                        }
+                    }),
+                })
+            } else if computer_use::handles_tool(name) {
+                let outcome = computer_use::call_tool(name, &args, &config.computer_use);
+                id.map(|id| match outcome {
+                    Ok(computer_use::ToolOutput::Text(text)) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false
+                        }
+                    }),
+                    Ok(computer_use::ToolOutput::ImagePngBase64(data)) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{
+                                "type": "image",
+                                "data": data,
+                                "mimeType": "image/png"
+                            }],
+                            "isError": false
+                        }
+                    }),
+                    Err(error) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": error }],
+                            "isError": true
+                        }
+                    }),
+                })
             } else {
-                Err(format!("unknown tool: {name}"))
-            };
-            id.map(|id| match outcome {
-                Ok(value) => json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": value.to_string() }],
-                        "isError": false
-                    }
-                }),
-                Err(error) => json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": error }],
-                        "isError": true
-                    }
-                }),
-            })
+                id.map(|id| {
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{
+                                "type": "text",
+                                "text": format!("unknown tool: {name}")
+                            }],
+                            "isError": true
+                        }
+                    })
+                })
+            }
         }
         _ => id.map(|id| {
             json!({

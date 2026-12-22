@@ -3,6 +3,11 @@
 #[cfg(windows)]
 mod app_identity;
 mod audit;
+#[cfg(target_os = "linux")]
+mod computer_linux;
+mod computer_use;
+#[cfg(windows)]
+mod computer_windows;
 mod config;
 mod dialogs;
 mod downloads;

@@ -1,0 +1,375 @@
+//! Linux computer-use backend.
+//!
+//! - On Wayland: returns explicit, honest errors because compositors block
+//!   direct screen reads and input injection without desktop portals.
+//! - On X11: captures PNG via GTK root window pixbuf and performs active-window
+//!   inspection and input injection through runtime `dlopen` of `libX11.so.6`
+//!   and `libXtst.so.6` (zero new `.deb` dependencies).
+#![cfg(target_os = "linux")]
+
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CString};
+use std::fs;
+use std::ptr;
+
+use crate::computer_use::ForegroundApp;
+use crate::platform;
+
+const WAYLAND_SCREENSHOT_ERR: &str =
+    "Wayland compositors block direct screen capture; portal support is not yet wired. Use X11 or your desktop screenshot tool.";
+const WAYLAND_INPUT_ERR: &str =
+    "Wayland compositors block direct input injection without a RemoteDesktop portal; computer-use input is X11 and Windows only in this beta.";
+
+const RTLD_LAZY: c_int = 1;
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+struct DynLib(*mut c_void);
+
+impl DynLib {
+    fn open(name: &str) -> Result<Self, String> {
+        let cname = CString::new(name).map_err(|_| "invalid library name".to_string())?;
+        let ptr = unsafe { dlopen(cname.as_ptr(), RTLD_LAZY) };
+        if ptr.is_null() {
+            Err(format!("could not load {name}"))
+        } else {
+            Ok(Self(ptr))
+        }
+    }
+
+    unsafe fn sym<T: Copy>(&self, name: &str) -> Result<T, String> {
+        let cname = CString::new(name).map_err(|_| "invalid symbol name".to_string())?;
+        let ptr = dlsym(self.0, cname.as_ptr());
+        if ptr.is_null() {
+            Err(format!("missing symbol {name}"))
+        } else {
+            Ok(std::mem::transmute_copy(&ptr))
+        }
+    }
+}
+
+impl Drop for DynLib {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                dlclose(self.0);
+            }
+        }
+    }
+}
+
+type XOpenDisplayFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+type XCloseDisplayFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type XFlushFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type XDefaultRootWindowFn = unsafe extern "C" fn(*mut c_void) -> c_ulong;
+type XInternAtomFn = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong;
+type XGetWindowPropertyFn = unsafe extern "C" fn(
+    *mut c_void,
+    c_ulong,
+    c_ulong,
+    c_long,
+    c_long,
+    c_int,
+    c_ulong,
+    *mut c_ulong,
+    *mut c_int,
+    *mut c_ulong,
+    *mut c_ulong,
+    *mut *mut c_uchar,
+) -> c_int;
+type XFreeFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type XStringToKeysymFn = unsafe extern "C" fn(*const c_char) -> c_ulong;
+type XKeysymToKeycodeFn = unsafe extern "C" fn(*mut c_void, c_ulong) -> c_uchar;
+type XTestFakeMotionEventFn =
+    unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int;
+type XTestFakeButtonEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
+type XTestFakeKeyEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
+
+pub fn capture_screen_png() -> Result<Vec<u8>, String> {
+    if platform::is_wayland_session() {
+        return Err(WAYLAND_SCREENSHOT_ERR.to_string());
+    }
+    platform::on_main(|| {
+        let Some(root) = gtk::gdk::Display::default()
+            .and_then(|display| display.default_screen().root_window())
+        else {
+            return Err("no display available to capture".to_string());
+        };
+        use gtk::gdk::prelude::WindowExtManual;
+        let (_x, _y, width, height) = root.geometry();
+        let Some(pixbuf) = root.pixbuf(0, 0, width, height) else {
+            return Err(WAYLAND_SCREENSHOT_ERR.to_string());
+        };
+        pixbuf
+            .save_to_bufferv("png", &[])
+            .map_err(|error| format!("PNG encode failed: {error}"))
+    })
+    .unwrap_or_else(|| Err("display was not reachable for capture".to_string()))
+}
+
+fn read_cardinal_prop(
+    display: *mut c_void,
+    window: c_ulong,
+    atom_name: &str,
+    x_intern: XInternAtomFn,
+    x_get_prop: XGetWindowPropertyFn,
+    x_free: XFreeFn,
+) -> Option<u64> {
+    let cname = CString::new(atom_name).ok()?;
+    unsafe {
+        let atom = x_intern(display, cname.as_ptr(), 1);
+        if atom == 0 {
+            return None;
+        }
+        let mut actual_type: c_ulong = 0;
+        let mut actual_format: c_int = 0;
+        let mut nitems: c_ulong = 0;
+        let mut bytes_after: c_ulong = 0;
+        let mut prop: *mut c_uchar = ptr::null_mut();
+        let status = x_get_prop(
+            display,
+            window,
+            atom,
+            0,
+            1,
+            0,
+            0,
+            &mut actual_type,
+            &mut actual_format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut prop,
+        );
+        if status != 0 || prop.is_null() || nitems == 0 {
+            if !prop.is_null() {
+                x_free(prop as *mut c_void);
+            }
+            return None;
+        }
+        let value = match actual_format {
+            32 => *(prop as *const c_ulong) as u64,
+            _ => 0,
+        };
+        x_free(prop as *mut c_void);
+        if value == 0 {
+            None
+        } else {
+            Some(value)
+        }
+    }
+}
+
+fn proc_is_root(pid: u64) -> bool {
+    let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return true; // fail closed
+    };
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let real_uid = rest.split_whitespace().next().unwrap_or("0");
+            return real_uid == "0";
+        }
+    }
+    true
+}
+
+pub fn foreground_app_info() -> Result<ForegroundApp, String> {
+    if platform::is_wayland_session() {
+        return Err(WAYLAND_INPUT_ERR.to_string());
+    }
+    let x11 = DynLib::open("libX11.so.6")?;
+    unsafe {
+        let open: XOpenDisplayFn = x11.sym("XOpenDisplay")?;
+        let close: XCloseDisplayFn = x11.sym("XCloseDisplay")?;
+        let root_fn: XDefaultRootWindowFn = x11.sym("XDefaultRootWindow")?;
+        let intern: XInternAtomFn = x11.sym("XInternAtom")?;
+        let get_prop: XGetWindowPropertyFn = x11.sym("XGetWindowProperty")?;
+        let free: XFreeFn = x11.sym("XFree")?;
+
+        let display = open(ptr::null());
+        if display.is_null() {
+            return Err("could not open X11 display".to_string());
+        }
+        let root = root_fn(display);
+        let active = read_cardinal_prop(display, root, "_NET_ACTIVE_WINDOW", intern, get_prop, free);
+        let pid = active.and_then(|win| {
+            read_cardinal_prop(display, win as c_ulong, "_NET_WM_PID", intern, get_prop, free)
+        });
+        close(display);
+
+        let Some(pid) = pid else {
+            return Ok(ForegroundApp {
+                process_name: "unknown".to_string(),
+                elevated: true,
+            });
+        };
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|_| "unknown".to_string());
+        let elevated = proc_is_root(pid);
+        Ok(ForegroundApp {
+            process_name: comm,
+            elevated,
+        })
+    }
+}
+
+fn with_xtest<T>(
+    f: impl FnOnce(*mut c_void, &DynLib, &DynLib) -> Result<T, String>,
+) -> Result<T, String> {
+    if platform::is_wayland_session() {
+        return Err(WAYLAND_INPUT_ERR.to_string());
+    }
+    let x11 = DynLib::open("libX11.so.6")?;
+    let xtst = DynLib::open("libXtst.so.6")?;
+    unsafe {
+        let open: XOpenDisplayFn = x11.sym("XOpenDisplay")?;
+        let close: XCloseDisplayFn = x11.sym("XCloseDisplay")?;
+        let flush: XFlushFn = x11.sym("XFlush")?;
+        let display = open(ptr::null());
+        if display.is_null() {
+            return Err("could not open X11 display".to_string());
+        }
+        let res = f(display, &x11, &xtst);
+        flush(display);
+        close(display);
+        res
+    }
+}
+
+pub fn mouse_move(x: i32, y: i32) -> Result<(), String> {
+    with_xtest(|display, _x11, xtst| unsafe {
+        let motion: XTestFakeMotionEventFn = xtst.sym("XTestFakeMotionEvent")?;
+        motion(display, -1, x, y, 0);
+        Ok(())
+    })
+}
+
+pub fn mouse_click(x: i32, y: i32, button: &str, double: bool) -> Result<(), String> {
+    let code: c_uint = match button {
+        "left" => 1,
+        "middle" => 2,
+        "right" => 3,
+        _ => return Err(format!("unsupported mouse button: {button}")),
+    };
+    with_xtest(|display, _x11, xtst| unsafe {
+        let motion: XTestFakeMotionEventFn = xtst.sym("XTestFakeMotionEvent")?;
+        let btn: XTestFakeButtonEventFn = xtst.sym("XTestFakeButtonEvent")?;
+        motion(display, -1, x, y, 0);
+        let rounds = if double { 2 } else { 1 };
+        for _ in 0..rounds {
+            btn(display, code, 1, 0);
+            btn(display, code, 0, 0);
+        }
+        Ok(())
+    })
+}
+
+pub fn mouse_scroll(delta: i32) -> Result<(), String> {
+    let code: c_uint = if delta >= 0 { 4 } else { 5 };
+    let steps = delta.unsigned_abs().clamp(1, 20);
+    with_xtest(|display, _x11, xtst| unsafe {
+        let btn: XTestFakeButtonEventFn = xtst.sym("XTestFakeButtonEvent")?;
+        for _ in 0..steps {
+            btn(display, code, 1, 0);
+            btn(display, code, 0, 0);
+        }
+        Ok(())
+    })
+}
+
+fn keysym_for_name(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => Some("Control_L"),
+        "alt" | "menu" => Some("Alt_L"),
+        "shift" => Some("Shift_L"),
+        "enter" | "return" => Some("Return"),
+        "tab" => Some("Tab"),
+        "esc" | "escape" => Some("Escape"),
+        "space" => Some("space"),
+        "backspace" => Some("BackSpace"),
+        "delete" | "del" => Some("Delete"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" | "pgup" => Some("Page_Up"),
+        "pagedown" | "pgdn" => Some("Page_Down"),
+        "up" => Some("Up"),
+        "down" => Some("Down"),
+        "left" => Some("Left"),
+        "right" => Some("Right"),
+        _ => None,
+    }
+}
+
+pub fn type_text(text: &str) -> Result<(), String> {
+    with_xtest(|display, x11, xtst| unsafe {
+        let str_to_sym: XStringToKeysymFn = x11.sym("XStringToKeysym")?;
+        let sym_to_code: XKeysymToKeycodeFn = x11.sym("XKeysymToKeycode")?;
+        let fake_key: XTestFakeKeyEventFn = xtst.sym("XTestFakeKeyEvent")?;
+        let shift_code = sym_to_code(display, str_to_sym(c"Shift_L".as_ptr()));
+        for ch in text.chars() {
+            if !ch.is_ascii() {
+                continue;
+            }
+            let sym_name = match ch {
+                '\n' => "Return".to_string(),
+                '\t' => "Tab".to_string(),
+                ' ' => "space".to_string(),
+                other => other.to_string(),
+            };
+            let Ok(csym) = CString::new(sym_name) else {
+                continue;
+            };
+            let sym = str_to_sym(csym.as_ptr());
+            let code = sym_to_code(display, sym);
+            if code == 0 {
+                continue;
+            }
+            let needs_shift = ch.is_ascii_uppercase();
+            if needs_shift && shift_code != 0 {
+                fake_key(display, shift_code as c_uint, 1, 0);
+            }
+            fake_key(display, code as c_uint, 1, 0);
+            fake_key(display, code as c_uint, 0, 0);
+            if needs_shift && shift_code != 0 {
+                fake_key(display, shift_code as c_uint, 0, 0);
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn key_press(combo: &str) -> Result<(), String> {
+    with_xtest(|display, x11, xtst| unsafe {
+        let str_to_sym: XStringToKeysymFn = x11.sym("XStringToKeysym")?;
+        let sym_to_code: XKeysymToKeycodeFn = x11.sym("XKeysymToKeycode")?;
+        let fake_key: XTestFakeKeyEventFn = xtst.sym("XTestFakeKeyEvent")?;
+        let mut codes = Vec::new();
+        for part in combo.split('+') {
+            let mapped = if let Some(known) = keysym_for_name(part) {
+                known.to_string()
+            } else {
+                part.trim().to_string()
+            };
+            let csym = CString::new(mapped).map_err(|_| "invalid key name".to_string())?;
+            let sym = str_to_sym(csym.as_ptr());
+            let code = sym_to_code(display, sym);
+            if code == 0 {
+                return Err(format!("unsupported X11 key: {part}"));
+            }
+            codes.push(code as c_uint);
+        }
+        if codes.is_empty() {
+            return Err("empty key combo".to_string());
+        }
+        for &code in &codes {
+            fake_key(display, code, 1, 0);
+        }
+        for &code in codes.iter().rev() {
+            fake_key(display, code, 0, 0);
+        }
+        Ok(())
+    })
+}

@@ -8,10 +8,12 @@ use crate::{notify, windowing};
 
 pub const SHOW_HIDE_CANDIDATES: &[&str] = &["Ctrl+Alt+M", "Ctrl+Shift+M", "Ctrl+Alt+Space"];
 pub const SCREENSHOT_CANDIDATES: &[&str] = &["Ctrl+Alt+S", "Ctrl+Shift+S"];
+pub const KILL_SWITCH_SHORTCUT: &str = "Ctrl+Alt+Shift+K";
 
 pub struct RegisteredHotkeys {
     pub show_hide: Mutex<Option<Shortcut>>,
     pub screenshot: Mutex<Option<Shortcut>>,
+    pub kill_switch: Mutex<Option<Shortcut>>,
 }
 
 /// First candidate that is not taken, in the documented order.
@@ -88,6 +90,38 @@ pub fn register(app: &AppHandle) -> RegisteredHotkeys {
     RegisteredHotkeys {
         show_hide: Mutex::new(show_hide),
         screenshot: Mutex::new(screenshot),
+        kill_switch: Mutex::new(None),
+    }
+}
+
+/// Registers the dynamic global kill-switch hotkey (`Ctrl+Alt+Shift+K`) ONLY
+/// while the local MCP bridge is listening, and unregisters it immediately when
+/// stopped or killed.
+pub fn sync_kill_switch_hotkey(app: &AppHandle, active: bool) {
+    let Some(registered) = app.try_state::<RegisteredHotkeys>() else {
+        return;
+    };
+    let Ok(mut slot) = registered.kill_switch.lock() else {
+        return;
+    };
+    if active {
+        if slot.is_some() {
+            return;
+        }
+        if let Ok(shortcut) = KILL_SWITCH_SHORTCUT.parse::<Shortcut>() {
+            match app.global_shortcut().register(shortcut) {
+                Ok(()) => {
+                    *slot = Some(shortcut);
+                    log::info!("kill-switch hotkey registered: {KILL_SWITCH_SHORTCUT}");
+                }
+                Err(error) => {
+                    log::warn!("kill-switch hotkey unavailable: {error}");
+                }
+            }
+        }
+    } else if let Some(shortcut) = slot.take() {
+        let _ = app.global_shortcut().unregister(shortcut);
+        log::info!("kill-switch hotkey unregistered");
     }
 }
 
@@ -121,6 +155,15 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         .unwrap_or(false);
     if is_screenshot {
         windowing::screenshot_to_clipboard(app);
+        return;
+    }
+    let is_kill = registered
+        .kill_switch
+        .lock()
+        .map(|stored| stored.as_ref() == Some(shortcut))
+        .unwrap_or(false);
+    if is_kill {
+        crate::options::trigger_kill_switch(app);
     }
 }
 

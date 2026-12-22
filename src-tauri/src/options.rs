@@ -156,6 +156,7 @@ pub fn trigger_kill_switch(app: &AppHandle) {
         config.computer_use.level = ComputerUseLevel::Off;
     });
     mcp_server::stop();
+    crate::hotkeys::sync_kill_switch_hotkey(app, false);
     audit::record(
         "bridge",
         "kill_switch",
