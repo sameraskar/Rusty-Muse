@@ -37,11 +37,21 @@ pub fn install(window: &WebviewWindow) {
             let kind_ok = unsafe { args.PermissionKind(&mut kind) }.is_ok();
             let text = read_wide(|uri| unsafe { args.Uri(uri) }).unwrap_or_default();
             if !kind_ok {
+                log::warn!("permission request missing kind, denying");
+                if let Err(error) = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) } {
+                    log::warn!("could not deny the permission request: {error}");
+                }
                 return Ok(());
             }
             let url: tauri::Url = match text.parse() {
                 Ok(url) => url,
-                Err(_) => return Ok(()),
+                Err(_) => {
+                    log::warn!("permission request had an unparseable URI, denying");
+                    if let Err(error) = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) } {
+                        log::warn!("could not deny the permission request: {error}");
+                    }
+                    return Ok(());
+                }
             };
             if let Some(state) = decide(kind, &url) {
                 if let Err(error) = unsafe { args.SetState(state) } {
@@ -71,7 +81,7 @@ fn decide(
     url: &tauri::Url,
 ) -> Option<COREWEBVIEW2_PERMISSION_STATE> {
     let host = url.host_str().unwrap_or_default();
-    let allowed_host = is_muse_host(host);
+    let allowed_host = url.scheme() == "https" && is_muse_host(host);
 
     let state = if !allowed_host {
         COREWEBVIEW2_PERMISSION_STATE_DENY
@@ -160,6 +170,21 @@ mod tests {
             state(unknown, &muse),
             Some(COREWEBVIEW2_PERMISSION_STATE_DENY.0)
         );
+    }
+
+    #[test]
+    fn plaintext_http_muse_ai_gets_no_permissions() {
+        let plain: tauri::Url = "http://muse.ai/chat".parse().expect("plain muse url");
+        for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        ] {
+            assert_eq!(
+                state(kind, &plain),
+                Some(COREWEBVIEW2_PERMISSION_STATE_DENY.0)
+            );
+        }
     }
 
     #[test]

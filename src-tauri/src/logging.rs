@@ -215,10 +215,12 @@ fn timestamp_utc(seconds: u64) -> String {
 }
 
 /// Masks what should never leave the machine in a support log: emails, long
-/// tokens, URL query strings and the Windows user name inside a profile path.
+/// tokens, URL query strings, URL fragments and user names inside profile or
+/// home paths (including Windows user names containing spaces and Linux `/home`).
 pub fn redact(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for word in text.split_inclusive(char::is_whitespace) {
+    let pre_masked = mask_home_paths(text);
+    let mut out = String::with_capacity(pre_masked.len());
+    for word in pre_masked.split_inclusive(char::is_whitespace) {
         let (body, tail) = match word.char_indices().find(|(_, c)| c.is_whitespace()) {
             Some((index, _)) => (&word[..index], &word[index..]),
             None => (word, ""),
@@ -230,7 +232,8 @@ pub fn redact(text: &str) -> String {
 }
 
 /// P10, 1.1.5: any URL in any log line, a third-party crate's included, keeps
-/// only its scheme and host. A chat or video path never reaches `muse.log`.
+/// only its scheme and host. A chat, video path or fragment never reaches
+/// `muse.log`.
 fn mask_url_path(word: &str) -> String {
     let Some(scheme_end) = word.find("://") else {
         return word.to_string();
@@ -246,15 +249,27 @@ fn mask_url_path(word: &str) -> String {
             } else if after.starts_with('?') {
                 masked.push('/');
                 masked.push_str(after);
+            } else if after.starts_with('#') {
+                masked.push("/#[redacted]");
             } else {
                 masked.push_str("/[path]");
                 if let Some(question) = after.find('?') {
                     masked.push_str(&after[question..]);
+                } else if let Some(hash) = after.find('#') {
+                    masked.push('#');
+                    masked.push_str(&after[hash + 1..]);
                 }
             }
             masked
         }
-        None => word.to_string(),
+        None => match rest.find('#') {
+            Some(hash) => {
+                let mut masked = String::from(&word[..host_start + hash]);
+                masked.push_str("#[redacted]");
+                masked
+            }
+            None => word.to_string(),
+        },
     }
 }
 
@@ -262,33 +277,102 @@ fn redact_word(word: &str) -> String {
     if word.is_empty() {
         return String::new();
     }
+    let is_url = word.contains("://");
     let mut cleaned = mask_profile(word);
     cleaned = mask_query(&cleaned);
+    cleaned = mask_fragment(&cleaned);
     cleaned = mask_url_path(&cleaned);
-    if looks_like_secret(&cleaned) || looks_like_email(&cleaned) {
+    if looks_like_email(&cleaned) {
+        return "[redacted]".to_string();
+    }
+    if !is_url && looks_like_secret(&cleaned) {
         return "[redacted]".to_string();
     }
     cleaned
 }
 
-fn mask_profile(word: &str) -> String {
-    for marker in ["Users\\", "Users/"] {
-        if let Some(index) = word.find(marker) {
-            let start = index + marker.len();
-            let rest = &word[start..];
-            let end = rest
-                .find(['\\', '/'])
-                .map(|offset| start + offset)
-                .unwrap_or(word.len());
-            if end > start {
-                let mut masked = String::from(&word[..start]);
-                masked.push_str("<user>");
-                masked.push_str(&word[end..]);
-                return masked;
-            }
+fn mask_fragment(word: &str) -> String {
+    if let Some(hash) = word.find('#') {
+        if word[..hash].contains("://") && !word[hash + 1..].starts_with("[redacted]") {
+            let mut masked = String::from(&word[..hash]);
+            masked.push_str("#[redacted]");
+            return masked;
         }
     }
     word.to_string()
+}
+
+/// Masks user names inside `Users\<name>\...`, `Users/<name>/...` and
+/// `/home/<name>/...` before whitespace splitting, so Windows user names with
+/// spaces and Linux home paths are redacted completely.
+fn mask_home_paths(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let matched_len = if starts_with_ignore_ascii_case(&text[i..], "users\\")
+            || starts_with_ignore_ascii_case(&text[i..], "users/")
+        {
+            let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if boundary_ok {
+                Some(6)
+            } else {
+                None
+            }
+        } else if text[i..].starts_with("/home/") {
+            Some(6)
+        } else {
+            None
+        };
+
+        if let Some(marker_len) = matched_len {
+            out.push_str(&text[i..i + marker_len]);
+            let start = i + marker_len;
+            let rest = &text[start..];
+            // Prefer the next path separator on the same line when there is no
+            // obvious delimiter before it, so spaced Windows names are masked.
+            let next_sep = rest.find(['\\', '/']);
+            let end_rel = match next_sep {
+                Some(sep)
+                    if !rest[..sep]
+                        .chars()
+                        .any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | ':' | ',' | ';')) =>
+                {
+                    sep
+                }
+                _ => rest
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, '\\' | '/' | '"' | '\'' | ',' | ';')
+                    })
+                    .unwrap_or(rest.len()),
+            };
+            if end_rel > 0 {
+                let candidate = &rest[..end_rel];
+                if candidate == "<user>" {
+                    out.push_str(candidate);
+                } else {
+                    out.push_str("<user>");
+                }
+                i = start + end_rel;
+                continue;
+            }
+            i = start;
+            continue;
+        }
+
+        let ch = text[i..].chars().next().expect("valid utf-8 char");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack.len() >= needle.len() && haystack.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes())
+}
+
+fn mask_profile(word: &str) -> String {
+    mask_home_paths(word)
 }
 
 fn mask_query(word: &str) -> String {
@@ -368,6 +452,39 @@ mod tests {
         );
         assert_eq!(redact("open https://muse.ai/"), "open https://muse.ai/");
         assert_eq!(redact("open https://muse.ai"), "open https://muse.ai");
+    }
+
+    #[test]
+    fn redaction_masks_linux_home_and_spaced_windows_user_names() {
+        let linux_line = "profile at /home/alice/.config/com.samer.musewrapper/logs/muse.log";
+        let clean_linux = redact(linux_line);
+        assert!(!clean_linux.contains("alice"), "got: {clean_linux}");
+        assert!(clean_linux.contains("/home/<user>/.config/"));
+
+        let win_line = "profile at C:\\Users\\Jane Doe\\AppData\\Local\\com.samer.musewrapper\\log";
+        let clean_win = redact(win_line);
+        assert!(!clean_win.contains("Jane"), "got: {clean_win}");
+        assert!(!clean_win.contains("Doe"), "got: {clean_win}");
+        assert!(clean_win.contains("C:\\Users\\<user>\\AppData\\Local"));
+
+        let root_home = "home=/home/bob";
+        assert_eq!(redact(root_home), "home=/home/<user>");
+    }
+
+    #[test]
+    fn redaction_masks_fragments_and_preserves_digit_hosts() {
+        assert_eq!(
+            redact("open https://muse.ai#secret-fragment-12345"),
+            "open https://muse.ai#[redacted]"
+        );
+        assert_eq!(
+            redact("open https://muse.ai/chat#secret-fragment"),
+            "open https://muse.ai/[path]#[redacted]"
+        );
+        assert_eq!(
+            redact("origin https://127.0.0.1:8080/api/v1"),
+            "origin https://127.0.0.1:8080/[path]"
+        );
     }
 
     #[test]

@@ -107,10 +107,12 @@ pub fn check_from_menu(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     {
         log::info!("manual update check skipped: updates are not wired for the Linux beta build");
-        dialogs::tell(
-            "Rusty Muse updates",
-            "Updates are not wired for this Linux beta build yet. Install a new package when one is published.",
-        );
+        thread::spawn(|| {
+            dialogs::tell(
+                "Rusty Muse updates",
+                "Updates are not wired for this Linux beta build yet. Install a new package when one is published.",
+            );
+        });
     }
     #[cfg(windows)]
     {

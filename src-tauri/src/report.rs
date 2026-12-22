@@ -53,11 +53,19 @@ pub fn save_support_log(app: &AppHandle) {
 /// The new issue form, prefilled with the version and the archive name. The log
 /// itself is never uploaded: the reporter attaches it by hand.
 pub fn issue_url(version: &str, log_name: &str) -> String {
+    #[cfg(windows)]
     let body = format!(
         "## What happened\n\nOne or two sentences about what went wrong.\n\n\
-         ## Versions\n\n- Rusty Muse: {version}\n- Windows: please fill in the version\n\n\
+         ## Versions\n\n- Rusty Muse: {version}\n- OS: Windows (please fill in version)\n\n\
          ## Log\n\nAttached: {log_name}\n\n\
-         The log is redacted before it is written: URL query strings are removed, emails and anything that looks like a long secret are masked, and the Windows user name in a profile path becomes `<user>`. Rusty Muse logs origins rather than full addresses, so a page address is not in its own lines; a page error quoted by WebView2, or the path of a download you started, can still contain one."
+         The log is redacted before it is written: URL query strings and fragments are removed, emails and anything that looks like a long secret are masked, and user names in profile paths become `<user>`. Rusty Muse logs origins rather than full addresses, so a page address is not in its own lines; a page error quoted by WebView2, or the path of a download you started, can still contain one."
+    );
+    #[cfg(target_os = "linux")]
+    let body = format!(
+        "## What happened\n\nOne or two sentences about what went wrong.\n\n\
+         ## Versions\n\n- Rusty Muse: {version}\n- OS: Linux (distro, desktop environment, X11 or Wayland)\n\n\
+         ## Log\n\nAttached: {log_name}\n\n\
+         The log is redacted before it is written: URL query strings and fragments are removed, emails and anything that looks like a long secret are masked, and `/home/<user>` paths are redacted to `/home/<user>`. Rusty Muse logs origins rather than full addresses, so a page address is not in its own lines; a page error quoted by WebKitGTK, or the path of a download you started, can still contain one."
     );
     format!(
         "https://github.com/sameraskar/rusty-muse/issues/new?title={}&body={}",

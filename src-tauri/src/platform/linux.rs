@@ -12,14 +12,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use gtk::glib::object::{Cast, IsA, ObjectExt};
 use gtk::prelude::*;
 use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder};
-use webkit2gtk::{PermissionRequestExt, WebViewExt};
+use webkit2gtk::{PermissionRequestExt, SettingsExt, WebViewExt};
 
 use crate::state::AppCore;
 
@@ -57,10 +57,30 @@ fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> Work
     WorkaroundPlan { variables }
 }
 
-/// The desktop session type. `XDG_SESSION_TYPE` is the documented answer; only
-/// when it is unset or empty does a non-empty `WAYLAND_DISPLAY` stand in for
-/// it. An explicit `x11` or any other value is not Wayland.
-fn detect_session(session_type: Option<&str>, wayland_display: Option<&str>) -> Session {
+/// The desktop session type. `GDK_BACKEND` wins when the user explicitly
+/// forces a backend (so `GDK_BACKEND=x11` on a Wayland desktop is treated as
+/// non-Wayland). Otherwise `XDG_SESSION_TYPE` is the documented answer; only
+/// when it is unset or empty does a non-empty `WAYLAND_DISPLAY` stand in.
+fn detect_session(
+    session_type: Option<&str>,
+    wayland_display: Option<&str>,
+    gdk_backend: Option<&str>,
+) -> Session {
+    if let Some(backend) = gdk_backend
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let first = backend
+            .split(',')
+            .next()
+            .map(str::trim)
+            .unwrap_or_default();
+        return if first.eq_ignore_ascii_case("wayland") {
+            Session::Wayland
+        } else {
+            Session::Other
+        };
+    }
     if let Some(value) = session_type
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -76,6 +96,18 @@ fn detect_session(session_type: Option<&str>, wayland_display: Option<&str>) -> 
     } else {
         Session::Other
     }
+}
+
+/// True when the active GTK session is Wayland (honoring `GDK_BACKEND`).
+pub fn is_wayland_session() -> bool {
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let gdk_backend = std::env::var("GDK_BACKEND").ok();
+    detect_session(
+        session_type.as_deref(),
+        wayland_display.as_deref(),
+        gdk_backend.as_deref(),
+    ) == Session::Wayland
 }
 
 /// Proprietary NVIDIA driver detection: the driver's proc entry or its loaded
@@ -95,7 +127,12 @@ fn nvidia_driver_present(proc_version: &Path, sys_module: &Path) -> bool {
 pub fn apply_wayland_gpu_workaround() {
     let session_type = std::env::var("XDG_SESSION_TYPE").ok();
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
-    let session = detect_session(session_type.as_deref(), wayland_display.as_deref());
+    let gdk_backend = std::env::var("GDK_BACKEND").ok();
+    let session = detect_session(
+        session_type.as_deref(),
+        wayland_display.as_deref(),
+        gdk_backend.as_deref(),
+    );
     let nvidia = nvidia_driver_present(
         Path::new("/proc/driver/nvidia/version"),
         Path::new("/sys/module/nvidia"),
@@ -137,6 +174,81 @@ pub fn tray_available() -> bool {
 
 pub fn set_tray_available(available: bool) {
     TRAY_AVAILABLE.store(available, Ordering::SeqCst);
+}
+
+/// True only when tray construction succeeded AND a StatusNotifierWatcher host
+/// owns the D-Bus name on the session bus (F-02).
+pub fn linux_tray_usable(build_ok: bool, watcher_present: bool) -> bool {
+    build_ok && watcher_present
+}
+
+/// Checks whether a desktop StatusNotifierWatcher owns its D-Bus name.
+/// `libayatana-appindicator3` returns success from `tray::build` even when
+/// GNOME Shell has no AppIndicator extension, so without this check closing
+/// the window would hide it with no tray icon to restore it.
+pub fn status_notifier_watcher_present() -> bool {
+    let Ok(connection) =
+        gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
+    else {
+        log::warn!("could not connect to session D-Bus to check for a tray host");
+        return false;
+    };
+    let reply_type = gtk::glib::VariantTy::new("(b)").ok();
+    for bus_name in [
+        "org.kde.StatusNotifierWatcher",
+        "org.ayatana.StatusNotifierWatcher",
+    ] {
+        let params = (bus_name,).to_variant();
+        let result = connection.call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            Some(&params),
+            reply_type.as_deref(),
+            gtk::gio::DBusCallFlags::NONE,
+            500,
+            gtk::gio::Cancellable::NONE,
+        );
+        match result {
+            Ok(reply) => {
+                if reply.child_value(0).get::<bool>().unwrap_or(false) {
+                    log::info!("tray host detected on D-Bus: {bus_name}");
+                    return true;
+                }
+            }
+            Err(error) => {
+                log::warn!("D-Bus NameHasOwner failed for {bus_name}: {error}");
+            }
+        }
+    }
+    log::warn!(
+        "no StatusNotifierWatcher registered on session D-Bus; treating tray as unavailable"
+    );
+    false
+}
+
+/// Tracks active Linux download targets so a cancelled download whose finished
+/// event reports `path: None` still releases its reserved filename (F-07).
+static ACTIVE_LINUX_DOWNLOADS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+
+fn record_linux_download(url: &Url, target: &Path) {
+    if let Ok(mut list) = ACTIVE_LINUX_DOWNLOADS.lock() {
+        list.push((url.to_string(), target.to_path_buf()));
+    }
+}
+
+fn take_linux_download(url: &Url) -> Option<PathBuf> {
+    let key = url.to_string();
+    let mut list = ACTIVE_LINUX_DOWNLOADS.lock().ok()?;
+    let index = list.iter().position(|(seen, _)| seen == &key)?;
+    Some(list.remove(index).1)
+}
+
+pub fn clear_download_tracking() {
+    if let Ok(mut list) = ACTIVE_LINUX_DOWNLOADS.lock() {
+        list.clear();
+    }
 }
 
 /// Runs the work on the GTK main loop and waits for its answer, so GTK calls
@@ -195,18 +307,24 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
                 "download requested: {} -> {file_name}",
                 download_origin(&url)
             );
+            record_linux_download(&url, &target);
             crate::downloads::download_started();
             *destination = target;
             true
         }
         DownloadEvent::Finished { url, path, success } => {
+            let tracked = take_linux_download(&url);
             if let Some(path) = path.as_ref() {
                 crate::downloads::release(path);
+            }
+            if let Some(tracked_path) = tracked.as_ref() {
+                crate::downloads::release(tracked_path);
             }
             crate::downloads::download_finished();
             if success {
                 let name = path
                     .as_ref()
+                    .or(tracked.as_ref())
                     .and_then(|path| path.file_name())
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| "download".to_string());
@@ -215,6 +333,7 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
             } else {
                 let name = path
                     .as_ref()
+                    .or(tracked.as_ref())
                     .and_then(|path| path.file_name())
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| crate::downloads::file_name_from_url(&url));
@@ -245,10 +364,31 @@ pub fn after_window_built(window: &WebviewWindow, app: &AppHandle) {
     attach_webview_signals(window, app);
 }
 
+/// Pure zoom-key decision for Linux. Ignores Ctrl+Alt, AltGr (`MOD5_MASK`),
+/// Super and Meta so keyboard layouts typing `@`, `{` and `}` never trigger
+/// page zoom (B9, F-09).
+pub fn linux_zoom_command(
+    key_name: &str,
+    ctrl: bool,
+    alt: bool,
+    altgr_mod5: bool,
+    super_or_meta: bool,
+) -> Option<crate::zoom::KeyCommand> {
+    if !ctrl || alt || altgr_mod5 || super_or_meta {
+        return None;
+    }
+    match key_name {
+        "equal" | "plus" | "KP_Add" => Some(crate::zoom::KeyCommand::In),
+        "minus" | "KP_Subtract" => Some(crate::zoom::KeyCommand::Out),
+        "0" | "KP_0" => Some(crate::zoom::KeyCommand::Reset),
+        _ => None,
+    }
+}
+
 /// The GTK way to the zoom keys: the window sees every key press before the
 /// webview, so the decision and the config stay the same single source the
-/// Windows hooks use. Ctrl plus Alt is left alone, matching the AltGr rule on
-/// Windows (B9).
+/// Windows hooks use. Ctrl plus Alt, AltGr (Mod5), Super or Meta is left alone,
+/// matching the AltGr rule on Windows (B9, F-09).
 pub fn install_zoom_keys(window: &WebviewWindow, app: &AppHandle) {
     let gtk_window = match window.gtk_window() {
         Ok(gtk_window) => gtk_window,
@@ -259,27 +399,28 @@ pub fn install_zoom_keys(window: &WebviewWindow, app: &AppHandle) {
     };
     let app = app.clone();
     gtk_window.connect_key_press_event(move |_window, event| {
-        let ctrl = event.state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
-        let alt = event.state().contains(gtk::gdk::ModifierType::MOD1_MASK);
-        if !ctrl || alt {
-            return gtk::glib::Propagation::Proceed;
-        }
+        let state = event.state();
+        let ctrl = state.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        let alt = state.contains(gtk::gdk::ModifierType::MOD1_MASK);
+        let altgr_mod5 = state.contains(gtk::gdk::ModifierType::MOD5_MASK);
+        let super_or_meta = state.contains(gtk::gdk::ModifierType::SUPER_MASK)
+            || state.contains(gtk::gdk::ModifierType::META_MASK);
         let name = event.keyval().name();
         let name = name.as_deref().unwrap_or("");
-        match name {
-            "equal" | "plus" | "KP_Add" => {
+        match linux_zoom_command(name, ctrl, alt, altgr_mod5, super_or_meta) {
+            Some(crate::zoom::KeyCommand::In) => {
                 crate::zoom::step(&app, true, "key");
                 gtk::glib::Propagation::Stop
             }
-            "minus" | "KP_Subtract" => {
+            Some(crate::zoom::KeyCommand::Out) => {
                 crate::zoom::step(&app, false, "key");
                 gtk::glib::Propagation::Stop
             }
-            "0" | "KP_0" => {
+            Some(crate::zoom::KeyCommand::Reset) => {
                 crate::zoom::reset(&app, "key");
                 gtk::glib::Propagation::Stop
             }
-            _ => gtk::glib::Propagation::Proceed,
+            None => gtk::glib::Propagation::Proceed,
         }
     });
 }
@@ -330,8 +471,55 @@ fn find_webview<C: IsA<gtk::Container>>(container: &C) -> Option<webkit2gtk::Web
     None
 }
 
+/// WebKitGTK permission categories mapped for pure unit testing (F-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxPermissionKind {
+    UserMedia,
+    DeviceInfo,
+    Notification,
+    Other,
+}
+
+/// Parity with Windows (`permissions.rs`): microphone/camera (`UserMedia`),
+/// device enumeration (`DeviceInfo`), and notifications are allowed ONLY on
+/// `https` `muse.ai` hosts. Everything else, including partner sign-in hosts
+/// and plaintext `http://`, is explicitly denied.
+pub fn decide_permission(kind: LinuxPermissionKind, url: Option<&Url>) -> bool {
+    let Some(url) = url else {
+        return false;
+    };
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if !crate::navigation::is_muse_host(host) {
+        return false;
+    }
+    matches!(
+        kind,
+        LinuxPermissionKind::UserMedia
+            | LinuxPermissionKind::DeviceInfo
+            | LinuxPermissionKind::Notification
+    )
+}
+
 fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     log::info!("webview signals attached");
+    // F-06: honor `gpu_acceleration: false` in WebKitGTK itself, not just by
+    // switching profile directories.
+    if !app.state::<AppCore>().config_snapshot().gpu_acceleration {
+        if let Some(settings) = webview.settings() {
+            settings.set_hardware_acceleration_policy(
+                webkit2gtk::HardwareAccelerationPolicy::Never,
+            );
+            log::info!("WebKitGTK hardware acceleration disabled via config");
+        } else {
+            log::warn!("could not read WebKitGTK settings to disable hardware acceleration");
+        }
+    }
+
     // WebKitGTK reports a killed or crashed web process separately; the same
     // rebuild the Windows crash path runs puts the last muse.ai page back.
     let crash_app = app.clone();
@@ -358,21 +546,29 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
         uri_app.state::<AppCore>().record_muse_url(&url);
     });
 
-    // Microphone for dictation on the muse hosts, everything else follows the
-    // WebKit default (deny). Same rule as the Windows permission handler: the
-    // device permission is granted only when the page is on a muse host.
+    // Microphone/camera (`UserMediaPermissionRequest`), device info, and
+    // notifications for https muse hosts only; everything else denied (F-01).
     webview.connect_permission_request(|webview, request| {
-        let on_muse = webview
-            .uri()
-            .and_then(|uri| Url::parse(uri.as_str()).ok())
-            .and_then(|url| url.host_str().map(|host| host.to_string()))
-            .is_some_and(|host| crate::navigation::is_muse_host(&host));
-        let is_device = request.is::<webkit2gtk::DeviceInfoPermissionRequest>();
-        if is_device && on_muse {
-            log::info!("microphone or camera permission granted for a muse host");
+        let url = webview.uri().and_then(|uri| Url::parse(uri.as_str()).ok());
+        let kind = if request.is::<webkit2gtk::UserMediaPermissionRequest>() {
+            LinuxPermissionKind::UserMedia
+        } else if request.is::<webkit2gtk::DeviceInfoPermissionRequest>() {
+            LinuxPermissionKind::DeviceInfo
+        } else if request.is::<webkit2gtk::NotificationPermissionRequest>() {
+            LinuxPermissionKind::Notification
+        } else {
+            LinuxPermissionKind::Other
+        };
+        let allowed = decide_permission(kind, url.as_ref());
+        let origin = url
+            .as_ref()
+            .map(crate::navigation::origin_label)
+            .unwrap_or_else(|| "none".to_string());
+        if allowed {
+            log::info!("permission request kind={kind:?} origin={origin} answered allow");
             request.allow();
         } else {
-            log::info!("permission request left denied (device={is_device}, muse host={on_muse})");
+            log::info!("permission request kind={kind:?} origin={origin} answered deny");
             request.deny();
         }
         true
@@ -407,26 +603,19 @@ pub fn capture_screenshot_to_clipboard() -> Result<(), String> {
     .unwrap_or_else(|| Err("the display was not reachable for the capture".to_string()))
 }
 
-/// The download finished report on Linux: the dialog the Windows path shows
-/// when the window is in sight, guarded against a second one stacking, and a
-/// toast when Rusty Muse sits in the tray. The tray toggle is honoured in the
-/// shared helper.
+/// The download finished report on Linux: always sends a desktop notification
+/// (matching Windows and TESTING-LINUX.md), and when the tray toggle is on,
+/// opens the shared download-complete dialog without spawning an extra thread
+/// wrapper (F-07).
 fn report_download_done(app: &AppHandle, name: &str) {
+    crate::notify::toast(app, "Download complete", name);
     let Some(core) = app.try_state::<AppCore>() else {
         return;
     };
     if !core.config_snapshot().download_complete_dialog {
         return;
     }
-    if core.phase_now() != crate::state::Phase::Visible {
-        crate::notify::toast(app, "Download complete", name);
-        return;
-    }
-    let app = app.clone();
-    let name = name.to_string();
-    std::thread::spawn(move || {
-        crate::webview_hooks::open_downloads_folder_after_dialog(&app, &name);
-    });
+    crate::webview_hooks::open_downloads_folder_after_dialog(app, name);
 }
 
 #[cfg(test)]
@@ -532,19 +721,102 @@ mod tests {
 
     #[test]
     fn the_session_is_wayland_only_when_the_desktop_says_so() {
-        assert_eq!(detect_session(Some("wayland"), None), Session::Wayland);
-        assert_eq!(detect_session(Some(" Wayland "), None), Session::Wayland);
+        assert_eq!(detect_session(Some("wayland"), None, None), Session::Wayland);
         assert_eq!(
-            detect_session(Some("x11"), Some("wayland-0")),
+            detect_session(Some(" Wayland "), None, None),
+            Session::Wayland
+        );
+        assert_eq!(
+            detect_session(Some("x11"), Some("wayland-0"), None),
             Session::Other
         );
         assert_eq!(
-            detect_session(Some(""), Some("wayland-0")),
+            detect_session(Some(""), Some("wayland-0"), None),
             Session::Wayland
         );
-        assert_eq!(detect_session(None, Some("wayland-0")), Session::Wayland);
-        assert_eq!(detect_session(None, Some("  ")), Session::Other);
-        assert_eq!(detect_session(None, None), Session::Other);
+        assert_eq!(detect_session(None, Some("wayland-0"), None), Session::Wayland);
+        assert_eq!(detect_session(None, Some("  "), None), Session::Other);
+        assert_eq!(detect_session(None, None, None), Session::Other);
+        // F-10: explicit GDK_BACKEND overrides desktop session detection.
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("x11")),
+            Session::Other
+        );
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("x11,wayland")),
+            Session::Other
+        );
+        assert_eq!(
+            detect_session(Some("x11"), None, Some("wayland")),
+            Session::Wayland
+        );
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("wayland,x11")),
+            Session::Wayland
+        );
+    }
+
+    #[test]
+    fn linux_permissions_grant_media_and_notifications_on_https_muse_only() {
+        let muse = parse("https://muse.ai/chat");
+        let sub_muse = parse("https://app.muse.ai/voice");
+        let http_muse = parse("http://muse.ai/chat");
+        let partner = parse("https://www.facebook.com/dialog");
+
+        for kind in [
+            LinuxPermissionKind::UserMedia,
+            LinuxPermissionKind::DeviceInfo,
+            LinuxPermissionKind::Notification,
+        ] {
+            assert!(decide_permission(kind, Some(&muse)));
+            assert!(decide_permission(kind, Some(&sub_muse)));
+            assert!(!decide_permission(kind, Some(&http_muse)));
+            assert!(!decide_permission(kind, Some(&partner)));
+            assert!(!decide_permission(kind, None));
+        }
+        assert!(!decide_permission(LinuxPermissionKind::Other, Some(&muse)));
+    }
+
+    #[test]
+    fn linux_tray_requires_both_build_and_watcher() {
+        assert!(linux_tray_usable(true, true));
+        assert!(!linux_tray_usable(true, false));
+        assert!(!linux_tray_usable(false, true));
+        assert!(!linux_tray_usable(false, false));
+    }
+
+    #[test]
+    fn linux_zoom_keys_reject_alt_altgr_super_and_meta() {
+        assert_eq!(
+            linux_zoom_command("equal", true, false, false, false),
+            Some(crate::zoom::KeyCommand::In)
+        );
+        assert_eq!(
+            linux_zoom_command("minus", true, false, false, false),
+            Some(crate::zoom::KeyCommand::Out)
+        );
+        assert_eq!(
+            linux_zoom_command("0", true, false, false, false),
+            Some(crate::zoom::KeyCommand::Reset)
+        );
+        assert_eq!(
+            linux_zoom_command("KP_Add", true, false, false, false),
+            Some(crate::zoom::KeyCommand::In)
+        );
+        assert_eq!(linux_zoom_command("equal", true, true, false, false), None);
+        assert_eq!(linux_zoom_command("equal", true, false, true, false), None);
+        assert_eq!(linux_zoom_command("0", true, false, false, true), None);
+        assert_eq!(linux_zoom_command("equal", false, false, false, false), None);
+    }
+
+    #[test]
+    fn tracked_download_is_released_when_path_is_missing() {
+        clear_download_tracking();
+        let url = parse("https://muse.ai/blob/cancel-test");
+        let target = PathBuf::from("/tmp/cancel-test.mp4");
+        record_linux_download(&url, &target);
+        assert_eq!(take_linux_download(&url), Some(target));
+        assert_eq!(take_linux_download(&url), None);
     }
 
     #[test]

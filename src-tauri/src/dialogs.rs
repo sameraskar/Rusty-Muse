@@ -439,10 +439,13 @@ mod linux_impl {
                 main_loop.quit();
             });
         }
+        let timeout_removed = Arc::new(AtomicBool::new(false));
         let poll = done.map(|done| {
             let dialog = dialog.clone();
+            let removed = timeout_removed.clone();
             gtk::glib::timeout_add_local(Duration::from_millis(200), move || {
                 if done.load(Ordering::SeqCst) {
+                    removed.store(true, Ordering::SeqCst);
                     dialog.response(gtk::ResponseType::Accept);
                     gtk::glib::ControlFlow::Break
                 } else {
@@ -453,9 +456,14 @@ mod linux_impl {
         dialog.show_all();
         main_loop.run();
         if let Some(source) = poll {
-            source.remove();
+            if !timeout_removed.load(Ordering::SeqCst) {
+                source.remove();
+            }
         }
         dialog.hide();
+        unsafe {
+            dialog.destroy();
+        }
         answer
             .lock()
             .ok()

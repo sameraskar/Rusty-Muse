@@ -69,6 +69,8 @@ pub fn downloads_in_flight() -> bool {
 pub fn window_destroyed() {
     IN_FLIGHT.store(0, Ordering::SeqCst);
     reserved().lock().expect("download reservations").clear();
+    #[cfg(target_os = "linux")]
+    crate::platform::clear_download_tracking();
 }
 
 fn reserved() -> &'static Mutex<HashSet<PathBuf>> {

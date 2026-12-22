@@ -33,8 +33,7 @@ fn host_is_in(host: &str, hosts: &[&str]) -> bool {
 }
 
 pub fn is_allowed(url: &Url) -> bool {
-    matches!(url.scheme(), "https" | "http")
-        && url.host_str().map(is_allowed_host).unwrap_or_default()
+    url.scheme() == "https" && url.host_str().map(is_allowed_host).unwrap_or_default()
 }
 
 /// The local page shown when muse.ai cannot load at all. Served by Tauri's asset
@@ -47,14 +46,10 @@ pub const OFFLINE_PAGE: &str = "tauri://localhost/offline.html";
 
 /// The app's own pages are the one exception to the host allowlist: the offline
 /// page is served from the asset protocol, and the allowlist blocked it (B4).
+/// Exact string match ensures no alternate scheme, query string or fragment
+/// sneaks past the check.
 pub fn is_own_page(url: &Url) -> bool {
-    if url.as_str() == OFFLINE_PAGE {
-        return true;
-    }
-    // Linux serves local assets from tauri://localhost; accept both spellings
-    // so the offline page stays reachable whichever scheme the runtime uses.
-    let host = url.host_str().unwrap_or("");
-    host == "tauri.localhost" && url.path() == "/offline.html"
+    url.as_str() == OFFLINE_PAGE
 }
 
 /// Whether a new window request is answered outside the app, in the default
@@ -286,6 +281,11 @@ mod new_window_tests {
     fn the_offline_page_is_the_only_own_page_allowed() {
         assert!(is_own_page(&parse(OFFLINE_PAGE)));
         assert!(!is_own_page(&parse("http://tauri.localhost/other.html")));
+        assert!(!is_own_page(&parse(
+            "https://tauri.localhost/offline.html?x=1"
+        )));
+        assert!(!is_own_page(&parse(&format!("{OFFLINE_PAGE}?x=1"))));
+        assert!(!is_own_page(&parse(&format!("{OFFLINE_PAGE}#frag"))));
     }
 }
 
@@ -316,7 +316,8 @@ mod tests {
         assert!(is_allowed(&parse("https://muse.ai")));
         assert!(is_allowed(&parse("https://www.muse.ai/chat")));
         assert!(is_allowed(&parse("https://app.muse.ai/auth?next=/")));
-        assert!(is_allowed(&parse("http://muse.ai")));
+        assert!(!is_allowed(&parse("http://muse.ai")));
+        assert!(!is_allowed(&parse("http://facebook.com")));
     }
 
     #[test]

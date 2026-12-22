@@ -67,6 +67,10 @@ use crate::tray;
 /// Two clicks this far apart with the same URI count as one click.
 pub const DEDUPE_WINDOW: Duration = Duration::from_secs(2);
 
+/// Maximum distinct external browser opens allowed in `EXTERNAL_RATE_WINDOW`.
+pub const EXTERNAL_RATE_LIMIT: usize = 5;
+pub const EXTERNAL_RATE_WINDOW: Duration = Duration::from_secs(10);
+
 /// How long a download notice stays on the tray tooltip before the plain one
 /// comes back. The tooltip notice is Windows only: AppIndicator on Linux has no
 /// tooltip.
@@ -231,7 +235,43 @@ pub fn click_forward_script() -> String {
     CLICK_FORWARD_TEMPLATE.replace("__MUSE_HOSTS__", &hosts)
 }
 
+/// Sliding-window limiter for distinct external URL opens so a rogue script on
+/// an allowlisted host cannot spam browser tabs.
+pub struct ExternalOpenLimiter {
+    recent: Vec<Instant>,
+    max_opens: usize,
+    window: Duration,
+}
+
+impl ExternalOpenLimiter {
+    pub fn new(max_opens: usize, window: Duration) -> Self {
+        Self {
+            recent: Vec::new(),
+            max_opens,
+            window,
+        }
+    }
+
+    pub fn allow(&mut self, now: Instant) -> bool {
+        self.recent.retain(|at| {
+            now.checked_duration_since(*at)
+                .is_some_and(|elapsed| elapsed < self.window)
+        });
+        if self.recent.len() >= self.max_opens {
+            return false;
+        }
+        self.recent.push(now);
+        true
+    }
+}
+
+/// Only user-initiated new window requests may open the default browser (F-15).
+pub fn allow_new_window(user_initiated: bool) -> bool {
+    user_initiated
+}
+
 static LAST_EXTERNAL: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+static EXTERNAL_LIMITER: Mutex<Option<ExternalOpenLimiter>> = Mutex::new(None);
 
 /// True when the same URI was already opened for the browser inside
 /// `DEDUPE_WINDOW`. Pure so the window logic can be unit tested; the caller
@@ -248,17 +288,23 @@ pub fn is_recent_duplicate(last: Option<(&str, Instant)>, uri: &str, now: Instan
     }
 }
 
-fn should_open_externally(uri: &str, now: Instant) -> bool {
+fn should_open_externally(uri: &str, now: Instant) -> Result<(), &'static str> {
     let mut last = LAST_EXTERNAL.lock().expect("external link state");
     if is_recent_duplicate(
         last.as_ref().map(|(seen, at)| (seen.as_str(), *at)),
         uri,
         now,
     ) {
-        return false;
+        return Err("duplicate");
+    }
+    let mut limiter_slot = EXTERNAL_LIMITER.lock().expect("external rate limit state");
+    let limiter = limiter_slot
+        .get_or_insert_with(|| ExternalOpenLimiter::new(EXTERNAL_RATE_LIMIT, EXTERNAL_RATE_WINDOW));
+    if !limiter.allow(now) {
+        return Err("rate_limited");
     }
     *last = Some((uri.to_string(), now));
-    true
+    Ok(())
 }
 
 /// Only these schemes are handed to the default browser. A `file:`, `ms-` or
@@ -278,9 +324,19 @@ pub fn open_blocked(app: &AppHandle, url: &Url) {
         log::info!("ignored a {} uri from the page", url.scheme());
         return;
     }
-    if !should_open_externally(&uri, Instant::now()) {
-        log::info!("external link already opened origin={}", origin_label(url));
-        return;
+    match should_open_externally(&uri, Instant::now()) {
+        Ok(()) => {}
+        Err("duplicate") => {
+            log::info!("external link already opened origin={}", origin_label(url));
+            return;
+        }
+        Err(_) => {
+            log::warn!(
+                "external link rate limited origin={}",
+                origin_label(url)
+            );
+            return;
+        }
     }
     match tauri_plugin_opener::OpenerExt::opener(app).open_url(&uri, None::<&str>) {
         Ok(()) => log::info!("opened in the default browser origin={}", origin_label(url)),
@@ -332,11 +388,18 @@ pub fn install(window: &WebviewWindow, app: &AppHandle, downloads_dir: &Path) {
                 // symptom from a click the user made, so the log separates them.
                 let mut by_user = BOOL(0);
                 let _ = unsafe { args.IsUserInitiated(&mut by_user) };
+                let user_initiated = by_user.0 != 0;
                 log::info!(
-                    "new window requested origin={} user_initiated={}",
-                    origin_label(&url),
-                    by_user.0 != 0
+                    "new window requested origin={} user_initiated={user_initiated}",
+                    origin_label(&url)
                 );
+                if !allow_new_window(user_initiated) {
+                    log::info!(
+                        "ignored non-user-initiated new window request origin={}",
+                        origin_label(&url)
+                    );
+                    return Ok(());
+                }
                 // A partner sign in page opened in a new window leaves for the
                 // browser like any other link: navigating the window in place
                 // would replace the chat and the draft being typed there (B10,
@@ -741,6 +804,23 @@ mod tests {
             "https://x/",
             later
         ));
+    }
+
+    #[test]
+    fn non_user_initiated_new_window_is_rejected() {
+        assert!(allow_new_window(true));
+        assert!(!allow_new_window(false));
+    }
+
+    #[test]
+    fn external_open_limiter_caps_bursts_and_recovers() {
+        let mut limiter = ExternalOpenLimiter::new(3, Duration::from_secs(10));
+        let start = Instant::now();
+        assert!(limiter.allow(start));
+        assert!(limiter.allow(start + Duration::from_secs(1)));
+        assert!(limiter.allow(start + Duration::from_secs(2)));
+        assert!(!limiter.allow(start + Duration::from_secs(3)));
+        assert!(limiter.allow(start + Duration::from_secs(11)));
     }
 
     #[test]

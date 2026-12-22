@@ -115,15 +115,28 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     let registered = hotkeys::register(app);
     app.manage(registered);
-    // Linux desktops do not all have a tray protocol. A refused tray icon is
-    // logged and the app keeps running with the no-tray rules below; Windows
-    // still stops setup on a tray failure.
+    // Linux desktops do not all have a tray protocol. A refused tray icon, or
+    // an AppIndicator build with no StatusNotifierWatcher on D-Bus (stock
+    // GNOME without the extension), disables tray hiding so closing quits
+    // instead of stranding the window (F-02). Windows still stops setup on a
+    // tray failure.
     #[cfg(target_os = "linux")]
-    if let Err(error) = tray::build(app) {
-        crate::platform::set_tray_available(false);
-        log::warn!(
-            "the desktop did not accept a tray icon: {error}; closing the window will quit Rusty Muse"
-        );
+    match tray::build(app) {
+        Ok(()) => {
+            let watcher_present = crate::platform::status_notifier_watcher_present();
+            if !crate::platform::linux_tray_usable(true, watcher_present) {
+                crate::platform::set_tray_available(false);
+                log::warn!(
+                    "no StatusNotifierWatcher detected on D-Bus; closing the window will quit Rusty Muse"
+                );
+            }
+        }
+        Err(error) => {
+            crate::platform::set_tray_available(false);
+            log::warn!(
+                "the desktop did not accept a tray icon: {error}; closing the window will quit Rusty Muse"
+            );
+        }
     }
     #[cfg(not(target_os = "linux"))]
     tray::build(app)?;
