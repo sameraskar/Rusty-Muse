@@ -331,10 +331,7 @@ pub fn open_blocked(app: &AppHandle, url: &Url) {
             return;
         }
         Err(_) => {
-            log::warn!(
-                "external link rate limited origin={}",
-                origin_label(url)
-            );
+            log::warn!("external link rate limited origin={}", origin_label(url));
             return;
         }
     }

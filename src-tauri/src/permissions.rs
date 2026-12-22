@@ -47,7 +47,8 @@ pub fn install(window: &WebviewWindow) {
                 Ok(url) => url,
                 Err(_) => {
                     log::warn!("permission request had an unparseable URI, denying");
-                    if let Err(error) = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) } {
+                    if let Err(error) = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) }
+                    {
                         log::warn!("could not deny the permission request: {error}");
                     }
                     return Ok(());

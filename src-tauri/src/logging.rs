@@ -368,7 +368,8 @@ fn mask_home_paths(text: &str) -> String {
 }
 
 fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    haystack.len() >= needle.len() && haystack.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes())
+    haystack.len() >= needle.len()
+        && haystack.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes())
 }
 
 fn mask_profile(word: &str) -> String {

@@ -66,15 +66,8 @@ fn detect_session(
     wayland_display: Option<&str>,
     gdk_backend: Option<&str>,
 ) -> Session {
-    if let Some(backend) = gdk_backend
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let first = backend
-            .split(',')
-            .next()
-            .map(str::trim)
-            .unwrap_or_default();
+    if let Some(backend) = gdk_backend.map(str::trim).filter(|value| !value.is_empty()) {
+        let first = backend.split(',').next().map(str::trim).unwrap_or_default();
         return if first.eq_ignore_ascii_case("wayland") {
             Session::Wayland
         } else {
@@ -511,9 +504,8 @@ fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
     // switching profile directories.
     if !app.state::<AppCore>().config_snapshot().gpu_acceleration {
         if let Some(settings) = webview.settings() {
-            settings.set_hardware_acceleration_policy(
-                webkit2gtk::HardwareAccelerationPolicy::Never,
-            );
+            settings
+                .set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
             log::info!("WebKitGTK hardware acceleration disabled via config");
         } else {
             log::warn!("could not read WebKitGTK settings to disable hardware acceleration");
@@ -721,7 +713,10 @@ mod tests {
 
     #[test]
     fn the_session_is_wayland_only_when_the_desktop_says_so() {
-        assert_eq!(detect_session(Some("wayland"), None, None), Session::Wayland);
+        assert_eq!(
+            detect_session(Some("wayland"), None, None),
+            Session::Wayland
+        );
         assert_eq!(
             detect_session(Some(" Wayland "), None, None),
             Session::Wayland
@@ -734,7 +729,10 @@ mod tests {
             detect_session(Some(""), Some("wayland-0"), None),
             Session::Wayland
         );
-        assert_eq!(detect_session(None, Some("wayland-0"), None), Session::Wayland);
+        assert_eq!(
+            detect_session(None, Some("wayland-0"), None),
+            Session::Wayland
+        );
         assert_eq!(detect_session(None, Some("  "), None), Session::Other);
         assert_eq!(detect_session(None, None, None), Session::Other);
         // F-10: explicit GDK_BACKEND overrides desktop session detection.
@@ -806,7 +804,10 @@ mod tests {
         assert_eq!(linux_zoom_command("equal", true, true, false, false), None);
         assert_eq!(linux_zoom_command("equal", true, false, true, false), None);
         assert_eq!(linux_zoom_command("0", true, false, false, true), None);
-        assert_eq!(linux_zoom_command("equal", false, false, false, false), None);
+        assert_eq!(
+            linux_zoom_command("equal", false, false, false, false),
+            None
+        );
     }
 
     #[test]
