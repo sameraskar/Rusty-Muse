@@ -56,10 +56,7 @@ fn main() {
             #[cfg(windows)]
             app_identity::install(app.handle());
             windowing::setup(app.handle())?;
-            #[cfg(windows)]
             updater::start(app.handle().clone());
-            #[cfg(target_os = "linux")]
-            log::info!("updates are not wired for the Linux beta build, continuing without them");
             Ok(())
         })
         .on_window_event(|window, event| {

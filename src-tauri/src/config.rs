@@ -17,6 +17,24 @@ pub const MIN_WINDOW_HEIGHT: u32 = 600;
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1400;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 900;
 
+/// Release channel for the updater (F-05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Beta,
+}
+
+/// Default channel derived from the compiled package version: prerelease
+/// beta builds track `beta`, stable builds track `stable`.
+pub fn default_update_channel(version: &str) -> UpdateChannel {
+    if version.contains("-beta.") {
+        UpdateChannel::Beta
+    } else {
+        UpdateChannel::Stable
+    }
+}
+
 /// Everything Muse remembers between runs. Written as one hand editable JSON file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -56,8 +74,12 @@ pub struct Config {
     pub last_update_failure: Option<String>,
     /// Version the user answered Later on. Manual checks still show it.
     pub dismissed_version: Option<String>,
-    /// UTC timestamp of that Later answer.
+    /// UTC epoch seconds of that Later answer.
     pub dismissed_at: Option<String>,
+    /// Update channel override (`stable` or `beta`). When `None`, derived from
+    /// the compiled version (`-beta.` builds default to `beta`).
+    #[serde(default)]
+    pub update_channel: Option<UpdateChannel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,11 +122,19 @@ impl Default for Config {
             last_update_failure: None,
             dismissed_version: None,
             dismissed_at: None,
+            update_channel: None,
         }
     }
 }
 
 impl Config {
+    /// Active update channel: explicit user choice if set, otherwise derived
+    /// from the compiled package version.
+    pub fn effective_update_channel(&self) -> UpdateChannel {
+        self.update_channel
+            .unwrap_or_else(|| default_update_channel(env!("CARGO_PKG_VERSION")))
+    }
+
     /// 1.1.x wrote `keep_ready` and had no `destroy_enabled`. 1.1.2 carried the
     /// opposite choice across the upgrade, which turned destroy on for most
     /// installs and defeated the work preserving default. Since 1.1.3 Enable
@@ -514,5 +544,23 @@ mod tests {
         };
         save(&path, &config).expect("save config");
         assert_eq!(load(&path), config);
+    }
+
+    #[test]
+    fn update_channel_defaults_from_version_and_persists_override() {
+        assert_eq!(default_update_channel("1.1.6"), UpdateChannel::Stable);
+        assert_eq!(default_update_channel("1.2.0-beta.2"), UpdateChannel::Beta);
+        let path = temp_config_path("update-channel");
+        fs::write(&path, r#"{"hidden_threshold_minutes": 15}"#).expect("write legacy");
+        assert_eq!(load(&path).update_channel, None);
+        let mut config = load(&path);
+        config.update_channel = Some(UpdateChannel::Stable);
+        save(&path, &config).expect("save channel");
+        assert_eq!(load(&path).update_channel, Some(UpdateChannel::Stable));
+        assert_eq!(
+            load(&path).effective_update_channel(),
+            UpdateChannel::Stable
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

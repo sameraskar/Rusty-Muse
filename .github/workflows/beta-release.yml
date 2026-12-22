@@ -140,14 +140,20 @@ jobs:
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - name: Build the Windows NSIS installer
+      - name: Build the Windows NSIS installer and sign updater artifact
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
 
-      - name: Build the Linux deb and AppImage packages
+      - name: Build the Linux deb and signed AppImage packages
         if: matrix.os == 'ubuntu-22.04'
-        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}' --bundles deb,appimage -- --locked
 
       - name: Sanity-check the AppImage contents and bundled media libraries
         if: matrix.os == 'ubuntu-22.04'
@@ -213,8 +219,11 @@ jobs:
             echo "expected exactly one NSIS installer, found ${#installers[@]}"
             exit 1
           fi
+          sig="${installers[0]}.sig"
+          test -s "$sig"
           mkdir -p dist
           cp "${installers[0]}" "dist/Rusty-Muse-${VERSION}-Windows-x64-setup.exe"
+          cp "$sig" "dist/Rusty-Muse-${VERSION}-Windows-x64-setup.exe.sig"
 
       - name: Prepare direct Linux downloads
         if: matrix.os == 'ubuntu-22.04'
@@ -227,9 +236,12 @@ jobs:
           appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)
           test -n "$deb"
           test -n "$appimage"
+          sig="${appimage}.sig"
+          test -s "$sig"
           mkdir -p dist
           cp "$deb" "dist/Rusty-Muse-${VERSION}-Linux-x64.deb"
           cp "$appimage" "dist/Rusty-Muse-${VERSION}-Linux-x64.AppImage"
+          cp "$sig" "dist/Rusty-Muse-${VERSION}-Linux-x64.AppImage.sig"
 
       - name: Upload build assets
         uses: actions/upload-artifact@v4
@@ -257,6 +269,43 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Assemble beta update manifest
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node - <<'JS'
+          const fs = require('fs');
+          const tag = process.env.TAG;
+          const version = process.env.VERSION;
+          const repo = process.env.REPO;
+          const notes = fs.readFileSync(`docs/releases/v${version}.md`, 'utf8').trim();
+          const winExe = `Rusty-Muse-${version}-Windows-x64-setup.exe`;
+          const linApp = `Rusty-Muse-${version}-Linux-x64.AppImage`;
+          const winSig = fs.readFileSync(`dist/${winExe}.sig`, 'utf8').trim();
+          const linSig = fs.readFileSync(`dist/${linApp}.sig`, 'utf8').trim();
+          const manifest = {
+            version,
+            notes,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            platforms: {
+              'windows-x86_64': {
+                signature: winSig,
+                url: `https://github.com/${repo}/releases/download/${tag}/${winExe}`,
+              },
+              'linux-x86_64': {
+                signature: linSig,
+                url: `https://github.com/${repo}/releases/download/${tag}/${linApp}`,
+              },
+            },
+          };
+          fs.writeFileSync('dist/beta-latest.json', `${JSON.stringify(manifest, null, 2)}\n`);
+          console.log(fs.readFileSync('dist/beta-latest.json', 'utf8'));
+          JS
+
       - name: Check assets and write SHA-256 sums
         shell: bash
         env:
@@ -265,12 +314,18 @@ jobs:
           set -euo pipefail
           cd dist
           test -s "Rusty-Muse-${VERSION}-Windows-x64-setup.exe"
+          test -s "Rusty-Muse-${VERSION}-Windows-x64-setup.exe.sig"
           test -s "Rusty-Muse-${VERSION}-Linux-x64.deb"
           test -s "Rusty-Muse-${VERSION}-Linux-x64.AppImage"
+          test -s "Rusty-Muse-${VERSION}-Linux-x64.AppImage.sig"
+          test -s "beta-latest.json"
           sha256sum \
             "Rusty-Muse-${VERSION}-Windows-x64-setup.exe" \
+            "Rusty-Muse-${VERSION}-Windows-x64-setup.exe.sig" \
             "Rusty-Muse-${VERSION}-Linux-x64.deb" \
             "Rusty-Muse-${VERSION}-Linux-x64.AppImage" \
+            "Rusty-Muse-${VERSION}-Linux-x64.AppImage.sig" \
+            "beta-latest.json" \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -282,9 +337,27 @@ jobs:
           body_path: docs/releases/v${{ needs.validate.outputs.version }}.md
           files: |
             dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Windows-x64-setup.exe
+            dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Windows-x64-setup.exe.sig
             dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Linux-x64.deb
             dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Linux-x64.AppImage
+            dist/Rusty-Muse-${{ needs.validate.outputs.version }}-Linux-x64.AppImage.sig
+            dist/beta-latest.json
             dist/SHA256SUMS.txt
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+
+      - name: Update rolling beta-channel manifest prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: beta-channel
+          name: Rusty Muse Beta Channel Manifest
+          body: |
+            Rolling update manifest (`beta-latest.json`) for Rusty Muse beta builds.
+            This prerelease never touches stable `latest.json`.
+            Latest beta tag: `${{ needs.validate.outputs.tag }}`.
+          files: |
+            dist/beta-latest.json
           prerelease: true
           make_latest: false
           fail_on_unmatched_files: true

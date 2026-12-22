@@ -117,6 +117,29 @@ mod windows_impl {
         }
     }
 
+    /// Manual update notice for Linux `.deb` installs (no self-overwrite).
+    /// Returns `true` when the user chooses to open the release download page.
+    pub fn ask_manual_update(version: &str, notes: &str) -> bool {
+        let heading = format!("Rusty Muse {version} is available");
+        let extra = "This copy was installed from a .deb package, so updates are downloaded and installed manually.";
+        let body = if notes.trim().is_empty() {
+            extra.to_string()
+        } else {
+            format!("{extra}\n\n{}", notes.trim())
+        };
+        on_main(move || {
+            let dialog = build(
+                "Rusty Muse update",
+                &heading,
+                &body,
+                &[("Download / Release notes", 1), ("Later", 2)],
+                1,
+            );
+            run(dialog, None) == other(1)
+        })
+        .unwrap_or(false)
+    }
+
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
         let _ = ask(title, body, MB_OK | MB_ICONINFORMATION);
@@ -476,7 +499,7 @@ mod linux_impl {
     }
 
     /// Update now, Later, or read the release notes. Closing the dialog counts
-    /// as Later. Not reached in the Linux beta yet: updates are not wired there.
+    /// as Later.
     pub fn ask_install_update(version: &str, notes: &str) -> Choice {
         let heading = format!("Rusty Muse {version} is ready to install");
         let body = notes.trim().to_string();
@@ -495,6 +518,29 @@ mod linux_impl {
             }
         })
         .unwrap_or(Choice::Later)
+    }
+
+    /// Manual update notice for Linux `.deb` installs (no self-overwrite).
+    /// Returns `true` when the user chooses to open the release download page.
+    pub fn ask_manual_update(version: &str, notes: &str) -> bool {
+        let heading = format!("Rusty Muse {version} is available");
+        let extra = "This copy was installed from a .deb package, so updates are downloaded and installed manually.";
+        let body = if notes.trim().is_empty() {
+            extra.to_string()
+        } else {
+            format!("{extra}\n\n{}", notes.trim())
+        };
+        on_main(move || {
+            let dialog = build(
+                "Rusty Muse update",
+                &heading,
+                &body,
+                &[("Download / Release notes", 1), ("Later", 2)],
+                1,
+            );
+            run(dialog, None) == other(1)
+        })
+        .unwrap_or(false)
     }
 
     /// One line of information with an OK button.
@@ -582,4 +628,6 @@ mod linux_impl {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux_impl::{ask_install_update, ask_retry, checking, download_complete, tell};
+pub use linux_impl::{
+    ask_install_update, ask_manual_update, ask_retry, checking, download_complete, tell,
+};

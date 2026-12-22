@@ -5,25 +5,174 @@
 //! check from the tray always runs and always ends on a native dialog.
 //!
 //! The transport, the signature check and the installer come from
-//! tauri-plugin-updater. The endpoint is the latest GitHub release manifest and
-//! the public key is pinned in tauri.conf.json, so a tampered installer is
-//! refused. A tampered manifest can only point at a file signed with that key,
-//! which may be an older release.
+//! tauri-plugin-updater. The endpoint depends on the configured update channel
+//! (`stable` reads `latest.json` from the latest release; `beta` reads
+//! `beta-latest.json` from the rolling `beta-channel` prerelease). The public
+//! key is pinned in `tauri.conf.json`, so a tampered installer is refused.
+//! Only forward SemVer upgrades are offered (never downgrades). On Linux,
+//! AppImage builds self-update when `APPIMAGE` is set; `.deb` installs show a
+//! manual release-page notice instead.
 
-#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
-
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cmp::Ordering as CmpOrdering;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::config::UpdateChannel;
 use crate::dialogs::{self, Choice};
 use crate::state::AppCore;
 use crate::{notify, windowing};
+
+/// Stable manifest endpoint (unchanged, never touched by beta workflows).
+pub const STABLE_ENDPOINT: &str =
+    "https://github.com/sameraskar/rusty-muse/releases/latest/download/latest.json";
+/// Beta manifest endpoint hosted on a dedicated non-latest rolling prerelease.
+pub const BETA_ENDPOINT: &str =
+    "https://github.com/sameraskar/rusty-muse/releases/download/beta-channel/beta-latest.json";
+
+/// Returns the manifest URL for the selected update channel.
+pub fn endpoint_for(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::Stable => STABLE_ENDPOINT,
+        UpdateChannel::Beta => BETA_ENDPOINT,
+    }
+}
+
+/// How Linux installs apply updates: only AppImage builds self-update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxUpdateMode {
+    AutoInstallAppImage,
+    ManualDebNotice,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+pub fn linux_update_mode(appimage_env_present: bool) -> LinuxUpdateMode {
+    if appimage_env_present {
+        LinuxUpdateMode::AutoInstallAppImage
+    } else {
+        LinuxUpdateMode::ManualDebNotice
+    }
+}
+
+/// Sanity check on the download URL returned by an unsigned manifest: must use
+/// HTTPS on github.com under this repository's releases and match the running
+/// OS artifact suffix.
+pub fn is_valid_download_url(url: &Url, target_os: &str) -> bool {
+    if url.scheme() != "https" || url.host_str() != Some("github.com") {
+        return false;
+    }
+    let path = url.path();
+    let repo_ok = path.starts_with("/sameraskar/rusty-muse/releases/download/")
+        || path.starts_with("/sameraskar/Rusty-Muse/releases/download/");
+    if !repo_ok {
+        return false;
+    }
+    match target_os {
+        "windows" => path.ends_with(".exe"),
+        "linux" => path.ends_with(".AppImage"),
+        _ => false,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedSemver {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: Vec<PreId>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PreId {
+    Num(u64),
+    Alpha(String),
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedSemver> {
+    let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+    let without_build = trimmed.split('+').next()?;
+    let (core, pre_str) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre_str {
+        None => Vec::new(),
+        Some(text) if !text.is_empty() => text
+            .split('.')
+            .map(|id| match id.parse::<u64>() {
+                Ok(num) => PreId::Num(num),
+                Err(_) => PreId::Alpha(id.to_string()),
+            })
+            .collect(),
+        Some(_) => return None,
+    };
+    Some(ParsedSemver {
+        major,
+        minor,
+        patch,
+        pre,
+    })
+}
+
+fn cmp_semver(a: &ParsedSemver, b: &ParsedSemver) -> CmpOrdering {
+    match (a.major, a.minor, a.patch).cmp(&(b.major, b.minor, b.patch)) {
+        CmpOrdering::Equal => {}
+        other => return other,
+    }
+    match (a.pre.is_empty(), b.pre.is_empty()) {
+        (true, true) => return CmpOrdering::Equal,
+        (true, false) => return CmpOrdering::Greater,
+        (false, true) => return CmpOrdering::Less,
+        (false, false) => {}
+    }
+    for (left, right) in a.pre.iter().zip(b.pre.iter()) {
+        let ord = match (left, right) {
+            (PreId::Num(l), PreId::Num(r)) => l.cmp(r),
+            (PreId::Num(_), PreId::Alpha(_)) => CmpOrdering::Less,
+            (PreId::Alpha(_), PreId::Num(_)) => CmpOrdering::Greater,
+            (PreId::Alpha(l), PreId::Alpha(r)) => l.cmp(r),
+        };
+        if ord != CmpOrdering::Equal {
+            return ord;
+        }
+    }
+    a.pre.len().cmp(&b.pre.len())
+}
+
+/// Forward-only SemVer guard: returns true only when `candidate` is strictly
+/// newer than `current`, preventing automatic downgrades across channels.
+pub fn is_forward_semver(current: &str, candidate: &str) -> bool {
+    match (parse_semver(current), parse_semver(candidate)) {
+        (Some(cur), Some(cand)) => cmp_semver(&cand, &cur) == CmpOrdering::Greater,
+        _ => false,
+    }
+}
+
+/// Switches the update channel and clears any dismissed version from the
+/// previous channel so eligible updates on the new channel are offered.
+#[allow(dead_code)]
+pub fn switch_channel(app: &AppHandle, channel: UpdateChannel) {
+    windowing::change_config(app, |config| {
+        if config.update_channel != Some(channel) {
+            config.update_channel = Some(channel);
+            config.dismissed_version = None;
+            config.dismissed_at = None;
+        }
+    });
+    log::info!("update channel set to {channel:?}");
+}
 
 /// How often a successful automatic check repeats.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -101,31 +250,17 @@ pub fn start(app: AppHandle) {
 
 /// Tray: Check for updates. Always answers with a native dialog.
 pub fn check_from_menu(app: &AppHandle) {
-    let _ = app;
-    // Linux beta: no update manifest exists for Linux yet, so the check would
-    // only report the missing platform entry. Say so plainly instead.
-    #[cfg(target_os = "linux")]
-    {
-        log::info!("manual update check skipped: updates are not wired for the Linux beta build");
-        thread::spawn(|| {
-            dialogs::tell(
-                "Rusty Muse updates",
-                "Updates are not wired for this Linux beta build yet. Install a new package when one is published.",
-            );
-        });
-    }
-    #[cfg(windows)]
-    {
-        if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
-            log::info!("a manual update check arrived while one is running");
+    if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+        log::info!("a manual update check arrived while one is running");
+        let _ = thread::spawn(|| {
             dialogs::tell(
                 "Rusty Muse updates",
                 "Rusty Muse is already checking for updates. The answer arrives on its own.",
             );
-            return;
-        }
-        check_manually(app.clone());
+        });
+        return;
     }
+    check_manually(app.clone());
 }
 
 /// True when an automatic check is allowed and the last one is old enough.
@@ -285,15 +420,48 @@ fn present(app: &AppHandle, look: Look) -> bool {
 }
 
 fn look(app: &AppHandle) -> Look {
-    let updater = match app.updater() {
+    let channel = app
+        .state::<AppCore>()
+        .config_snapshot()
+        .effective_update_channel();
+    let endpoint_str = endpoint_for(channel);
+    let endpoint = match Url::parse(endpoint_str) {
+        Ok(url) => url,
+        Err(error) => {
+            return Look::Failed(format!("invalid update endpoint ({error})"));
+        }
+    };
+    let updater = match app
+        .updater_builder()
+        .endpoints(vec![endpoint])
+        .and_then(|builder| builder.build())
+    {
         Ok(updater) => updater,
         Err(error) => {
             return Look::Failed(format!("the updater is not available ({error})"));
         }
     };
+    let current = app.package_info().version.to_string();
     match tauri::async_runtime::block_on(updater.check()) {
         Ok(None) => Look::UpToDate,
-        Ok(Some(update)) => Look::Available(Box::new(update)),
+        Ok(Some(update)) => {
+            if !is_forward_semver(&current, &update.version) {
+                log::info!(
+                    "ignoring non-forward update candidate {} (current {current}, channel {channel:?})",
+                    update.version
+                );
+                Look::UpToDate
+            } else if !is_valid_download_url(&update.download_url, std::env::consts::OS) {
+                log::warn!(
+                    "refused update {} with unexpected download URL {}",
+                    update.version,
+                    update.download_url
+                );
+                Look::Failed("The update manifest contained an unexpected download URL.".into())
+            } else {
+                Look::Available(Box::new(update))
+            }
+        }
         Err(error) => Look::Failed(failure_reason(&error.to_string())),
     }
 }
@@ -353,11 +521,64 @@ fn log_one_line(look: &Look, source: &str) {
 fn offer(app: &AppHandle, update: Update) {
     let version = update.version.clone();
     let notes = update.body.clone().unwrap_or_default();
+    if !is_valid_download_url(&update.download_url, std::env::consts::OS) {
+        log::warn!("refused update {version} due to invalid download URL");
+        dialogs::tell(
+            "Rusty Muse updates",
+            "The update download URL was rejected by Rusty Muse's safety check.",
+        );
+        return;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let appimage_present = std::env::var_os("APPIMAGE").is_some();
+        if linux_update_mode(appimage_present) == LinuxUpdateMode::ManualDebNotice {
+            if dialogs::ask_manual_update(&version, &notes) {
+                let url = release_notes_url(&version);
+                log::info!("opening release download page for .deb update {version}");
+                if let Err(error) =
+                    tauri_plugin_opener::OpenerExt::opener(app).open_url(url, None::<&str>)
+                {
+                    log::warn!("could not open the release page: {error}");
+                    notify::toast(
+                        app,
+                        "Rusty Muse updates",
+                        &format!("Could not open the release page: {error}"),
+                    );
+                }
+            } else {
+                windowing::change_config(app, |config| {
+                    config.dismissed_version = Some(version.clone());
+                    config.dismissed_at = Some(now_epoch().to_string());
+                });
+                log::info!("manual update notice for {version} dismissed");
+            }
+            return;
+        }
+    }
+
     match dialogs::ask_install_update(&version, &notes) {
         Choice::Install => {
             log::info!("installing update {version}");
+            let downloaded = AtomicU64::new(0);
+            let last_bucket = AtomicU8::new(0);
             let result = tauri::async_runtime::block_on(update.download_and_install(
-                |_chunk, _total| {},
+                |chunk, total| {
+                    let seen = downloaded.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+                    if let Some(total) = total.filter(|total| *total > 0) {
+                        let pct = ((seen.saturating_mul(100)) / total).min(100) as u8;
+                        let bucket = pct / 25;
+                        let prev = last_bucket.load(Ordering::Relaxed);
+                        if bucket > prev
+                            && last_bucket
+                                .compare_exchange(prev, bucket, Ordering::SeqCst, Ordering::Relaxed)
+                                .is_ok()
+                        {
+                            log::info!("update download progress: {}%", bucket * 25);
+                        }
+                    }
+                },
                 || log::info!("update downloaded, the installer takes over"),
             ));
             if let Err(error) = result {
@@ -369,9 +590,9 @@ fn offer(app: &AppHandle, update: Update) {
                 dialogs::tell("Rusty Muse updates", &message);
                 return;
             }
-            // On Windows the plugin launches the installer and ends the
-            // process, so there is nothing to do after this point.
             log::info!("update {version} installed");
+            #[cfg(target_os = "linux")]
+            app.restart();
         }
         Choice::Later => {
             windowing::change_config(app, |config| {
@@ -546,5 +767,62 @@ mod tests {
             release_notes_url("1.1.0"),
             "https://github.com/sameraskar/rusty-muse/releases/tag/v1.1.0"
         );
+    }
+
+    #[test]
+    fn update_channel_endpoints_are_separate() {
+        assert_eq!(endpoint_for(UpdateChannel::Stable), STABLE_ENDPOINT);
+        assert_eq!(endpoint_for(UpdateChannel::Beta), BETA_ENDPOINT);
+        assert!(STABLE_ENDPOINT.ends_with("/latest.json"));
+        assert!(BETA_ENDPOINT.contains("/beta-channel/beta-latest.json"));
+    }
+
+    #[test]
+    fn download_url_sanity_check_enforces_origin_and_extension() {
+        let win_ok = Url::parse(
+            "https://github.com/sameraskar/Rusty-Muse/releases/download/v1.2.0-beta.2/Rusty-Muse-1.2.0-beta.2-Windows-x64-setup.exe",
+        )
+        .unwrap();
+        let lin_ok = Url::parse(
+            "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0-beta.2/Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage",
+        )
+        .unwrap();
+        let bad_host = Url::parse(
+            "https://evil.example/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe",
+        )
+        .unwrap();
+        let bad_http = Url::parse(
+            "http://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/a.exe",
+        )
+        .unwrap();
+
+        assert!(is_valid_download_url(&win_ok, "windows"));
+        assert!(!is_valid_download_url(&win_ok, "linux"));
+        assert!(is_valid_download_url(&lin_ok, "linux"));
+        assert!(!is_valid_download_url(&lin_ok, "windows"));
+        assert!(!is_valid_download_url(&bad_host, "windows"));
+        assert!(!is_valid_download_url(&bad_http, "windows"));
+    }
+
+    #[test]
+    fn linux_update_mode_only_auto_installs_appimage() {
+        assert_eq!(
+            linux_update_mode(true),
+            LinuxUpdateMode::AutoInstallAppImage
+        );
+        assert_eq!(linux_update_mode(false), LinuxUpdateMode::ManualDebNotice);
+    }
+
+    #[test]
+    fn semver_guard_allows_only_forward_upgrades() {
+        assert!(is_forward_semver("1.2.0-beta.1", "1.2.0-beta.2"));
+        assert!(is_forward_semver("1.2.0-beta.2", "1.2.0-beta.10"));
+        assert!(is_forward_semver("1.2.0-beta.2", "1.2.0"));
+        assert!(is_forward_semver("1.1.6", "1.2.0-beta.1"));
+        assert!(!is_forward_semver("1.2.0-beta.2", "1.1.6"));
+        assert!(!is_forward_semver("1.2.0-beta.2", "1.2.0-beta.1"));
+        assert!(!is_forward_semver("1.2.0-beta.2", "1.2.0-beta.2"));
+        assert!(!is_forward_semver("1.2.0", "1.2.0-beta.3"));
+        assert!(!is_forward_semver("bad", "1.2.0"));
     }
 }
