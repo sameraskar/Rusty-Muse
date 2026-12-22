@@ -36,9 +36,9 @@ mod windows_impl {
         TDN_TIMER,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, SendMessageW, IDNO, IDOK, IDRETRY, IDYES, MB_ICONINFORMATION, MB_ICONWARNING,
-        MB_OK, MB_OKCANCEL, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MB_YESNOCANCEL,
-        MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
+        MessageBoxW, SendMessageW, IDNO, IDOK, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION,
+        MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+        MB_YESNOCANCEL, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
     };
 
     use super::{Choice, DownloadAnswer};
@@ -113,6 +113,48 @@ mod windows_impl {
                     answer if answer == IDNO => Choice::Later,
                     _ => Choice::Notes,
                 }
+            }
+        }
+    }
+
+    const BRIDGE_DENY: i32 = 1010;
+    const BRIDGE_APPROVE: i32 = 1011;
+
+    /// Native approval dialog for file writes and computer-use actions.
+    /// Default button is ALWAYS Deny so Enter or closing rejects safely.
+    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+        let caption = HSTRING::from(title);
+        let main_heading = HSTRING::from(heading);
+        let text = HSTRING::from(detail);
+        let labels = [HSTRING::from("Deny"), HSTRING::from("Approve")];
+        let buttons = [
+            TASKDIALOG_BUTTON {
+                nButtonID: BRIDGE_DENY,
+                pszButtonText: PCWSTR(labels[0].as_ptr()),
+            },
+            TASKDIALOG_BUTTON {
+                nButtonID: BRIDGE_APPROVE,
+                pszButtonText: PCWSTR(labels[1].as_ptr()),
+            },
+        ];
+        let config = TASKDIALOGCONFIG {
+            cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
+            pszWindowTitle: PCWSTR(caption.as_ptr()),
+            pszMainInstruction: PCWSTR(main_heading.as_ptr()),
+            pszContent: PCWSTR(text.as_ptr()),
+            cButtons: buttons.len() as u32,
+            pButtons: buttons.as_ptr(),
+            nDefaultButton: BRIDGE_DENY,
+            ..Default::default()
+        };
+        let mut pressed = 0i32;
+        match unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) } {
+            Ok(()) => pressed == BRIDGE_APPROVE,
+            Err(error) => {
+                log::warn!("bridge approval dialog failed, using message box fallback: {error}");
+                let fallback = format!("{heading}\n\n{detail}");
+                ask(title, &fallback, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
             }
         }
     }
@@ -339,7 +381,8 @@ mod windows_impl {
 
 #[cfg(windows)]
 pub use windows_impl::{
-    ask_install_update, ask_reload, ask_retry, checking, download_complete, tell,
+    ask_bridge_approval, ask_install_update, ask_reload, ask_retry, checking, download_complete,
+    tell,
 };
 
 #[cfg(target_os = "linux")]
@@ -520,6 +563,19 @@ mod linux_impl {
         .unwrap_or(false)
     }
 
+    /// Native approval dialog for file writes and computer-use actions.
+    /// Default button is ALWAYS Deny so Enter or closing rejects safely.
+    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+        let title = title.to_string();
+        let heading = heading.to_string();
+        let detail = detail.to_string();
+        on_main(move || {
+            let dialog = build(&title, &heading, &detail, &[("Deny", 1), ("Approve", 2)], 1);
+            run(dialog, None) == other(2)
+        })
+        .unwrap_or(false)
+    }
+
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
         let title = title.to_string();
@@ -606,5 +662,6 @@ mod linux_impl {
 
 #[cfg(target_os = "linux")]
 pub use linux_impl::{
-    ask_install_update, ask_manual_update, ask_retry, checking, download_complete, tell,
+    ask_bridge_approval, ask_install_update, ask_manual_update, ask_retry, checking,
+    download_complete, tell,
 };

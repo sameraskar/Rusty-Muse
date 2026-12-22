@@ -161,6 +161,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     start_threshold_watch(app.clone());
+    crate::mcp_server::reconcile(app);
     Ok(())
 }
 
@@ -715,6 +716,7 @@ pub fn screenshot_to_clipboard(app: &AppHandle) {
 
 pub fn quit(app: &AppHandle) {
     save_window_state(app);
+    crate::mcp_server::stop();
     crate::options::close(app);
     log::info!("quitting");
     app.exit(0);

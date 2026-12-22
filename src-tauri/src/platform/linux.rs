@@ -604,7 +604,35 @@ fn report_download_done(app: &AppHandle, name: &str) {
     if !core.config_snapshot().download_complete_dialog {
         return;
     }
-    crate::webview_hooks::open_downloads_folder_after_dialog(app, name);
+    let name = name.to_string();
+    crate::webview_hooks::open_downloads_folder_after_dialog(app, &name);
+}
+
+/// Native GTK3 folder picker for Rusty Options scoped folder grants.
+pub fn pick_folder() -> Option<PathBuf> {
+    on_main(|| {
+        let dialog = gtk::FileChooserDialog::with_buttons(
+            Some("Select folder for Rusty Muse"),
+            None::<&gtk::Window>,
+            gtk::FileChooserAction::SelectFolder,
+            &[
+                ("Cancel", gtk::ResponseType::Cancel),
+                ("Select", gtk::ResponseType::Accept),
+            ],
+        );
+        let response = dialog.run();
+        let chosen = if response == gtk::ResponseType::Accept {
+            dialog.filename()
+        } else {
+            None
+        };
+        dialog.hide();
+        unsafe {
+            dialog.destroy();
+        }
+        chosen
+    })
+    .flatten()
 }
 
 #[cfg(test)]

@@ -12,7 +12,9 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::config::{ComputerUseLevel, FileAccessLevel, UpdateChannel};
 use crate::state::AppCore;
-use crate::{audit, notify, report, tray, updater, windowing, zoom};
+use crate::{
+    audit, file_bridge, mcp_server, notify, platform, report, tray, updater, windowing, zoom,
+};
 
 pub const OPTIONS_WINDOW_LABEL: &str = "options";
 
@@ -74,6 +76,7 @@ fn install_mode_label() -> &'static str {
 
 pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
     let config = app.state::<AppCore>().config_snapshot();
+    let (mcp_running, mcp_token) = mcp_server::status();
     OptionsSnapshot {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
@@ -87,9 +90,9 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         download_complete_dialog: config.download_complete_dialog,
         gpu_acceleration: config.gpu_acceleration,
         mcp_port: config.mcp_port,
-        mcp_running: false,
+        mcp_running,
         mcp_endpoint: format!("http://127.0.0.1:{}/mcp", config.mcp_port),
-        mcp_token: None,
+        mcp_token,
         file_access_level: config.file_access.level,
         allowed_folders: config.file_access.allowed_folders,
         computer_use_level: config.computer_use.level,
@@ -152,6 +155,7 @@ pub fn trigger_kill_switch(app: &AppHandle) {
         config.file_access.level = FileAccessLevel::Off;
         config.computer_use.level = ComputerUseLevel::Off;
     });
+    mcp_server::stop();
     audit::record(
         "bridge",
         "kill_switch",
@@ -283,6 +287,7 @@ pub fn options_set_setting(
         _ => return Err(format!("unknown setting key: {key}")),
     }
     let config = app.state::<AppCore>().config_snapshot();
+    mcp_server::reconcile(&app);
     tray::sync_all(&app, &config);
     Ok(snapshot(&app))
 }
@@ -337,8 +342,47 @@ pub fn options_pick_folder(
     app: AppHandle,
 ) -> Result<OptionsSnapshot, String> {
     ensure_options_window(window.label())?;
-    let _ = app;
-    Err("Native folder picker is added in the local MCP file bridge stage.".to_string())
+    let Some(picked) = platform::pick_folder() else {
+        return Ok(snapshot(&app));
+    };
+    let canonical =
+        std::fs::canonicalize(&picked).map_err(|e| format!("invalid folder path: {e}"))?;
+    let core = app.state::<AppCore>();
+    let mut app_dirs = vec![
+        core.paths.profile_gpu_on.clone(),
+        core.paths.profile_gpu_off.clone(),
+    ];
+    if let Some(cfg_dir) = core.paths.config_file.parent() {
+        app_dirs.push(cfg_dir.to_path_buf());
+    }
+    if let Some(log_dir) = crate::logging::log_directory() {
+        app_dirs.push(log_dir);
+    }
+    if let Some(reason) = file_bridge::is_denied_grant_path(&canonical, &app_dirs) {
+        audit::record(
+            "file_access",
+            "add_folder",
+            "denied",
+            &canonical.to_string_lossy(),
+            reason,
+        );
+        return Err(reason.to_string());
+    }
+    let display = canonical.to_string_lossy().to_string();
+    windowing::change_config(&app, |config| {
+        if !config.file_access.allowed_folders.contains(&display) {
+            config.file_access.allowed_folders.push(display.clone());
+        }
+    });
+    audit::record(
+        "file_access",
+        "add_folder",
+        "allowed",
+        &display,
+        "granted via native folder picker",
+    );
+    mcp_server::reconcile(&app);
+    Ok(snapshot(&app))
 }
 
 #[tauri::command]
@@ -361,6 +405,7 @@ pub fn options_remove_folder(
         &folder,
         "revoked in Rusty Options",
     );
+    mcp_server::reconcile(&app);
     Ok(snapshot(&app))
 }
 

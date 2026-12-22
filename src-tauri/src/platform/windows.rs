@@ -2,7 +2,7 @@
 //! already used, moved behind one interface so the shared modules stay
 //! platform neutral.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, WebviewWindow};
 
@@ -37,4 +37,58 @@ pub fn install_zoom_keys(window: &WebviewWindow, app: &AppHandle) {
 
 pub fn capture_screenshot_to_clipboard() -> Result<(), String> {
     crate::screenshot::capture_primary_to_clipboard()
+}
+
+/// Native Windows folder picker executed on a dedicated STA thread so COM
+/// apartment initialization never collides with WebView2.
+pub fn pick_folder() -> Option<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("muse-folder-picker".to_string())
+        .spawn(move || {
+            let picked = pick_folder_sta();
+            let _ = tx.send(picked);
+        });
+    rx.recv().ok().flatten()
+}
+
+fn pick_folder_sta() -> Option<PathBuf> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+        SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let init_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = init_hr.is_ok();
+        let result = (|| -> Option<PathBuf> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+            let mut opts = dialog.GetOptions().ok()?;
+            opts |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+            dialog.SetOptions(opts).ok()?;
+            dialog
+                .SetTitle(windows::core::w!("Select folder for Rusty Muse"))
+                .ok()?;
+            if dialog.Show(None).is_err() {
+                return None;
+            }
+            let item = dialog.GetResult().ok()?;
+            let display = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            if display.is_null() {
+                return None;
+            }
+            let path = display.to_string().ok().map(PathBuf::from);
+            CoTaskMemFree(Some(display.0 as *const core::ffi::c_void));
+            path
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
 }
