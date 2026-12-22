@@ -849,6 +849,7 @@ impl Sha256 {
     }
 }
 
+#[cfg(test)]
 pub fn sha256_bytes(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
@@ -916,7 +917,7 @@ mod tests {
         assert!(ARTIFACT
             .url
             .starts_with("https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/"));
-        assert!(ARTIFACT.size > 1_000_000);
+        const { assert!(ARTIFACT.size > 1_000_000) };
         assert_eq!(ARTIFACT.sha256.len(), 64);
         assert!(ARTIFACT
             .sha256
