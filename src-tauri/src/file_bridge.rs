@@ -248,8 +248,8 @@ pub fn resolve_scoped_path(
         let leaf = candidate
             .file_name()
             .ok_or_else(|| "invalid file name".to_string())?;
-        let parent_canon = fs::canonicalize(parent)
-            .map_err(|_| "parent directory does not exist".to_string())?;
+        let parent_canon =
+            fs::canonicalize(parent).map_err(|_| "parent directory does not exist".to_string())?;
         if !parent_canon.starts_with(&canonical_root) {
             return Err("resolved parent escapes granted folder".to_string());
         }
@@ -429,11 +429,17 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
             }
             let bytes = fs::read(&target).map_err(|e| format!("read failed: {e}"))?;
             if bytes.contains(&0) {
-                audit::record("file_access", "fs_read_file", "rejected", rel, "binary file");
+                audit::record(
+                    "file_access",
+                    "fs_read_file",
+                    "rejected",
+                    rel,
+                    "binary file",
+                );
                 return Err("binary files are not returned".to_string());
             }
-            let text = String::from_utf8(bytes)
-                .map_err(|_| "file is not valid UTF-8 text".to_string())?;
+            let text =
+                String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".to_string())?;
             audit::record(
                 "file_access",
                 "fs_read_file",
