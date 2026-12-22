@@ -25,6 +25,7 @@ mod report;
 mod screenshot;
 mod state;
 mod tray;
+mod tunnel;
 mod updater;
 mod webview_hooks;
 #[cfg(windows)]
@@ -70,6 +71,7 @@ fn main() {
             options::options_set_allowed_apps,
             options::options_get_audit,
             options::options_kill_switch,
+            options::options_tunnel_action,
         ])
         .setup(|app| {
             #[cfg(windows)]

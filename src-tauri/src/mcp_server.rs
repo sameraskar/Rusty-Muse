@@ -166,6 +166,7 @@ pub fn stop() {
 pub fn reconcile(app: &AppHandle) {
     let config = app.state::<AppCore>().config_snapshot();
     if !should_listen(&config) {
+        crate::tunnel::stop();
         stop();
         hotkeys::sync_kill_switch_hotkey(app, false);
         return;
@@ -178,8 +179,10 @@ pub fn reconcile(app: &AppHandle) {
         .unwrap_or(false);
     if already_ok {
         hotkeys::sync_kill_switch_hotkey(app, true);
+        crate::tunnel::start_if_ready(app);
         return;
     }
+    crate::tunnel::stop();
     stop();
     let token = match random_hex(32) {
         Ok(token) => token,
@@ -286,6 +289,7 @@ pub fn reconcile(app: &AppHandle) {
                 });
             }
             hotkeys::sync_kill_switch_hotkey(app, true);
+            crate::tunnel::start_if_ready(app);
         }
         Err(error) => {
             log::warn!("could not spawn MCP server thread: {error}");

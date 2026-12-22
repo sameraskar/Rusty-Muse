@@ -45,6 +45,8 @@
     document.getElementById("computer-use-level").value = state.computer_use_level;
     document.getElementById("allowed-apps").value = (state.allowed_apps || []).join("\n");
 
+    renderTunnel(state.tunnel, state.mcp_token);
+
     const list = document.getElementById("folder-list");
     list.innerHTML = "";
     (state.allowed_folders || []).forEach(function (folder) {
@@ -187,21 +189,138 @@
         setStatus(String(err), true);
       });
   });
-  document.getElementById("copy-token").addEventListener("click", function () {
-    const input = document.getElementById("mcp-token");
+  let tunnelPollTimer = null;
+  const TUNNEL_TRANSITIONAL = {
+    downloading: true,
+    verifying: true,
+    starting: true,
+    health_checking: true,
+  };
+
+  function tunnelLabel(phase) {
+    switch (phase) {
+      case "downloading": return "Downloading";
+      case "verifying": return "Verifying SHA-256";
+      case "starting": return "Starting tunnel";
+      case "health_checking": return "Health checking";
+      case "ready": return "Ready";
+      case "error": return "Error";
+      default: return "Disabled";
+    }
+  }
+
+  function formatMb(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function renderTunnel(tunnel, mcpToken) {
+    if (!tunnel) return;
+    const statusBadge = document.getElementById("tunnel-status");
+    statusBadge.textContent = tunnelLabel(tunnel.state);
+    document.getElementById("tunnel-version").textContent =
+      tunnel.pinned_version + (tunnel.binary_installed ? " (installed)" : " (not downloaded)");
+
+    let detail = tunnel.detail || "";
+    if (tunnel.state === "downloading") {
+      detail = "Downloading cloudflared " + tunnel.pinned_version + ": " +
+        tunnel.download_percent + "% (" + formatMb(tunnel.downloaded_bytes) +
+        " / " + formatMb(tunnel.total_bytes) + ")";
+    }
+    document.getElementById("tunnel-detail").textContent = detail;
+
+    const progressWrap = document.getElementById("tunnel-progress-wrap");
+    const progressBar = document.getElementById("tunnel-progress-bar");
+    if (tunnel.state === "downloading" || tunnel.state === "verifying") {
+      progressWrap.style.display = "block";
+      progressBar.style.width = tunnel.download_percent + "%";
+    } else {
+      progressWrap.style.display = "none";
+      progressBar.style.width = "0%";
+    }
+
+    const toggleBtn = document.getElementById("tunnel-toggle");
+    const isActive = tunnel.enabled || TUNNEL_TRANSITIONAL[tunnel.state] || tunnel.state === "ready";
+    toggleBtn.textContent = isActive ? "Stop tunnel" : "Enable tunnel";
+    toggleBtn.dataset.action = isActive ? "disable" : "enable";
+
+    document.getElementById("tunnel-cancel").style.display =
+      tunnel.state === "downloading" || tunnel.state === "verifying" ? "inline-block" : "none";
+    document.getElementById("tunnel-remove").style.display =
+      tunnel.binary_installed ? "inline-block" : "none";
+
+    const readyPanel = document.getElementById("tunnel-ready-panel");
+    if (tunnel.health_ok && tunnel.connector_url && mcpToken) {
+      readyPanel.style.display = "block";
+      document.getElementById("tunnel-connector-url").value = tunnel.connector_url;
+      document.getElementById("tunnel-bearer-token").value = mcpToken;
+    } else {
+      readyPanel.style.display = "none";
+      document.getElementById("tunnel-connector-url").value = "";
+      document.getElementById("tunnel-bearer-token").value = "";
+    }
+
+    if (TUNNEL_TRANSITIONAL[tunnel.state]) {
+      if (!tunnelPollTimer) {
+        tunnelPollTimer = setInterval(loadState, 1000);
+      }
+    } else if (tunnelPollTimer) {
+      clearInterval(tunnelPollTimer);
+      tunnelPollTimer = null;
+    }
+  }
+
+  function copyInputValue(inputId, label) {
+    const input = document.getElementById(inputId);
     input.select();
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(input.value).then(
         function () {
-          setStatus("Bearer token copied.");
+          setStatus(label + " copied.");
         },
         function () {
-          setStatus("Select and copy the token manually.", true);
+          setStatus("Select and copy the " + label.toLowerCase() + " manually.", true);
         }
       );
     } else {
-      setStatus("Select and copy the token manually.");
+      setStatus("Select and copy the " + label.toLowerCase() + " manually.");
     }
+  }
+
+  function runTunnelAction(action, message) {
+    invoke("options_tunnel_action", { action: action })
+      .then(function (next) {
+        renderState(next);
+        setStatus(message);
+        return loadAudit();
+      })
+      .catch(function (err) {
+        setStatus(String(err), true);
+        loadState();
+      });
+  }
+
+  document.getElementById("tunnel-toggle").addEventListener("click", function (e) {
+    const action = e.currentTarget.dataset.action || "enable";
+    runTunnelAction(
+      action,
+      action === "enable" ? "Starting built-in tunnel..." : "Tunnel stopped."
+    );
+  });
+  document.getElementById("tunnel-cancel").addEventListener("click", function () {
+    runTunnelAction("cancel", "Tunnel download cancelled.");
+  });
+  document.getElementById("tunnel-remove").addEventListener("click", function () {
+    runTunnelAction("remove", "Tunnel tool removed.");
+  });
+  document.getElementById("copy-tunnel-url").addEventListener("click", function () {
+    copyInputValue("tunnel-connector-url", "Connector URL");
+  });
+  document.getElementById("copy-tunnel-token").addEventListener("click", function () {
+    copyInputValue("tunnel-bearer-token", "Bearer token");
+  });
+
+  document.getElementById("copy-token").addEventListener("click", function () {
+    copyInputValue("mcp-token", "Bearer token");
   });
 
   document.getElementById("computer-use-level").addEventListener("change", function (e) {

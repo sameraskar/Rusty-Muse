@@ -128,6 +128,9 @@ pub struct Config {
     /// Optional local computer use settings (disabled by default).
     #[serde(default)]
     pub computer_use: ComputerUseConfig,
+    /// Optional built-in Cloudflare quick tunnel (disabled by default).
+    #[serde(default)]
+    pub tunnel_enabled: bool,
 }
 
 fn default_mcp_port() -> u16 {
@@ -178,6 +181,7 @@ impl Default for Config {
             mcp_port: DEFAULT_MCP_PORT,
             file_access: FileAccessConfig::default(),
             computer_use: ComputerUseConfig::default(),
+            tunnel_enabled: false,
         }
     }
 }
@@ -340,6 +344,7 @@ mod tests {
         assert_eq!(config.window.height, 900);
         assert_eq!(config.window.x, None);
         assert!(!config.window.maximized);
+        assert!(!config.tunnel_enabled);
     }
 
     #[test]

@@ -11,6 +11,7 @@
     "allow-options-remove-folder",
     "allow-options-set-allowed-apps",
     "allow-options-get-audit",
-    "allow-options-kill-switch"
+    "allow-options-kill-switch",
+    "allow-options-tunnel-action"
   ]
 }

@@ -9,6 +9,7 @@ fn main() {
             "options_set_allowed_apps",
             "options_get_audit",
             "options_kill_switch",
+            "options_tunnel_action",
         ]),
     ))
     .expect("failed to run tauri build");

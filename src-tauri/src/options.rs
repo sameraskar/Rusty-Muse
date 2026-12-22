@@ -13,7 +13,8 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::config::{ComputerUseLevel, FileAccessLevel, UpdateChannel};
 use crate::state::AppCore;
 use crate::{
-    audit, file_bridge, mcp_server, notify, platform, report, tray, updater, windowing, zoom,
+    audit, file_bridge, mcp_server, notify, platform, report, tray, tunnel, updater, windowing,
+    zoom,
 };
 
 pub const OPTIONS_WINDOW_LABEL: &str = "options";
@@ -57,6 +58,7 @@ pub struct OptionsSnapshot {
     pub allowed_folders: Vec<String>,
     pub computer_use_level: ComputerUseLevel,
     pub allowed_apps: Vec<String>,
+    pub tunnel: tunnel::TunnelSnapshot,
 }
 
 fn install_mode_label() -> &'static str {
@@ -97,6 +99,7 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         allowed_folders: config.file_access.allowed_folders,
         computer_use_level: config.computer_use.level,
         allowed_apps: config.computer_use.allowed_apps,
+        tunnel: tunnel::snapshot(app),
     }
 }
 
@@ -154,7 +157,9 @@ pub fn trigger_kill_switch(app: &AppHandle) {
     windowing::change_config(app, |config| {
         config.file_access.level = FileAccessLevel::Off;
         config.computer_use.level = ComputerUseLevel::Off;
+        config.tunnel_enabled = false;
     });
+    tunnel::stop();
     mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
     audit::record(
@@ -162,7 +167,7 @@ pub fn trigger_kill_switch(app: &AppHandle) {
         "kill_switch",
         "killed",
         "all",
-        "file access and computer use disabled",
+        "file access, computer use, and tunnel disabled",
     );
     let config = app.state::<AppCore>().config_snapshot();
     tray::sync_all(app, &config);
@@ -352,6 +357,7 @@ pub fn options_pick_folder(
     let mut app_dirs = vec![
         core.paths.profile_gpu_on.clone(),
         core.paths.profile_gpu_off.clone(),
+        tunnel::tunnel_dir(&app),
     ];
     if let Some(cfg_dir) = core.paths.config_file.parent() {
         app_dirs.push(cfg_dir.to_path_buf());
@@ -451,6 +457,39 @@ pub fn options_kill_switch(
 ) -> Result<OptionsSnapshot, String> {
     ensure_options_window(window.label())?;
     trigger_kill_switch(&app);
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_tunnel_action(
+    window: WebviewWindow,
+    app: AppHandle,
+    action: String,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    match action.as_str() {
+        "enable" => {
+            windowing::change_config(&app, |config| config.tunnel_enabled = true);
+            if let Err(err) = tunnel::enable(&app) {
+                windowing::change_config(&app, |config| config.tunnel_enabled = false);
+                return Err(err);
+            }
+        }
+        "disable" => {
+            windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            tunnel::stop();
+            audit::record("tunnel", "disable", "allowed", "cloudflared", "user stopped");
+        }
+        "cancel" => {
+            windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            tunnel::cancel(&app);
+        }
+        "remove" => {
+            windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            tunnel::remove_binary(&app)?;
+        }
+        _ => return Err(format!("unknown tunnel action: {action}")),
+    }
     Ok(snapshot(&app))
 }
 

@@ -716,6 +716,7 @@ pub fn screenshot_to_clipboard(app: &AppHandle) {
 
 pub fn quit(app: &AppHandle) {
     save_window_state(app);
+    crate::tunnel::stop();
     crate::mcp_server::stop();
     crate::options::close(app);
     log::info!("quitting");
@@ -885,15 +886,23 @@ fn first_hide_notice_steps(
 }
 
 pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
-    if let RunEvent::ExitRequested { api, code, .. } = event {
-        save_window_state(app);
-        if exit_is_prevented_with_tray(
-            code.is_none(),
-            system_is_shutting_down(),
-            crate::platform::tray_available(),
-        ) {
-            api.prevent_exit();
+    match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            save_window_state(app);
+            if exit_is_prevented_with_tray(
+                code.is_none(),
+                system_is_shutting_down(),
+                crate::platform::tray_available(),
+            ) {
+                api.prevent_exit();
+            } else {
+                crate::tunnel::stop();
+            }
         }
+        RunEvent::Exit => {
+            crate::tunnel::stop();
+        }
+        _ => {}
     }
 }
 
