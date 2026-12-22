@@ -2,13 +2,22 @@
 //!
 //! Zero listeners are bound while both file access and computer use are off
 //! (or when file access has no granted folders and computer use is off).
-//! Every request must use a localhost `Host` header (anti DNS-rebinding),
-//! `POST /mcp`, and a per-session 256-bit CSPRNG bearer token checked in
-//! constant time.
+//!
+//! Security model:
+//! - Binds `127.0.0.1` only.
+//! - Rejects any request carrying an `Origin` header (`403 Forbidden`).
+//! - Validates a per-session 256-bit CSPRNG bearer token in constant time.
+//! - Accepts loopback `Host` headers directly, and accepts non-loopback
+//!   (tunnel) `Host` headers ONLY when the bearer token is valid.
+//! - Never logs bearer tokens or request bodies; logs structured HTTP
+//!   rejection reasons instead of closing sockets silently.
+//! - Sets accepted sockets back to blocking mode before reading (fixing the
+//!   Windows `ws2_32` bug where accepted streams inherit non-blocking mode
+//!   from the listener and fail their first read with `WouldBlock`).
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -20,17 +29,50 @@ use crate::config::{ComputerUseLevel, Config, FileAccessLevel};
 use crate::state::AppCore;
 use crate::{computer_use, file_bridge, hotkeys};
 
-const MAX_HTTP_BYTES: usize = 262_144;
+const MAX_HTTP_BYTES: usize = 2 * 1024 * 1024;
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+const MAX_KEEPALIVE_REQUESTS: usize = 64;
+const MAX_CONCURRENT_CONNS: usize = 16;
+const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+const ALLOW_METHODS_ALL: &str = "POST, GET, HEAD, OPTIONS";
+const ALLOW_METHODS_NO_GET: &str = "POST, HEAD, OPTIONS";
 
 struct ServerState {
     port: u16,
     token: String,
+    session_id: String,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
+static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
+
+struct ConnGuard;
+
+impl ConnGuard {
+    fn try_acquire() -> Option<Self> {
+        loop {
+            let current = ACTIVE_CONNS.load(Ordering::Relaxed);
+            if current >= MAX_CONCURRENT_CONNS {
+                return None;
+            }
+            if ACTIVE_CONNS
+                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Some(Self);
+            }
+        }
+    }
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        ACTIVE_CONNS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Pure check: the TCP listener binds ONLY when a user-enabled bridge needs it.
 pub fn should_listen(config: &Config) -> bool {
@@ -63,7 +105,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Defeats DNS rebinding by accepting only loopback `Host` headers matching the
+/// Defeats DNS rebinding by recognizing loopback `Host` headers matching the
 /// bound port.
 pub fn is_valid_host_header(host: &str, port: u16) -> bool {
     let lower = host.trim().to_ascii_lowercase();
@@ -72,8 +114,7 @@ pub fn is_valid_host_header(host: &str, port: u16) -> bool {
         || lower == format!("[::1]:{port}")
 }
 
-fn generate_token() -> Result<String, String> {
-    let mut bytes = [0u8; 32];
+fn fill_random_bytes(bytes: &mut [u8]) -> Result<(), String> {
     #[cfg(windows)]
     {
         #[link(name = "advapi32")]
@@ -89,10 +130,16 @@ fn generate_token() -> Result<String, String> {
     {
         let mut file =
             std::fs::File::open("/dev/urandom").map_err(|e| format!("urandom failed: {e}"))?;
-        file.read_exact(&mut bytes)
+        file.read_exact(bytes)
             .map_err(|e| format!("urandom read failed: {e}"))?;
     }
-    let mut hex = String::with_capacity(64);
+    Ok(())
+}
+
+fn random_hex(num_bytes: usize) -> Result<String, String> {
+    let mut bytes = vec![0u8; num_bytes];
+    fill_random_bytes(&mut bytes)?;
+    let mut hex = String::with_capacity(num_bytes * 2);
     for byte in bytes {
         hex.push_str(&format!("{byte:02x}"));
     }
@@ -135,10 +182,18 @@ pub fn reconcile(app: &AppHandle) {
         return;
     }
     stop();
-    let token = match generate_token() {
+    let token = match random_hex(32) {
         Ok(token) => token,
         Err(error) => {
             log::warn!("cannot start local MCP server: {error}");
+            hotkeys::sync_kill_switch_hotkey(app, false);
+            return;
+        }
+    };
+    let session_id = match random_hex(16) {
+        Ok(id) => id,
+        Err(error) => {
+            log::warn!("cannot generate MCP session id: {error}");
             hotkeys::sync_kill_switch_hotkey(app, false);
             return;
         }
@@ -160,6 +215,7 @@ pub fn reconcile(app: &AppHandle) {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let thread_stop = stop_flag.clone();
     let thread_token = token.clone();
+    let thread_session = session_id.clone();
     let thread_app = app.clone();
     let spawned = thread::Builder::new()
         .name("muse-mcp".to_string())
@@ -168,16 +224,54 @@ pub fn reconcile(app: &AppHandle) {
             while !thread_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _peer)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-                        handle_connection(stream, &thread_app, target_port, &thread_token);
+                        // On Windows (ws2_32), accepted sockets inherit non-blocking mode
+                        // from a non-blocking listener, and set_read_timeout does not clear it.
+                        if let Err(error) = stream.set_nonblocking(false) {
+                            log::warn!("MCP could not switch socket to blocking mode: {error}");
+                        }
+                        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+                        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                        let Some(guard) = ConnGuard::try_acquire() else {
+                            log::warn!(
+                                "MCP rejected connection status=503 reason=max_concurrent_connections"
+                            );
+                            write_response(
+                                &mut (&stream),
+                                "503 Service Unavailable",
+                                Some("application/json"),
+                                r#"{"error":"busy","detail":"too many concurrent connections"}"#,
+                                &[],
+                                false,
+                            );
+                            continue;
+                        };
+                        let worker_app = thread_app.clone();
+                        let worker_token = thread_token.clone();
+                        let worker_session = thread_session.clone();
+                        let worker_stop = thread_stop.clone();
+                        let spawned_worker = thread::Builder::new()
+                            .name("muse-mcp-req".to_string())
+                            .spawn(move || {
+                                let _guard = guard;
+                                serve_connection(
+                                    stream,
+                                    move || worker_app.state::<AppCore>().config_snapshot(),
+                                    target_port,
+                                    &worker_token,
+                                    &worker_session,
+                                    &worker_stop,
+                                );
+                            });
+                        if let Err(error) = spawned_worker {
+                            log::warn!("could not spawn MCP request thread: {error}");
+                        }
                     }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(100));
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(50));
                     }
                     Err(err) => {
                         log::warn!("MCP accept error: {err}");
-                        thread::sleep(Duration::from_millis(200));
+                        thread::sleep(Duration::from_millis(150));
                     }
                 }
             }
@@ -188,6 +282,7 @@ pub fn reconcile(app: &AppHandle) {
                 *guard = Some(ServerState {
                     port: target_port,
                     token,
+                    session_id,
                     stop: stop_flag,
                     handle: Some(handle),
                 });
@@ -201,128 +296,619 @@ pub fn reconcile(app: &AppHandle) {
     }
 }
 
-fn write_http(mut stream: TcpStream, status: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.flush();
+fn write_response(
+    writer: &mut impl Write,
+    status: &str,
+    content_type: Option<&str>,
+    body: &str,
+    extra_headers: &[(&str, &str)],
+    keep_alive: bool,
+) -> bool {
+    let mut head = format!("HTTP/1.1 {status}\r\n");
+    if let Some(ct) = content_type {
+        head.push_str(&format!("Content-Type: {ct}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    head.push_str("Cache-Control: no-store\r\n");
+    for (name, value) in extra_headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if keep_alive {
+        head.push_str("Connection: keep-alive\r\n\r\n");
+    } else {
+        head.push_str("Connection: close\r\n\r\n");
+    }
+    if writer.write_all(head.as_bytes()).is_err() {
+        return false;
+    }
+    if !body.is_empty() && writer.write_all(body.as_bytes()).is_err() {
+        return false;
+    }
+    writer.flush().is_ok()
 }
 
-fn handle_connection(mut stream: TcpStream, app: &AppHandle, port: u16, expected_token: &str) {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let header_end;
-    loop {
-        match stream.read(&mut chunk) {
-            Ok(0) => return,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > MAX_HTTP_BYTES {
-                    write_http(stream, "413 Payload Too Large", r#"{"error":"too_large"}"#);
-                    return;
-                }
-                if let Some(pos) = find_header_end(&buf) {
-                    header_end = pos;
-                    break;
-                }
-            }
-            Err(_) => return,
-        }
-    }
+fn write_rejection(
+    writer: &mut impl Write,
+    meta: &ReqMeta,
+    status: &str,
+    reason: &str,
+    body: &str,
+    extra_headers: &[(&str, &str)],
+) {
+    log::warn!(
+        "MCP rejected method={} path={} status={} reason={} chunked={} has_origin={}",
+        meta.method,
+        meta.path,
+        status,
+        reason,
+        meta.chunked,
+        meta.origin_present
+    );
+    write_response(
+        writer,
+        status,
+        Some("application/json"),
+        body,
+        extra_headers,
+        false,
+    );
+}
 
-    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
-    let mut lines = head.lines();
-    let Some(request_line) = lines.next() else {
-        write_http(stream, "400 Bad Request", r#"{"error":"bad_request"}"#);
-        return;
-    };
+#[derive(Debug, Default)]
+struct ReqMeta {
+    method: String,
+    path: String,
+    version: String,
+    host: Option<String>,
+    authorization: Option<String>,
+    content_length: Option<usize>,
+    content_length_invalid: bool,
+    chunked: bool,
+    expect_continue: bool,
+    origin_present: bool,
+    connection_close: bool,
+}
+
+fn parse_request_head(raw: &str) -> Result<ReqMeta, &'static str> {
+    let mut lines = raw.split("\r\n");
+    let request_line = lines.next().ok_or("missing_request_line")?;
     let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
-    if method != "POST" || path != "/mcp" {
-        write_http(stream, "404 Not Found", r#"{"error":"not_found"}"#);
-        return;
+    let method = parts.next().ok_or("missing_method")?;
+    let target = parts.next().ok_or("missing_target")?;
+    let version = parts.next().ok_or("missing_http_version")?;
+    if !version.starts_with("HTTP/1.") {
+        return Err("unsupported_http_version");
     }
-
-    let mut host_header: Option<String> = None;
-    let mut auth_header: Option<String> = None;
-    let mut content_length: usize = 0;
-    let mut origin_present = false;
-    for line in lines {
-        if let Some((key, value)) = line.split_once(':') {
-            let key_lower = key.trim().to_ascii_lowercase();
-            let val = value.trim();
-            match key_lower.as_str() {
-                "host" => host_header = Some(val.to_string()),
-                "authorization" => auth_header = Some(val.to_string()),
-                "origin" => origin_present = true,
-                "content-length" => {
-                    content_length = val.parse::<usize>().unwrap_or(usize::MAX);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    if origin_present {
-        write_http(stream, "403 Forbidden", r#"{"error":"origin_rejected"}"#);
-        return;
-    }
-    if !host_header
-        .as_deref()
-        .is_some_and(|h| is_valid_host_header(h, port))
-    {
-        write_http(stream, "403 Forbidden", r#"{"error":"invalid_host"}"#);
-        return;
-    }
-    let presented = auth_header
-        .as_deref()
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .unwrap_or("");
-    if !constant_time_eq(presented.as_bytes(), expected_token.as_bytes()) {
-        write_http(stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#);
-        return;
-    }
-    if content_length > MAX_HTTP_BYTES {
-        write_http(stream, "413 Payload Too Large", r#"{"error":"too_large"}"#);
-        return;
-    }
-
-    let body_start = header_end + 4;
-    while buf.len().saturating_sub(body_start) < content_length {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > MAX_HTTP_BYTES {
-                    write_http(stream, "413 Payload Too Large", r#"{"error":"too_large"}"#);
-                    return;
-                }
-            }
-            Err(_) => return,
-        }
-    }
-    let body_end = (body_start + content_length).min(buf.len());
-    let Ok(payload) = serde_json::from_slice::<Value>(&buf[body_start..body_end]) else {
-        write_http(
-            stream,
-            "400 Bad Request",
-            r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"},"id":null}"#,
-        );
-        return;
+    let path = target.split('?').next().unwrap_or(target);
+    let mut meta = ReqMeta {
+        method: method.to_string(),
+        path: path.to_string(),
+        version: version.to_string(),
+        connection_close: version == "HTTP/1.0",
+        ..ReqMeta::default()
     };
 
-    let config = app.state::<AppCore>().config_snapshot();
-    match handle_jsonrpc(&payload, &config) {
-        Some(response) => write_http(stream, "200 OK", &response.to_string()),
-        None => write_http(stream, "202 Accepted", ""),
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            return Err("malformed_header_line");
+        };
+        let key_lower = key.trim().to_ascii_lowercase();
+        let val = value.trim();
+        match key_lower.as_str() {
+            "host" => meta.host = Some(val.to_string()),
+            "authorization" => meta.authorization = Some(val.to_string()),
+            "origin" => meta.origin_present = true,
+            "content-length" => match val.parse::<usize>() {
+                Ok(n) => meta.content_length = Some(n),
+                Err(_) => meta.content_length_invalid = true,
+            },
+            "transfer-encoding" => {
+                if val
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
+                {
+                    meta.chunked = true;
+                }
+            }
+            "expect" => {
+                if val.eq_ignore_ascii_case("100-continue") {
+                    meta.expect_continue = true;
+                }
+            }
+            "connection" => {
+                if val
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("close"))
+                {
+                    meta.connection_close = true;
+                } else if val
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("keep-alive"))
+                {
+                    meta.connection_close = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(meta)
+}
+
+fn extract_bearer_token(header: Option<&str>) -> Option<&str> {
+    let raw = header?.trim();
+    if raw.len() < 7 {
+        return None;
+    }
+    if raw[..7].eq_ignore_ascii_case("bearer ") {
+        Some(raw[7..].trim())
+    } else {
+        None
+    }
+}
+
+fn read_more(reader: &mut impl Read, buf: &mut Vec<u8>, max_len: usize) -> io::Result<usize> {
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok(0),
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > max_len {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "payload_too_large"));
+                }
+                return Ok(n);
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
     }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// Decodes an HTTP/1.1 `Transfer-Encoding: chunked` body from `buf` (reading
+/// additional bytes from `reader` as needed). Leaves any bytes belonging to
+/// the next pipelined/keep-alive request in `buf`.
+pub fn decode_chunked_body(
+    reader: &mut impl Read,
+    buf: &mut Vec<u8>,
+    max_body_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let line_end = loop {
+            if let Some(rel) = buf[pos..].windows(2).position(|w| w == b"\r\n") {
+                break pos + rel;
+            }
+            if buf.len() - pos > 1024 {
+                return Err("chunk_size_line_too_long");
+            }
+            match read_more(reader, buf, max_body_bytes + MAX_HEADER_BYTES) {
+                Ok(0) => return Err("unexpected_eof_in_chunk_size"),
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                    return Err("payload_too_large");
+                }
+                Err(_) => return Err("read_error_in_chunk_size"),
+            }
+        };
+        let size_line = String::from_utf8_lossy(&buf[pos..line_end]);
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16).map_err(|_| "invalid_chunk_size")?;
+        pos = line_end + 2;
+
+        if chunk_size == 0 {
+            // Consume optional trailer headers ending in an empty CRLF line.
+            loop {
+                let trailer_end = loop {
+                    if let Some(rel) = buf[pos..].windows(2).position(|w| w == b"\r\n") {
+                        break pos + rel;
+                    }
+                    match read_more(reader, buf, max_body_bytes + MAX_HEADER_BYTES) {
+                        Ok(0) => {
+                            buf.clear();
+                            return Ok(out);
+                        }
+                        Ok(_) => {}
+                        Err(_) => return Err("read_error_in_chunk_trailer"),
+                    }
+                };
+                let is_empty = trailer_end == pos;
+                pos = trailer_end + 2;
+                if is_empty {
+                    buf.drain(..pos);
+                    return Ok(out);
+                }
+            }
+        }
+
+        if out.len().saturating_add(chunk_size) > max_body_bytes {
+            return Err("payload_too_large");
+        }
+        let needed = pos.saturating_add(chunk_size).saturating_add(2);
+        while buf.len() < needed {
+            match read_more(reader, buf, needed.max(max_body_bytes + MAX_HEADER_BYTES)) {
+                Ok(0) => return Err("unexpected_eof_in_chunk_data"),
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                    return Err("payload_too_large");
+                }
+                Err(_) => return Err("read_error_in_chunk_data"),
+            }
+        }
+        out.extend_from_slice(&buf[pos..pos + chunk_size]);
+        if &buf[pos + chunk_size..pos + chunk_size + 2] != b"\r\n" {
+            return Err("missing_chunk_crlf");
+        }
+        pos += chunk_size + 2;
+    }
+}
+
+fn read_fixed_body(
+    reader: &mut impl Read,
+    buf: &mut Vec<u8>,
+    content_length: usize,
+) -> Result<Vec<u8>, &'static str> {
+    if content_length > MAX_HTTP_BYTES {
+        return Err("payload_too_large");
+    }
+    while buf.len() < content_length {
+        match read_more(reader, buf, MAX_HTTP_BYTES) {
+            Ok(0) => return Err("unexpected_eof_in_body"),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                return Err("payload_too_large");
+            }
+            Err(_) => return Err("read_error_in_body"),
+        }
+    }
+    let body = buf[..content_length].to_vec();
+    buf.drain(..content_length);
+    Ok(body)
+}
+
+/// Serves one TCP connection (with HTTP/1.1 keep-alive support).
+/// Separated from `AppHandle` so real TCP integration tests can cover it.
+pub fn serve_connection(
+    mut stream: TcpStream,
+    config_provider: impl Fn() -> Config,
+    port: u16,
+    expected_token: &str,
+    session_id: &str,
+    stop_flag: &AtomicBool,
+) {
+    let mut buf = Vec::new();
+    for _ in 0..MAX_KEEPALIVE_REQUESTS {
+        if stop_flag.load(Ordering::SeqCst) {
+            return;
+        }
+        let header_end = loop {
+            if let Some(pos) = find_header_end(&buf) {
+                break pos;
+            }
+            if buf.len() > MAX_HEADER_BYTES {
+                log::warn!("MCP rejected status=431 reason=headers_too_large");
+                write_response(
+                    &mut stream,
+                    "431 Request Header Fields Too Large",
+                    Some("application/json"),
+                    r#"{"error":"headers_too_large"}"#,
+                    &[],
+                    false,
+                );
+                return;
+            }
+            match read_more(&mut stream, &mut buf, MAX_HEADER_BYTES) {
+                Ok(0) => {
+                    if !buf.is_empty() {
+                        log::warn!(
+                            "MCP closed with incomplete request headers ({} bytes)",
+                            buf.len()
+                        );
+                    }
+                    return;
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                    log::warn!("MCP rejected status=431 reason=headers_too_large");
+                    write_response(
+                        &mut stream,
+                        "431 Request Header Fields Too Large",
+                        Some("application/json"),
+                        r#"{"error":"headers_too_large"}"#,
+                        &[],
+                        false,
+                    );
+                    return;
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    if !buf.is_empty() {
+                        log::warn!("MCP rejected status=408 reason=header_read_timeout");
+                        write_response(
+                            &mut stream,
+                            "408 Request Timeout",
+                            Some("application/json"),
+                            r#"{"error":"request_timeout"}"#,
+                            &[],
+                            false,
+                        );
+                    }
+                    return;
+                }
+                Err(_) => return,
+            }
+        };
+
+        let raw_head = match std::str::from_utf8(&buf[..header_end]) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                log::warn!("MCP rejected status=400 reason=non_utf8_headers");
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    Some("application/json"),
+                    r#"{"error":"bad_request","detail":"headers must be UTF-8"}"#,
+                    &[],
+                    false,
+                );
+                return;
+            }
+        };
+        buf.drain(..header_end + 4);
+
+        let meta = match parse_request_head(&raw_head) {
+            Ok(m) => m,
+            Err(reason) => {
+                log::warn!("MCP rejected status=400 reason={reason}");
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    Some("application/json"),
+                    &format!(r#"{{"error":"bad_request","reason":"{reason}"}}"#),
+                    &[],
+                    false,
+                );
+                return;
+            }
+        };
+
+        let keep_alive = !meta.connection_close && meta.version == "HTTP/1.1";
+
+        if meta.path != "/mcp" {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "404 Not Found",
+                "unknown_path",
+                r#"{"error":"not_found","detail":"use /mcp"}"#,
+                &[],
+            );
+            return;
+        }
+
+        if meta.origin_present {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "403 Forbidden",
+                "origin_rejected",
+                r#"{"error":"origin_rejected"}"#,
+                &[],
+            );
+            return;
+        }
+
+        let host_ok = meta
+            .host
+            .as_deref()
+            .is_some_and(|h| is_valid_host_header(h, port));
+        let token_ok = extract_bearer_token(meta.authorization.as_deref())
+            .is_some_and(|tok| constant_time_eq(tok.as_bytes(), expected_token.as_bytes()));
+
+        if !host_ok && !token_ok {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "403 Forbidden",
+                "invalid_host",
+                r#"{"error":"invalid_host"}"#,
+                &[],
+            );
+            return;
+        }
+
+        let session_header = [("Mcp-Session-Id", session_id)];
+        match meta.method.as_str() {
+            "OPTIONS" => {
+                if !write_response(
+                    &mut stream,
+                    "204 No Content",
+                    None,
+                    "",
+                    &[("Allow", ALLOW_METHODS_ALL)],
+                    keep_alive,
+                ) || !keep_alive
+                {
+                    return;
+                }
+                continue;
+            }
+            "HEAD" => {
+                if !token_ok {
+                    write_rejection(
+                        &mut stream,
+                        &meta,
+                        "401 Unauthorized",
+                        "unauthorized",
+                        r#"{"error":"unauthorized"}"#,
+                        &[],
+                    );
+                    return;
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 0\r\nCache-Control: no-store\r\nAllow: {ALLOW_METHODS_ALL}\r\nMcp-Session-Id: {session_id}\r\nConnection: {}\r\n\r\n",
+                    if keep_alive { "keep-alive" } else { "close" }
+                );
+                if stream.write_all(head.as_bytes()).is_err()
+                    || stream.flush().is_err()
+                    || !keep_alive
+                {
+                    return;
+                }
+                continue;
+            }
+            "GET" => {
+                if !token_ok {
+                    write_rejection(
+                        &mut stream,
+                        &meta,
+                        "401 Unauthorized",
+                        "unauthorized",
+                        r#"{"error":"unauthorized"}"#,
+                        &[],
+                    );
+                    return;
+                }
+                write_response(
+                    &mut stream,
+                    "405 Method Not Allowed",
+                    Some("application/json"),
+                    r#"{"error":"method_not_allowed","detail":"GET SSE stream is not supported; use POST /mcp"}"#,
+                    &[("Allow", ALLOW_METHODS_NO_GET), ("Mcp-Session-Id", session_id)],
+                    keep_alive,
+                );
+                if !keep_alive {
+                    return;
+                }
+                continue;
+            }
+            "POST" => {
+                if !token_ok {
+                    write_rejection(
+                        &mut stream,
+                        &meta,
+                        "401 Unauthorized",
+                        "unauthorized",
+                        r#"{"error":"unauthorized"}"#,
+                        &[],
+                    );
+                    return;
+                }
+            }
+            _ => {
+                write_rejection(
+                    &mut stream,
+                    &meta,
+                    "405 Method Not Allowed",
+                    "method_not_allowed",
+                    r#"{"error":"method_not_allowed","detail":"use POST /mcp"}"#,
+                    &[("Allow", ALLOW_METHODS_ALL)],
+                );
+                return;
+            }
+        }
+
+        if meta.content_length_invalid {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "400 Bad Request",
+                "invalid_content_length",
+                r#"{"error":"invalid_content_length"}"#,
+                &[],
+            );
+            return;
+        }
+        if meta.expect_continue
+            && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+                || stream.flush().is_err())
+        {
+            return;
+        }
+
+        let body_result = if meta.chunked {
+            decode_chunked_body(&mut stream, &mut buf, MAX_HTTP_BYTES)
+        } else if let Some(len) = meta.content_length {
+            read_fixed_body(&mut stream, &mut buf, len)
+        } else {
+            Ok(Vec::new())
+        };
+
+        let body = match body_result {
+            Ok(bytes) => bytes,
+            Err("payload_too_large") => {
+                write_rejection(
+                    &mut stream,
+                    &meta,
+                    "413 Payload Too Large",
+                    "payload_too_large",
+                    r#"{"error":"too_large"}"#,
+                    &[],
+                );
+                return;
+            }
+            Err(reason) => {
+                write_rejection(
+                    &mut stream,
+                    &meta,
+                    "400 Bad Request",
+                    reason,
+                    &format!(r#"{{"error":"bad_request","reason":"{reason}"}}"#),
+                    &[],
+                );
+                return;
+            }
+        };
+
+        let payload = match serde_json::from_slice::<Value>(&body) {
+            Ok(val) => val,
+            Err(_) => {
+                write_rejection(
+                    &mut stream,
+                    &meta,
+                    "400 Bad Request",
+                    "invalid_json",
+                    r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"},"id":null}"#,
+                    &session_header,
+                );
+                return;
+            }
+        };
+
+        let config = config_provider();
+        let ok = match handle_jsonrpc(&payload, &config) {
+            Some(response) => write_response(
+                &mut stream,
+                "200 OK",
+                Some("application/json"),
+                &response.to_string(),
+                &session_header,
+                keep_alive,
+            ),
+            None => write_response(
+                &mut stream,
+                "202 Accepted",
+                None,
+                "",
+                &session_header,
+                keep_alive,
+            ),
+        };
+        if !ok || !keep_alive {
+            return;
+        }
+    }
 }
 
 /// Pure JSON-RPC 2.0 MCP router (supports `initialize`, `ping`, `tools/list`,
@@ -442,6 +1028,56 @@ pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
 mod tests {
     use super::*;
 
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const TEST_SESSION: &str = "fedcba9876543210fedcba9876543210";
+
+    fn spawn_test_server(config: Config) -> (u16, Arc<AtomicBool>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+        let port = listener.local_addr().expect("local addr").port();
+        // Deliberately mirror production: non-blocking listener, blocking accepted stream.
+        listener.set_nonblocking(true).expect("set nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let handle = thread::spawn(move || {
+            while !stop_clone.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).expect("clear nonblocking");
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                        let cfg = config.clone();
+                        let s_flag = stop_clone.clone();
+                        thread::spawn(move || {
+                            serve_connection(
+                                stream,
+                                move || cfg.clone(),
+                                port,
+                                TEST_TOKEN,
+                                TEST_SESSION,
+                                &s_flag,
+                            );
+                        });
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (port, stop, handle)
+    }
+
+    fn send_raw(port: u16, req: &[u8]) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        stream.write_all(req).expect("write");
+        stream.flush().expect("flush");
+        let mut out = String::new();
+        stream.read_to_string(&mut out).expect("read");
+        out
+    }
+
     #[test]
     fn default_config_never_starts_listener() {
         let mut config = Config::default();
@@ -462,6 +1098,16 @@ mod tests {
         assert!(constant_time_eq(b"abc123", b"abc123"));
         assert!(!constant_time_eq(b"abc123", b"abc124"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn chunked_decoder_handles_extensions_and_leftover() {
+        let raw = b"5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: ok\r\n\r\nNEXT";
+        let mut buf = Vec::new();
+        let mut cursor = io::Cursor::new(&raw[..]);
+        let decoded = decode_chunked_body(&mut cursor, &mut buf, 1024).expect("decode");
+        assert_eq!(decoded, b"hello world");
+        assert_eq!(buf, b"NEXT");
     }
 
     #[test]
@@ -486,5 +1132,201 @@ mod tests {
             &config,
         );
         assert!(notif.is_none());
+    }
+
+    #[test]
+    fn tcp_flow_initialize_notify_list_and_read_over_keepalive() {
+        let dir = std::env::temp_dir().join(format!("muse-mcp-it-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let root = std::fs::canonicalize(&dir).expect("canon");
+        let root_str = file_bridge::clean_display_path(&root);
+        std::fs::write(root.join("note.txt"), "hello-tunnel").expect("write");
+
+        let mut cfg = Config::default();
+        cfg.file_access.level = FileAccessLevel::ReadOnly;
+        cfg.file_access.allowed_folders.push(root_str.clone());
+        let (port, stop, handle) = spawn_test_server(cfg);
+
+        let init_body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": MCP_PROTOCOL_VERSION }
+        })
+        .to_string();
+        let notif_body = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        })
+        .to_string();
+        let list_body =
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}).to_string();
+        let read_body = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "fs_read_file",
+                "arguments": { "root": root_str, "path": "note.txt" }
+            }
+        })
+        .to_string();
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let batch = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n{init_body}\
+             POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{notif_body}\
+             POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{list_body}\
+             POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{read_body}",
+            init_body.len(),
+            notif_body.len(),
+            list_body.len(),
+            read_body.len(),
+        );
+        stream.write_all(batch.as_bytes()).expect("write batch");
+        stream.flush().expect("flush");
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).expect("read batch");
+
+        assert!(resp.contains("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains(&format!("Mcp-Session-Id: {TEST_SESSION}")));
+        assert!(resp.contains("HTTP/1.1 202 Accepted"));
+        assert!(resp.contains("fs_read_file"));
+        assert!(resp.contains("hello-tunnel"));
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tcp_cloudflare_forwarded_headers_chunked_and_100_continue() {
+        let (port, stop, handle) = spawn_test_server(Config::default());
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "initialize",
+            "params": { "protocolVersion": MCP_PROTOCOL_VERSION }
+        })
+        .to_string();
+        let extra = format!("X-Cf-Extra: {}\r\n", "a".repeat(7000));
+        let chunked_req = format!(
+            "POST /mcp HTTP/1.1\r\n\
+             Host: risks-herald-eminem-enquiries.trycloudflare.com\r\n\
+             X-Forwarded-For: 203.0.113.10\r\n\
+             X-Forwarded-Proto: https\r\n\
+             CF-Connecting-IP: 203.0.113.10\r\n\
+             CF-Ray: 8f1234567890abcd-FRA\r\n\
+             {extra}\
+             Authorization: bearer {TEST_TOKEN}\r\n\
+             Content-Type: application/json\r\n\
+             Accept: application/json, text/event-stream\r\n\
+             Transfer-Encoding: chunked\r\n\
+             Connection: close\r\n\r\n\
+             {:x}\r\n{body}\r\n0\r\n\r\n",
+            body.len()
+        );
+        let resp = send_raw(port, chunked_req.as_bytes());
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains("rusty-muse-local-mcp"));
+        assert!(resp.contains(&format!("Mcp-Session-Id: {TEST_SESSION}")));
+
+        // Expect: 100-continue handshake
+        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let head = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        s.write_all(head.as_bytes()).expect("write head");
+        s.flush().expect("flush");
+        let mut interim = [0u8; 64];
+        let n = s.read(&mut interim).expect("read 100");
+        assert!(String::from_utf8_lossy(&interim[..n]).starts_with("HTTP/1.1 100 Continue"));
+        s.write_all(body.as_bytes()).expect("write body");
+        s.flush().expect("flush");
+        let mut final_resp = String::new();
+        s.read_to_string(&mut final_resp).expect("read final");
+        assert!(final_resp.starts_with("HTTP/1.1 200 OK"));
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn tcp_methods_and_security_rejections_return_explicit_http_codes() {
+        let (port, stop, handle) = spawn_test_server(Config::default());
+
+        let wrong_token = send_raw(
+            port,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            )
+            .as_bytes(),
+        );
+        assert!(wrong_token.starts_with("HTTP/1.1 401 Unauthorized"));
+
+        let bad_host = send_raw(
+            port,
+            b"POST /mcp HTTP/1.1\r\nHost: attacker.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        assert!(bad_host.starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(bad_host.contains("invalid_host"));
+
+        let origin = send_raw(
+            port,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            )
+            .as_bytes(),
+        );
+        assert!(origin.starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(origin.contains("origin_rejected"));
+
+        let opts = send_raw(
+            port,
+            format!("OPTIONS /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        );
+        assert!(opts.starts_with("HTTP/1.1 204 No Content"));
+
+        let head = send_raw(
+            port,
+            format!(
+                "HEAD /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(head.starts_with("HTTP/1.1 200 OK"));
+
+        let get = send_raw(
+            port,
+            format!(
+                "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(get.starts_with("HTTP/1.1 405 Method Not Allowed"));
+
+        let del = send_raw(
+            port,
+            format!(
+                "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(del.starts_with("HTTP/1.1 405 Method Not Allowed"));
+
+        let wrong_path = send_raw(
+            port,
+            format!("POST /other HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        );
+        assert!(wrong_path.starts_with("HTTP/1.1 404 Not Found"));
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
     }
 }

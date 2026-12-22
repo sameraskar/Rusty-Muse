@@ -311,38 +311,167 @@ fn keysym_for_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Maps printable ASCII characters to `(X11 keysym name, needs_shift)`.
+pub fn ascii_keysym(ch: char) -> Option<(&'static str, bool)> {
+    match ch {
+        'a' => Some(("a", false)),
+        'b' => Some(("b", false)),
+        'c' => Some(("c", false)),
+        'd' => Some(("d", false)),
+        'e' => Some(("e", false)),
+        'f' => Some(("f", false)),
+        'g' => Some(("g", false)),
+        'h' => Some(("h", false)),
+        'i' => Some(("i", false)),
+        'j' => Some(("j", false)),
+        'k' => Some(("k", false)),
+        'l' => Some(("l", false)),
+        'm' => Some(("m", false)),
+        'n' => Some(("n", false)),
+        'o' => Some(("o", false)),
+        'p' => Some(("p", false)),
+        'q' => Some(("q", false)),
+        'r' => Some(("r", false)),
+        's' => Some(("s", false)),
+        't' => Some(("t", false)),
+        'u' => Some(("u", false)),
+        'v' => Some(("v", false)),
+        'w' => Some(("w", false)),
+        'x' => Some(("x", false)),
+        'y' => Some(("y", false)),
+        'z' => Some(("z", false)),
+        'A' => Some(("A", true)),
+        'B' => Some(("B", true)),
+        'C' => Some(("C", true)),
+        'D' => Some(("D", true)),
+        'E' => Some(("E", true)),
+        'F' => Some(("F", true)),
+        'G' => Some(("G", true)),
+        'H' => Some(("H", true)),
+        'I' => Some(("I", true)),
+        'J' => Some(("J", true)),
+        'K' => Some(("K", true)),
+        'L' => Some(("L", true)),
+        'M' => Some(("M", true)),
+        'N' => Some(("N", true)),
+        'O' => Some(("O", true)),
+        'P' => Some(("P", true)),
+        'Q' => Some(("Q", true)),
+        'R' => Some(("R", true)),
+        'S' => Some(("S", true)),
+        'T' => Some(("T", true)),
+        'U' => Some(("U", true)),
+        'V' => Some(("V", true)),
+        'W' => Some(("W", true)),
+        'X' => Some(("X", true)),
+        'Y' => Some(("Y", true)),
+        'Z' => Some(("Z", true)),
+        '0' => Some(("0", false)),
+        '1' => Some(("1", false)),
+        '2' => Some(("2", false)),
+        '3' => Some(("3", false)),
+        '4' => Some(("4", false)),
+        '5' => Some(("5", false)),
+        '6' => Some(("6", false)),
+        '7' => Some(("7", false)),
+        '8' => Some(("8", false)),
+        '9' => Some(("9", false)),
+        '\n' => Some(("Return", false)),
+        '\t' => Some(("Tab", false)),
+        ' ' => Some(("space", false)),
+        '.' => Some(("period", false)),
+        ',' => Some(("comma", false)),
+        '/' => Some(("slash", false)),
+        '\\' => Some(("backslash", false)),
+        ':' => Some(("colon", true)),
+        ';' => Some(("semicolon", false)),
+        '@' => Some(("at", true)),
+        '!' => Some(("exclam", true)),
+        '?' => Some(("question", true)),
+        '-' => Some(("minus", false)),
+        '_' => Some(("underscore", true)),
+        '+' => Some(("plus", true)),
+        '=' => Some(("equal", false)),
+        '[' => Some(("bracketleft", false)),
+        ']' => Some(("bracketright", false)),
+        '{' => Some(("braceleft", true)),
+        '}' => Some(("braceright", true)),
+        '(' => Some(("parenleft", true)),
+        ')' => Some(("parenright", true)),
+        '"' => Some(("quotedbl", true)),
+        '\'' => Some(("apostrophe", false)),
+        '`' => Some(("grave", false)),
+        '~' => Some(("asciitilde", true)),
+        '#' => Some(("numbersign", true)),
+        '$' => Some(("dollar", true)),
+        '%' => Some(("percent", true)),
+        '^' => Some(("asciicircum", true)),
+        '&' => Some(("ampersand", true)),
+        '*' => Some(("asterisk", true)),
+        '<' => Some(("less", true)),
+        '>' => Some(("greater", true)),
+        '|' => Some(("bar", true)),
+        _ => None,
+    }
+}
+
+/// Lowercase hexadecimal Unicode code point digits for `Ctrl+Shift+U` input.
+pub fn unicode_hex_digits(ch: char) -> Vec<char> {
+    format!("{:x}", ch as u32).chars().collect()
+}
+
 pub fn type_text(text: &str) -> Result<(), String> {
     with_xtest(|display, x11, xtst| unsafe {
         let str_to_sym: XStringToKeysymFn = x11.sym("XStringToKeysym")?;
         let sym_to_code: XKeysymToKeycodeFn = x11.sym("XKeysymToKeycode")?;
         let fake_key: XTestFakeKeyEventFn = xtst.sym("XTestFakeKeyEvent")?;
         let shift_code = sym_to_code(display, str_to_sym(c"Shift_L".as_ptr()));
+        let ctrl_code = sym_to_code(display, str_to_sym(c"Control_L".as_ptr()));
+        let u_code = sym_to_code(display, str_to_sym(c"u".as_ptr()));
+        let return_code = sym_to_code(display, str_to_sym(c"Return".as_ptr()));
+
         for ch in text.chars() {
-            if !ch.is_ascii() {
-                continue;
-            }
-            let sym_name = match ch {
-                '\n' => "Return".to_string(),
-                '\t' => "Tab".to_string(),
-                ' ' => "space".to_string(),
-                other => other.to_string(),
-            };
-            let Ok(csym) = CString::new(sym_name) else {
-                continue;
-            };
-            let sym = str_to_sym(csym.as_ptr());
-            let code = sym_to_code(display, sym);
-            if code == 0 {
-                continue;
-            }
-            let needs_shift = ch.is_ascii_uppercase();
-            if needs_shift && shift_code != 0 {
+            if let Some((sym_name, needs_shift)) = ascii_keysym(ch) {
+                let Ok(csym) = CString::new(sym_name) else {
+                    continue;
+                };
+                let code = sym_to_code(display, str_to_sym(csym.as_ptr()));
+                if code == 0 {
+                    continue;
+                }
+                if needs_shift && shift_code != 0 {
+                    fake_key(display, shift_code as c_uint, 1, 0);
+                }
+                fake_key(display, code as c_uint, 1, 0);
+                fake_key(display, code as c_uint, 0, 0);
+                if needs_shift && shift_code != 0 {
+                    fake_key(display, shift_code as c_uint, 0, 0);
+                }
+            } else if !ch.is_ascii()
+                && ctrl_code != 0
+                && shift_code != 0
+                && u_code != 0
+                && return_code != 0
+            {
+                // Standard GTK/IBus X11 Unicode sequence: Ctrl+Shift+U, hex digits, Return.
+                fake_key(display, ctrl_code as c_uint, 1, 0);
                 fake_key(display, shift_code as c_uint, 1, 0);
-            }
-            fake_key(display, code as c_uint, 1, 0);
-            fake_key(display, code as c_uint, 0, 0);
-            if needs_shift && shift_code != 0 {
+                fake_key(display, u_code as c_uint, 1, 0);
+                fake_key(display, u_code as c_uint, 0, 0);
                 fake_key(display, shift_code as c_uint, 0, 0);
+                fake_key(display, ctrl_code as c_uint, 0, 0);
+                for digit in unicode_hex_digits(ch) {
+                    let Ok(csym) = CString::new(digit.to_string()) else {
+                        continue;
+                    };
+                    let code = sym_to_code(display, str_to_sym(csym.as_ptr()));
+                    if code != 0 {
+                        fake_key(display, code as c_uint, 1, 0);
+                        fake_key(display, code as c_uint, 0, 0);
+                    }
+                }
+                fake_key(display, return_code as c_uint, 1, 0);
+                fake_key(display, return_code as c_uint, 0, 0);
             }
         }
         Ok(())
@@ -380,4 +509,29 @@ pub fn key_press(combo: &str) -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_keysym_covers_letters_and_punctuation() {
+        assert_eq!(ascii_keysym('a'), Some(("a", false)));
+        assert_eq!(ascii_keysym('A'), Some(("A", true)));
+        assert_eq!(ascii_keysym('@'), Some(("at", true)));
+        assert_eq!(ascii_keysym('!'), Some(("exclam", true)));
+        assert_eq!(ascii_keysym('/'), Some(("slash", false)));
+        assert_eq!(ascii_keysym('\n'), Some(("Return", false)));
+        assert_eq!(ascii_keysym('é'), None);
+    }
+
+    #[test]
+    fn unicode_hex_digits_encode_non_ascii_code_points() {
+        assert_eq!(unicode_hex_digits('é'), vec!['e', '9']);
+        assert_eq!(unicode_hex_digits('ß'), vec!['d', 'f']);
+        assert_eq!(unicode_hex_digits('€'), vec!['2', '0', 'a', 'c']);
+        assert_eq!(unicode_hex_digits('م'), vec!['6', '4', '5']);
+        assert_eq!(unicode_hex_digits('😀'), vec!['1', 'f', '6', '0', '0']);
+    }
 }

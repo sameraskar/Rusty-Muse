@@ -345,6 +345,21 @@ pub fn handles_tool(name: &str) -> bool {
     )
 }
 
+/// Re-verifies canonical confinement right before writing so a symlink or
+/// directory swap during the approval dialog cannot escape the grant (TOCTOU).
+pub fn reverify_write_target(
+    root: &str,
+    rel: &str,
+    allowed_folders: &[String],
+    expected_target: &Path,
+) -> Result<PathBuf, String> {
+    let (_, verified) = resolve_scoped_path(root, rel, allowed_folders, true)?;
+    if verified != expected_target {
+        return Err("target path changed during approval; write aborted".to_string());
+    }
+    Ok(verified)
+}
+
 pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Value, String> {
     if cfg.level == FileAccessLevel::Off {
         audit::record("file_access", name, "denied", "", "file access is off");
@@ -531,7 +546,14 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 );
                 return Err("user denied file write".to_string());
             }
-            config::write_atomically(&target, content)
+            let verified = match reverify_write_target(root, rel, &cfg.allowed_folders, &target) {
+                Ok(path) => path,
+                Err(error) => {
+                    audit::record("file_access", "fs_write_file", "denied", rel, &error);
+                    return Err(error);
+                }
+            };
+            config::write_atomically(&verified, content)
                 .map_err(|e| format!("atomic write failed: {e}"))?;
             audit::record(
                 "file_access",
@@ -626,6 +648,37 @@ mod tests {
             .to_string_lossy()
             .to_string()];
         assert!(resolve_scoped_path(&grants[0], "escape.txt", &grants, false).is_err());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn reverify_write_target_rejects_path_mismatch() {
+        let dir = temp_dir("toctou-mismatch");
+        let root = fs::canonicalize(&dir).expect("canonicalize");
+        let grants = vec![clean_display_path(&root)];
+        let (_, target) = resolve_scoped_path(&grants[0], "ok.txt", &grants, true).expect("ok");
+        assert!(reverify_write_target(&grants[0], "ok.txt", &grants, &target).is_ok());
+        assert!(
+            reverify_write_target(&grants[0], "ok.txt", &grants, &root.join("other.txt")).is_err()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reverify_write_target_blocks_symlink_swap_after_approval() {
+        let dir = temp_dir("toctou-swap");
+        let outside = temp_dir("toctou-out");
+        let root = fs::canonicalize(&dir).expect("canonicalize");
+        let grants = vec![root.to_string_lossy().to_string()];
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).expect("mkdir sub");
+        let (_, expected) =
+            resolve_scoped_path(&grants[0], "sub/note.txt", &grants, true).expect("pre-check");
+        fs::remove_dir_all(&sub).expect("remove sub");
+        std::os::unix::fs::symlink(&outside, &sub).expect("symlink swap");
+        assert!(reverify_write_target(&grants[0], "sub/note.txt", &grants, &expected).is_err());
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
     }
