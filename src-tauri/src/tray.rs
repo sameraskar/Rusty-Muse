@@ -105,6 +105,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         config.destroy_enabled,
         None::<&str>,
     )?;
+    let options = MenuItem::with_id(app, "rusty-options", "Rusty Options", true, None::<&str>)?;
+    let kill_switch = MenuItem::with_id(
+        app,
+        "kill-switch",
+        "Kill Switch (Stop Bridges)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit Rusty Muse", true, None::<&str>)?;
     let first_separator = PredefinedMenuItem::separator(app)?;
     let second_separator = PredefinedMenuItem::separator(app)?;
@@ -140,6 +148,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &downloads,
             &destroy_now,
             &second_separator,
+            &options,
+            &kill_switch,
             &quit,
         ])
         .build()?;
@@ -234,6 +244,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                     let _ = item.set_checked(wanted);
                 }
             }
+            crate::options::notify_changed(app);
         }
         "send-log" => report::save_support_log(app),
         // The gate lives in `windowing::destroy_now` (AppCore::destroy_now_refusal).
@@ -249,6 +260,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             if wanted && core.phase_now() == crate::state::Phase::HiddenSuspended {
                 log::info!("destroy enabled; the threshold applies from its next tick");
             }
+            crate::options::notify_changed(app);
         }
         "start-with-windows" => {
             let core = app.state::<AppCore>();
@@ -267,6 +279,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                             let _ = item.set_checked(wanted);
                         }
                     }
+                    crate::options::notify_changed(app);
                 }
                 Err(error) => {
                     log::warn!("could not change start with windows: {error}");
@@ -298,6 +311,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                     let _ = item.set_checked(wanted);
                 }
             }
+            crate::options::notify_changed(app);
         }
         "downloads-folder" => {
             let dir = app.state::<AppCore>().downloads_dir.clone();
@@ -319,6 +333,8 @@ fn on_menu(app: &AppHandle, id: &str) {
                 None => log::warn!("unknown zoom menu id {id}"),
             }
         }
+        "rusty-options" => crate::options::open(app),
+        "kill-switch" => crate::options::trigger_kill_switch(app),
         "quit" => windowing::quit(app),
         _ => {}
     }
@@ -331,6 +347,21 @@ pub fn sync_start_with_windows(app: &AppHandle, enabled: bool) {
     if let Some(handles) = app.try_state::<TrayHandles>() {
         if let Ok(item) = handles.start_with_windows.lock() {
             let _ = item.set_checked(enabled);
+        }
+    }
+}
+
+/// Synchronizes every tray checkmark and enabled item from the saved config.
+pub fn sync_all(app: &AppHandle, config: &crate::config::Config) {
+    sync_destroy_items(app, config.destroy_enabled);
+    sync_start_with_windows(app, config.start_with_windows);
+    sync_zoom_checks(app, config.zoom_factor);
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        if let Ok(item) = handles.update_checks.lock() {
+            let _ = item.set_checked(config.update_check_enabled);
+        }
+        if let Ok(item) = handles.download_dialog.lock() {
+            let _ = item.set_checked(config.download_complete_dialog);
         }
     }
 }

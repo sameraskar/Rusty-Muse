@@ -10,8 +10,8 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": null,
-      "capabilities": ["default"]
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'",
+      "capabilities": ["default", "options"]
     }
   },
   "bundle": {

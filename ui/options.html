@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rusty Options</title>
+    <style>
+      :root {
+        --bg: #0f141b;
+        --panel: #171f29;
+        --border: #2a3646;
+        --text: #e8edf2;
+        --muted: #9aa7b6;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --danger: #dc2626;
+        --danger-hover: #b91c1c;
+        --warn-bg: #2a2112;
+        --warn-border: #8a5a10;
+        --warn-text: #f6c453;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 18px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      h1 {
+        margin: 0 0 4px 0;
+        font-size: 20px;
+      }
+      .subtitle {
+        color: var(--muted);
+        margin-bottom: 14px;
+      }
+      .status {
+        min-height: 20px;
+        margin-bottom: 12px;
+        color: #7cc4ff;
+      }
+      section {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin-bottom: 14px;
+      }
+      h2 {
+        margin: 0 0 10px 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 8px 0;
+      }
+      .row label {
+        flex: 1;
+      }
+      .note {
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        color: var(--warn-text);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 12px;
+        margin-top: 8px;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      select,
+      input[type="number"],
+      input[type="text"],
+      textarea {
+        background: #0d1218;
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 13px;
+      }
+      textarea {
+        width: 100%;
+        min-height: 64px;
+        resize: vertical;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      button {
+        background: var(--accent);
+        color: #fff;
+        border: none;
+        border-radius: 6px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--accent-hover);
+      }
+      button.secondary {
+        background: #253141;
+        color: var(--text);
+      }
+      button.secondary:hover {
+        background: #314155;
+      }
+      button.danger {
+        background: var(--danger);
+      }
+      button.danger:hover {
+        background: var(--danger-hover);
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .folder-list {
+        list-style: none;
+        padding: 0;
+        margin: 8px 0 0 0;
+      }
+      .folder-list li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: #0d1218;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 5px 8px;
+        margin-bottom: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+      }
+      pre.audit {
+        margin: 8px 0 0 0;
+        padding: 8px;
+        background: #0d1218;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        max-height: 180px;
+        overflow: auto;
+        font-size: 11px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: #223042;
+        color: #cfe1f5;
+      }
+      code {
+        background: #0d1218;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Rusty Options</h1>
+    <div class="subtitle">
+      Local settings for Rusty Muse. The remote muse.ai window has zero access to this page or its commands.
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <section>
+      <h2>Updates</h2>
+      <div class="row">
+        <span>Version</span>
+        <span class="badge" id="version-badge">...</span>
+      </div>
+      <div class="row">
+        <span>Package mode</span>
+        <span class="muted" id="install-mode">...</span>
+      </div>
+      <div class="row">
+        <label for="update-channel">Update channel</label>
+        <select id="update-channel">
+          <option value="stable">Stable (latest.json)</option>
+          <option value="beta">Beta (beta-latest.json)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="update-auto">Check for updates automatically</label>
+        <input id="update-auto" type="checkbox" />
+      </div>
+      <div class="actions">
+        <button id="check-updates" type="button">Check now</button>
+      </div>
+      <p class="muted">
+        Switching from Beta to Stable stays forward-only: automatic updates wait until a stable release newer than your beta version ships.
+      </p>
+    </section>
+
+    <section>
+      <h2>Window and memory</h2>
+      <div class="row">
+        <label for="destroy-enabled">Enable destroy (drops hidden webview to small shell after threshold)</label>
+        <input id="destroy-enabled" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="hidden-threshold">Hidden threshold (minutes, 1 to 1440)</label>
+        <input id="hidden-threshold" type="number" min="1" max="1440" />
+      </div>
+      <div class="row">
+        <label for="start-with-system">Start with Windows / desktop</label>
+        <input id="start-with-system" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="zoom-factor">Page zoom</label>
+        <div class="actions" style="margin-top: 0">
+          <select id="zoom-factor">
+            <option value="0.8">80%</option>
+            <option value="1">100%</option>
+            <option value="1.1">110%</option>
+            <option value="1.25">125%</option>
+            <option value="1.5">150%</option>
+            <option value="1.75">175%</option>
+            <option value="2">200%</option>
+            <option value="2.25">225%</option>
+            <option value="2.5">250%</option>
+          </select>
+          <button id="zoom-reset" class="secondary" type="button">Reset</button>
+        </div>
+      </div>
+      <div class="row">
+        <label for="download-dialog">Show download complete dialog</label>
+        <input id="download-dialog" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="gpu-acceleration">GPU hardware acceleration</label>
+        <input id="gpu-acceleration" type="checkbox" />
+      </div>
+      <div class="note">
+        Changing GPU acceleration requires restarting Rusty Muse. GPU-off mode uses a separate profile folder, so sign in to muse.ai once in that mode.
+      </div>
+    </section>
+
+    <section>
+      <h2>Folders and support</h2>
+      <div class="actions">
+        <button id="open-downloads" class="secondary" type="button">Open Downloads folder</button>
+        <button id="open-config" class="secondary" type="button">Open config folder</button>
+        <button id="save-log" class="secondary" type="button">Save log for support</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>File access (disabled by default)</h2>
+      <div class="row">
+        <label for="file-access-level">Access level</label>
+        <select id="file-access-level">
+          <option value="off">Off (no listener, no access)</option>
+          <option value="read_only">Read-only (granted folders only)</option>
+          <option value="read_write_ask">Read + Write (native approval per write)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="mcp-port">Local MCP port (127.0.0.1 only)</label>
+        <input id="mcp-port" type="number" min="1024" max="65535" />
+      </div>
+      <div class="row">
+        <span>MCP server status</span>
+        <span class="badge" id="mcp-status">Stopped (zero listeners)</span>
+      </div>
+      <div class="row">
+        <span>Local endpoint</span>
+        <code id="mcp-endpoint">http://127.0.0.1:38451/mcp</code>
+      </div>
+      <div id="token-row" class="row" style="display: none">
+        <label for="mcp-token">Session bearer token</label>
+        <div class="actions" style="margin-top: 0">
+          <input id="mcp-token" type="text" readonly />
+          <button id="copy-token" class="secondary" type="button">Copy</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="add-folder" type="button">Add folder...</button>
+      </div>
+      <ul id="folder-list" class="folder-list"></ul>
+      <p class="muted">
+        To connect remote muse.ai (Settings -> Connectors -> Add custom connector), expose this localhost endpoint through a user-managed HTTPS tunnel (such as Cloudflare Tunnel or Tailscale Funnel) using the bearer token above. Rusty Muse runs no project relay.
+      </p>
+    </section>
+
+    <section>
+      <h2>Computer use (disabled by default)</h2>
+      <div class="row">
+        <label for="computer-use-level">Control level</label>
+        <select id="computer-use-level">
+          <option value="off">Off (no tools exposed)</option>
+          <option value="observe_only">Observe only (screenshot)</option>
+          <option value="ask_every_action">Ask every action (native approval)</option>
+          <option value="trusted_allowlist">Trusted session (app allowlist)</option>
+        </select>
+      </div>
+      <label for="allowed-apps" class="muted">Allowed app executable/process names (one per line, used only in Trusted session):</label>
+      <textarea id="allowed-apps" placeholder="notepad.exe&#10;code"></textarea>
+      <div class="actions">
+        <button id="save-allowed-apps" class="secondary" type="button">Save app allowlist</button>
+      </div>
+      <p class="muted">
+        Elevated or root windows are always refused. On Wayland, direct screen capture and input injection are blocked by the compositor unless desktop portals are used; X11 and Windows support local controls.
+      </p>
+    </section>
+
+    <section>
+      <h2>Safety and audit log</h2>
+      <div class="actions">
+        <button id="kill-switch" class="danger" type="button">Kill Switch (Disable and Stop All Bridges)</button>
+        <button id="refresh-audit" class="secondary" type="button">Refresh audit log</button>
+      </div>
+      <p class="muted">
+        While the local MCP server is active, global hotkey <code>Ctrl+Alt+Shift+K</code> also triggers the kill switch (X11 and Windows).
+      </p>
+      <pre id="audit-log" class="audit">No audit entries yet.</pre>
+    </section>
+
+    <script src="options.js"></script>
+  </body>
+</html>

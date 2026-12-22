@@ -17,6 +17,45 @@ pub const MIN_WINDOW_HEIGHT: u32 = 600;
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1400;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 900;
 
+pub const DEFAULT_MCP_PORT: u16 = 38451;
+pub const MIN_MCP_PORT: u16 = 1024;
+pub const MAX_MCP_PORT: u16 = 65535;
+
+/// Optional local file access level. Disabled by default; never prompts on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FileAccessLevel {
+    #[default]
+    Off,
+    ReadOnly,
+    ReadWriteAsk,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FileAccessConfig {
+    pub level: FileAccessLevel,
+    pub allowed_folders: Vec<String>,
+}
+
+/// Optional local computer use level. Disabled by default; never prompts on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerUseLevel {
+    #[default]
+    Off,
+    ObserveOnly,
+    AskEveryAction,
+    TrustedAllowlist,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ComputerUseConfig {
+    pub level: ComputerUseLevel,
+    pub allowed_apps: Vec<String>,
+}
+
 /// Release channel for the updater (F-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,6 +119,19 @@ pub struct Config {
     /// the compiled version (`-beta.` builds default to `beta`).
     #[serde(default)]
     pub update_channel: Option<UpdateChannel>,
+    /// Localhost port used only when file access or computer use is enabled.
+    #[serde(default = "default_mcp_port")]
+    pub mcp_port: u16,
+    /// Optional scoped local file access settings (disabled by default).
+    #[serde(default)]
+    pub file_access: FileAccessConfig,
+    /// Optional local computer use settings (disabled by default).
+    #[serde(default)]
+    pub computer_use: ComputerUseConfig,
+}
+
+fn default_mcp_port() -> u16 {
+    DEFAULT_MCP_PORT
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -123,6 +175,9 @@ impl Default for Config {
             dismissed_version: None,
             dismissed_at: None,
             update_channel: None,
+            mcp_port: DEFAULT_MCP_PORT,
+            file_access: FileAccessConfig::default(),
+            computer_use: ComputerUseConfig::default(),
         }
     }
 }
@@ -171,6 +226,15 @@ impl Config {
         } else {
             DEFAULT_ZOOM_FACTOR
         };
+        if !(MIN_MCP_PORT..=MAX_MCP_PORT).contains(&self.mcp_port) {
+            self.mcp_port = DEFAULT_MCP_PORT;
+        }
+        self.file_access
+            .allowed_folders
+            .retain(|entry| !entry.trim().is_empty());
+        self.computer_use
+            .allowed_apps
+            .retain(|entry| !entry.trim().is_empty());
     }
 }
 
@@ -561,6 +625,19 @@ mod tests {
             load(&path).effective_update_channel(),
             UpdateChannel::Stable
         );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn bridge_settings_default_to_off_and_sanitize_port() {
+        let path = temp_config_path("bridge-defaults");
+        fs::write(&path, r#"{"mcp_port": 80}"#).expect("write low port");
+        let loaded = load(&path);
+        assert_eq!(loaded.file_access.level, FileAccessLevel::Off);
+        assert!(loaded.file_access.allowed_folders.is_empty());
+        assert_eq!(loaded.computer_use.level, ComputerUseLevel::Off);
+        assert!(loaded.computer_use.allowed_apps.is_empty());
+        assert_eq!(loaded.mcp_port, DEFAULT_MCP_PORT);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

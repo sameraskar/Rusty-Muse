@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 mod app_identity;
+mod audit;
 mod config;
 mod dialogs;
 mod downloads;
@@ -9,6 +10,7 @@ mod hotkeys;
 mod logging;
 mod navigation;
 mod notify;
+mod options;
 mod permissions;
 mod platform;
 mod report;
@@ -52,6 +54,16 @@ fn main() {
                 })
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![
+            options::options_get_state,
+            options::options_set_setting,
+            options::options_run_action,
+            options::options_pick_folder,
+            options::options_remove_folder,
+            options::options_set_allowed_apps,
+            options::options_get_audit,
+            options::options_kill_switch,
+        ])
         .setup(|app| {
             #[cfg(windows)]
             app_identity::install(app.handle());

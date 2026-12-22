@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "options",
+  "description": "Scoped strictly to the local Rusty Options window. The remote muse.ai main window never receives these permissions.",
+  "windows": ["options"],
+  "permissions": [
+    "allow-options-get-state",
+    "allow-options-set-setting",
+    "allow-options-run-action",
+    "allow-options-pick-folder",
+    "allow-options-remove-folder",
+    "allow-options-set-allowed-apps",
+    "allow-options-get-audit",
+    "allow-options-kill-switch"
+  ]
+}

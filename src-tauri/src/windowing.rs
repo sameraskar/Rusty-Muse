@@ -715,6 +715,7 @@ pub fn screenshot_to_clipboard(app: &AppHandle) {
 
 pub fn quit(app: &AppHandle) {
     save_window_state(app);
+    crate::options::close(app);
     log::info!("quitting");
     app.exit(0);
 }

@@ -1,0 +1,430 @@
+//! Rusty Options: isolated local settings window.
+//!
+//! Only this window receives the `options` capability. Every command verifies
+//! `window.label() == OPTIONS_WINDOW_LABEL`, the remote `muse.ai` window keeps
+//! zero Tauri permissions, no click script is injected here, and external
+//! navigations are blocked. Closing the window destroys it completely so
+//! tray-destroyed memory stays unaffected.
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::config::{ComputerUseLevel, FileAccessLevel, UpdateChannel};
+use crate::state::AppCore;
+use crate::{audit, notify, report, tray, updater, windowing, zoom};
+
+pub const OPTIONS_WINDOW_LABEL: &str = "options";
+
+#[cfg(windows)]
+const OPTIONS_PAGE: &str = "http://tauri.localhost/options.html";
+#[cfg(target_os = "linux")]
+const OPTIONS_PAGE: &str = "tauri://localhost/options.html";
+
+pub fn is_options_url(url: &Url) -> bool {
+    url.as_str() == OPTIONS_PAGE
+}
+
+pub fn ensure_options_window(label: &str) -> Result<(), String> {
+    if label == OPTIONS_WINDOW_LABEL {
+        Ok(())
+    } else {
+        log::warn!("blocked options command from unexpected window label={label}");
+        Err("forbidden".to_string())
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OptionsSnapshot {
+    pub version: String,
+    pub platform: String,
+    pub install_mode: String,
+    pub update_channel: UpdateChannel,
+    pub update_check_enabled: bool,
+    pub destroy_enabled: bool,
+    pub hidden_threshold_minutes: u32,
+    pub start_with_system: bool,
+    pub zoom_factor: f64,
+    pub download_complete_dialog: bool,
+    pub gpu_acceleration: bool,
+    pub mcp_port: u16,
+    pub mcp_running: bool,
+    pub mcp_endpoint: String,
+    pub mcp_token: Option<String>,
+    pub file_access_level: FileAccessLevel,
+    pub allowed_folders: Vec<String>,
+    pub computer_use_level: ComputerUseLevel,
+    pub allowed_apps: Vec<String>,
+}
+
+fn install_mode_label() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Windows NSIS (auto-update supported)"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("APPIMAGE").is_some() {
+            "Linux AppImage (auto-update supported)"
+        } else {
+            "Linux .deb (manual update notice only)"
+        }
+    }
+}
+
+pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
+    let config = app.state::<AppCore>().config_snapshot();
+    OptionsSnapshot {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: std::env::consts::OS.to_string(),
+        install_mode: install_mode_label().to_string(),
+        update_channel: config.effective_update_channel(),
+        update_check_enabled: config.update_check_enabled,
+        destroy_enabled: config.destroy_enabled,
+        hidden_threshold_minutes: config.hidden_threshold_minutes,
+        start_with_system: config.start_with_windows,
+        zoom_factor: config.zoom_factor,
+        download_complete_dialog: config.download_complete_dialog,
+        gpu_acceleration: config.gpu_acceleration,
+        mcp_port: config.mcp_port,
+        mcp_running: false,
+        mcp_endpoint: format!("http://127.0.0.1:{}/mcp", config.mcp_port),
+        mcp_token: None,
+        file_access_level: config.file_access.level,
+        allowed_folders: config.file_access.allowed_folders,
+        computer_use_level: config.computer_use.level,
+        allowed_apps: config.computer_use.allowed_apps,
+    }
+}
+
+pub fn open(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OPTIONS_WINDOW_LABEL) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let result = WebviewWindowBuilder::new(
+        app,
+        OPTIONS_WINDOW_LABEL,
+        WebviewUrl::App("options.html".into()),
+    )
+    .title("Rusty Options")
+    .inner_size(780.0, 700.0)
+    .min_inner_size(620.0, 520.0)
+    .on_navigation(|url| {
+        if is_options_url(url) {
+            true
+        } else {
+            log::warn!(
+                "blocked navigation from Rusty Options to {}",
+                crate::navigation::origin_label(url)
+            );
+            false
+        }
+    })
+    .build();
+    match result {
+        Ok(_) => log::info!("Rusty Options window opened"),
+        Err(error) => log::warn!("could not open Rusty Options window: {error}"),
+    }
+}
+
+pub fn close(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OPTIONS_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
+/// Refreshes the Rusty Options UI when a setting changes from the tray or
+/// kill switch. Never evaluates script inside the remote `main` window.
+pub fn notify_changed(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OPTIONS_WINDOW_LABEL) {
+        let _ = window.eval("if (window.__rustyOptionsRefresh) window.__rustyOptionsRefresh();");
+    }
+}
+
+/// Shared kill switch invoked from the tray, Rusty Options, or hotkey.
+/// Disables file access and computer use immediately, persists the change,
+/// records an audit entry, and syncs UI state.
+pub fn trigger_kill_switch(app: &AppHandle) {
+    windowing::change_config(app, |config| {
+        config.file_access.level = FileAccessLevel::Off;
+        config.computer_use.level = ComputerUseLevel::Off;
+    });
+    audit::record(
+        "bridge",
+        "kill_switch",
+        "killed",
+        "all",
+        "file access and computer use disabled",
+    );
+    let config = app.state::<AppCore>().config_snapshot();
+    tray::sync_all(app, &config);
+    notify_changed(app);
+    notify::toast(
+        app,
+        "Rusty Muse kill switch",
+        "File access and computer use are now disabled.",
+    );
+    log::warn!("kill switch triggered: file access and computer use disabled");
+}
+
+#[tauri::command]
+pub fn options_get_state(window: WebviewWindow, app: AppHandle) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_set_setting(
+    window: WebviewWindow,
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    match key.as_str() {
+        "update_channel" => {
+            let channel: UpdateChannel =
+                serde_json::from_value(value).map_err(|_| "invalid update channel".to_string())?;
+            updater::switch_channel(&app, channel);
+        }
+        "update_check_enabled" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.update_check_enabled = enabled);
+        }
+        "destroy_enabled" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.destroy_enabled = enabled);
+        }
+        "hidden_threshold_minutes" => {
+            let minutes = value
+                .as_u64()
+                .ok_or_else(|| "expected integer minutes".to_string())?
+                .clamp(1, 1440) as u32;
+            windowing::change_config(&app, |config| config.hidden_threshold_minutes = minutes);
+        }
+        "start_with_system" => {
+            let wanted = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            let result = if wanted {
+                app.autolaunch().enable()
+            } else {
+                app.autolaunch().disable()
+            };
+            match result {
+                Ok(()) => {
+                    windowing::change_config(&app, |config| config.start_with_windows = wanted);
+                }
+                Err(error) => {
+                    let actual = app.autolaunch().is_enabled().unwrap_or(false);
+                    tray::sync_start_with_windows(&app, actual);
+                    return Err(format!("could not update autostart: {error}"));
+                }
+            }
+        }
+        "zoom_factor" => {
+            let factor = value
+                .as_f64()
+                .ok_or_else(|| "expected numeric zoom factor".to_string())?;
+            zoom::set(&app, factor, "Rusty Options");
+        }
+        "download_complete_dialog" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.download_complete_dialog = enabled);
+        }
+        "gpu_acceleration" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.gpu_acceleration = enabled);
+        }
+        "mcp_port" => {
+            let port = value
+                .as_u64()
+                .ok_or_else(|| "expected integer port".to_string())?;
+            if !(1024..=65535).contains(&port) {
+                return Err("port must be between 1024 and 65535".to_string());
+            }
+            windowing::change_config(&app, |config| config.mcp_port = port as u16);
+        }
+        "file_access_level" => {
+            let level: FileAccessLevel = serde_json::from_value(value)
+                .map_err(|_| "invalid file access level".to_string())?;
+            windowing::change_config(&app, |config| config.file_access.level = level);
+            audit::record(
+                "file_access",
+                "set_level",
+                "allowed",
+                &format!("{level:?}"),
+                "changed in Rusty Options",
+            );
+        }
+        "computer_use_level" => {
+            let level: ComputerUseLevel = serde_json::from_value(value)
+                .map_err(|_| "invalid computer use level".to_string())?;
+            windowing::change_config(&app, |config| config.computer_use.level = level);
+            audit::record(
+                "computer_use",
+                "set_level",
+                "allowed",
+                &format!("{level:?}"),
+                "changed in Rusty Options",
+            );
+        }
+        _ => return Err(format!("unknown setting key: {key}")),
+    }
+    let config = app.state::<AppCore>().config_snapshot();
+    tray::sync_all(&app, &config);
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_run_action(
+    window: WebviewWindow,
+    app: AppHandle,
+    action: String,
+) -> Result<String, String> {
+    ensure_options_window(window.label())?;
+    match action.as_str() {
+        "check_updates" => {
+            updater::check_from_menu(&app);
+            Ok("Update check started.".to_string())
+        }
+        "open_downloads" => {
+            let target = app
+                .state::<AppCore>()
+                .downloads_dir
+                .to_string_lossy()
+                .to_string();
+            tauri_plugin_opener::OpenerExt::opener(&app)
+                .open_path(target, None::<&str>)
+                .map_err(|error| format!("could not open Downloads folder: {error}"))?;
+            Ok("Opened Downloads folder.".to_string())
+        }
+        "open_config" => {
+            let dir = app
+                .state::<AppCore>()
+                .paths
+                .config_file
+                .parent()
+                .map(|path| path.to_string_lossy().to_string())
+                .ok_or_else(|| "config folder unavailable".to_string())?;
+            tauri_plugin_opener::OpenerExt::opener(&app)
+                .open_path(dir, None::<&str>)
+                .map_err(|error| format!("could not open config folder: {error}"))?;
+            Ok("Opened config folder.".to_string())
+        }
+        "save_log" => {
+            report::save_support_log(&app);
+            Ok("Support log archive requested.".to_string())
+        }
+        _ => Err(format!("unknown action: {action}")),
+    }
+}
+
+#[tauri::command]
+pub fn options_pick_folder(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let _ = app;
+    Err("Native folder picker is added in the local MCP file bridge stage.".to_string())
+}
+
+#[tauri::command]
+pub fn options_remove_folder(
+    window: WebviewWindow,
+    app: AppHandle,
+    folder: String,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    windowing::change_config(&app, |config| {
+        config
+            .file_access
+            .allowed_folders
+            .retain(|existing| existing != &folder);
+    });
+    audit::record(
+        "file_access",
+        "remove_folder",
+        "allowed",
+        &folder,
+        "revoked in Rusty Options",
+    );
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_set_allowed_apps(
+    window: WebviewWindow,
+    app: AppHandle,
+    apps: Vec<String>,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let cleaned: Vec<String> = apps
+        .into_iter()
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    windowing::change_config(&app, |config| {
+        config.computer_use.allowed_apps = cleaned.clone();
+    });
+    audit::record(
+        "computer_use",
+        "set_allowed_apps",
+        "allowed",
+        &format!("{} app(s)", cleaned.len()),
+        "allowlist updated",
+    );
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_get_audit(
+    window: WebviewWindow,
+    limit: Option<usize>,
+) -> Result<Vec<String>, String> {
+    ensure_options_window(window.label())?;
+    Ok(audit::read_recent(limit.unwrap_or(100)))
+}
+
+#[tauri::command]
+pub fn options_kill_switch(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    trigger_kill_switch(&app);
+    Ok(snapshot(&app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_commands_accept_only_options_window_label() {
+        assert!(ensure_options_window(OPTIONS_WINDOW_LABEL).is_ok());
+        assert!(ensure_options_window("main").is_err());
+        assert!(ensure_options_window("other").is_err());
+    }
+
+    #[test]
+    fn options_navigation_allows_only_exact_options_page() {
+        assert!(is_options_url(&Url::parse(OPTIONS_PAGE).unwrap()));
+        assert!(!is_options_url(&Url::parse("https://muse.ai").unwrap()));
+        assert!(!is_options_url(
+            &Url::parse(&format!("{OPTIONS_PAGE}?foo=bar")).unwrap()
+        ));
+    }
+}
