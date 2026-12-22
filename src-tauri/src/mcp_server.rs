@@ -457,7 +457,10 @@ fn read_more(reader: &mut impl Read, buf: &mut Vec<u8>, max_len: usize) -> io::R
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
                 if buf.len() > max_len {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "payload_too_large"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "payload_too_large",
+                    ));
                 }
                 return Ok(n);
             }
@@ -785,7 +788,10 @@ pub fn serve_connection(
                     "405 Method Not Allowed",
                     Some("application/json"),
                     r#"{"error":"method_not_allowed","detail":"GET SSE stream is not supported; use POST /mcp"}"#,
-                    &[("Allow", ALLOW_METHODS_NO_GET), ("Mcp-Session-Id", session_id)],
+                    &[
+                        ("Allow", ALLOW_METHODS_NO_GET),
+                        ("Mcp-Session-Id", session_id),
+                    ],
                     keep_alive,
                 );
                 if !keep_alive {
