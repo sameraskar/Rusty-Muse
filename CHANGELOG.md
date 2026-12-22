@@ -4,6 +4,48 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+## [1.2.0-beta.3] - 2026-12-22
+
+Major beta update fixing the Cloudflare Tunnel / MCP `RemoteDisconnected` bug,
+closing remaining `beta.2` re-audit items, and adding an optional built-in
+Cloudflare quick tunnel manager. Stable Windows `1.1.6` and `latest.json`
+remain untouched.
+
+- **MCP HTTP fix (`RemoteDisconnected` / empty reply)**:
+  - Accepted TCP sockets are now switched explicitly to blocking mode
+    (`set_nonblocking(false)`) after `listener.accept()`, fixing the Windows
+    `ws2_32` bug where accepted streams inherited non-blocking mode from the
+    listener and closed immediately on `WouldBlock`.
+  - Added concurrent worker threads (up to 16, RAII-guarded, `503` when full)
+    so modal approval dialogs no longer block other MCP requests.
+  - Added HTTP/1.1 `Transfer-Encoding: chunked` decoding, `Expect:
+    100-continue`, `Connection: keep-alive`, 64 KB header / 2 MB body limits,
+    and separate 128-bit `Mcp-Session-Id` headers.
+  - Accepted tunnel `Host` headers ONLY when the 256-bit bearer token is valid
+    (still rejecting `Origin` with `403` and binding `127.0.0.1` only).
+  - Replaced silent closes with explicit `400`/`401`/`403`/`404`/`405`/`413`/
+    `503` JSON errors and structured rejection logs (never logging tokens or
+    bodies), plus explicit `HEAD`, `GET` (`405`), and `OPTIONS` (`204`) on
+    `/mcp`.
+- **`fs_write_file` TOCTOU fix**: added `reverify_write_target` after the
+  native approval dialog returns Allow and before `write_atomically`.
+- **X11 `computer_type_text`**: added full printable ASCII punctuation mapping
+  and non-ASCII Unicode input via `Ctrl+Shift+U` hex digits + `Return`.
+- **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
+  - New `tunnel.rs` module and **Rusty Options** section downloading official
+    pinned `cloudflared 2026.12.2` only on first enable, verified with exact
+    size and pure-Rust FIPS 180-4 SHA-256, with progress bar, cancel, and
+    remove controls.
+  - Passes `--http-host-header 127.0.0.1:<port>` and health-checks MCP
+    `initialize` through the public `trycloudflare.com` URL (bearer token via
+    `curl --config -` stdin only) before showing **Ready**.
+  - Stops immediately on kill switch, bridge disable, or app quit. Zero
+    download, zero listener, and zero tunnel by default.
+  - Shows readonly Connector URL (`/mcp`) and session bearer token with copy
+    buttons and plain `muse.ai` setup steps.
+- Docs: release notes `docs/releases/v1.2.0-beta.3.md`, updated `README.md`,
+  `SECURITY.md`, `TESTING.md` and `TESTING-LINUX.md`.
+
 ## [1.2.0-beta.2] - 2026-12-22
 
 Second beta prerelease across Windows and Linux. Stable Windows `1.1.6` and

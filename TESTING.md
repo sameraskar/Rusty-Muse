@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.2` (`Rusty-Muse-1.2.0-beta.2-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.3` (`Rusty-Muse-1.2.0-beta.3-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -114,6 +114,15 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.3
+
+| Check | How | Expected |
+| --- | --- | --- |
+| beta.3-A (Upgrade from beta.2) | Install `Rusty-Muse-1.2.0-beta.3-Windows-x64-setup.exe` over `1.2.0-beta.2` (or accept the beta auto-update) | Session, settings and zoom stay intact; **Enable destroy** remains off unless previously ticked |
+| beta.3-B (Built-in tunnel) | Enable **File access** (`read_only`) with one test folder, then click **Enable tunnel** in **Rusty Options** | Downloads pinned `cloudflared 2026.12.2` (~53 MB) with progress, verifies SHA-256, runs live MCP `initialize` check, shows **Ready** with Connector URL (`/mcp`) and Bearer token copy buttons |
+| beta.3-C (Muse connector end-to-end) | In `muse.ai` (**Settings, Connectors, Add custom connector**), paste Connector URL and Bearer token, save and test | `initialize` returns HTTP `200` with `Mcp-Session-Id` (no `RemoteDisconnected`), `tools/list` shows file tools, `fs_read_file` reads a test file inside the granted folder |
+| beta.3-D (Kill switch & remove) | Press `Ctrl+Alt+Shift+K` (or click Kill Switch in Options/tray); test **Remove tunnel tool** if desired | Stops `cloudflared` and MCP listener immediately and resets levels to `off`; remove deletes the `tunnel/` folder |
+
 ## Owner machine tests for 1.2.0-beta.2
 
 | Check | How | Expected |
@@ -143,7 +152,7 @@ the audit items they close.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.2-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.3-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

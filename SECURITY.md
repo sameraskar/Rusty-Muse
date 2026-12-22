@@ -42,14 +42,26 @@ is useful, but read it first and remove anything personal.
   `127.0.0.1:<port>/mcp` only (default `38451`), validates loopback `Host`
   headers against DNS rebinding, and checks a per-session 256-bit CSPRNG bearer
   token in constant time.
-  - File access denies filesystem/home roots, Rusty Muse app directories,
-    system, credential and browser profile folders; rejects symlinks,
-    junctions/reparse points, `..` traversal, UNC/device prefixes, ADS, NUL and
-    dotfiles; enforces 1 MB and 30 req/min limits; and requires a native
-    approval dialog (default **Deny**) for every write. Note: `fs_write_file`
-    validates canonical confinement before showing the dialog, leaving a small
-    TOCTOU window if another local process swaps a parent directory while the
-    dialog is open.
+  - File access denies filesystem/home roots, Rusty Muse app directories
+    (including the optional `tunnel/` binary directory), system, credential
+    and browser profile folders; rejects symlinks, junctions/reparse points,
+    `..` traversal, UNC/device prefixes, ADS, NUL and dotfiles; enforces 1 MB
+    and 30 req/min limits; and requires a native approval dialog (default
+    **Deny**) for every write, with canonical confinement re-verified right
+    after approval and before writing to block TOCTOU swaps.
+  - The MCP HTTP server binds `127.0.0.1` only, rejects any `Origin` header
+    (`403`), validates loopback or tunnel `Host` headers (tunnel `Host` is
+    accepted ONLY with a valid 256-bit bearer token checked in constant time),
+    sends a separate 128-bit `Mcp-Session-Id` header, handles up to 16
+    concurrent connections, and logs rejection reasons without tokens or
+    request bodies.
+  - **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
+    downloads official pinned `cloudflared 2026.12.2` only when enabled in
+    **Rusty Options**, verifies exact byte size and a pure-Rust FIPS 180-4
+    SHA-256 digest before installing or executing, runs with
+    `--http-host-header 127.0.0.1:<port>`, passes the bearer token to its
+    `curl --config -` health check via stdin only (never argv, temp files or
+    logs), and stops immediately on kill switch, bridge disable or quit.
   - Computer use refuses elevated or root windows (fail closed), defaults every
     action approval dialog to **Deny** (except foreground apps listed in
     `allowed_apps` under `trusted_allowlist`), enforces 30 req/min limits,

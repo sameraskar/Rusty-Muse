@@ -63,17 +63,19 @@ described under External links.
 
 ### Optional local file access and computer use (beta, disabled by default)
 
-On `1.2.0-beta.2` and later beta builds, **Rusty Options** offers two optional
+On `1.2.0-beta.3` and later beta builds, **Rusty Options** offers two optional
 local MCP bridges, both **off by default**:
 
 - **File access** (`off`, `read_only`, `read_write_ask`): native folder picker
   only, scoped grants, system/secret/app-dir denylist, canonical confinement,
   symlink/junction/reparse/traversal/UNC/ADS/NUL/dotfile rejection, 1 MB and
-  30 req/min limits, and native approval (default **Deny**) on every write.
+  30 req/min limits, and native approval (default **Deny**) on every write with
+  post-approval TOCTOU re-verification.
 - **Computer use** (`off`, `observe_only`, `ask_every_action`,
   `trusted_allowlist`): screenshot and mouse/keyboard tools with elevated/root
   refusal, approval defaulting to **Deny**, 30 req/min limits, and Wayland
-  explicit restriction errors. On X11, text typing is ASCII-only.
+  explicit restriction errors. On X11, text typing supports full printable
+  ASCII punctuation and non-ASCII Unicode via `Ctrl+Shift+U` hex input.
 
 Zero TCP listeners bind until you explicitly turn a bridge on (and, for file
 access, grant a folder). Both stop immediately via the kill switch in the tray
@@ -82,11 +84,16 @@ Actions are recorded to an append-only audit log without file contents, typed
 text or screenshot bytes.
 
 The server listens on localhost only (`POST http://127.0.0.1:<port>/mcp`,
-default port `38451`) with loopback `Host` checks and a per-session 256-bit
-bearer token. Because `muse.ai` runs in Meta's cloud, connecting it via
-Settings, Connectors, Add custom connector requires your own HTTPS tunnel (for
-example Cloudflare Tunnel or Tailscale Funnel). Rusty Muse ships no relay
-service and never reverse-engineers the official app's protocol.
+default port `38451`) with loopback `Host` checks (accepting tunnel `Host`
+headers only with a valid 256-bit bearer token), `Origin` rejection, chunked
+encoding, `Expect: 100-continue`, keep-alive, and concurrent request threads.
+To connect remote `muse.ai` (**Settings, Connectors, Add custom connector**),
+use the optional **Built-in HTTPS Tunnel** in **Rusty Options**, which
+downloads pinned official `cloudflared 2026.12.2` only on first enable (about
+53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, health-checks
+MCP `initialize`, and stops on kill switch or quit. No Cloudflare account is
+needed, and quick-tunnel URLs change on every restart. Rusty Muse ships no
+project relay.
 
 ### Active development
 
@@ -135,7 +142,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.2`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.3`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -143,10 +150,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.2-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.3-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.2-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.3-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.3-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
   Windows beta testers can download the Windows installer from the same page.
@@ -528,13 +535,10 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 
 ## Known limits
 
-- Optional local MCP file access and computer use bridges are off by default
-  on beta builds and listen only on `127.0.0.1` when enabled. Connecting
-  cloud `muse.ai` requires a user-managed HTTPS tunnel. On X11,
-  `computer_type_text` handles ASCII characters only; Wayland refuses input
-  and screen capture explicitly. The local MCP server handles requests
-  sequentially on one thread, and `fs_write_file` has a small TOCTOU window
-  while its native approval dialog is open.
+- Optional local MCP file access, computer use, and built-in Cloudflare quick
+  tunnel are off by default on beta builds and listen only on `127.0.0.1` when
+  enabled. Quick-tunnel URLs change on every restart. Wayland refuses direct
+  screen capture and input injection explicitly.
 - An unsent draft, a running recording or an upload in flight is lost if the
   window is destroyed at the threshold, which only happens with **Enable
   destroy** ticked. It is off by default and **Destroy now** is disabled while
@@ -553,7 +557,7 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 - The installer and the exe are not Authenticode signed, so SmartScreen may warn
   on first install. The update itself is signed with the project's updater key
   and checked before it runs.
-- No Microsoft Store listing. On `1.2.0-beta.2`, **Rusty Options** in the
+- No Microsoft Store listing. On `1.2.0-beta.3`, **Rusty Options** in the
   tray menu opens an isolated local settings window alongside the tray toggles
   and `config.json`.
 - No watched folder, no screenshot region selection, no configurable hotkeys.
