@@ -21,6 +21,7 @@ mod options;
 mod own_ui;
 mod permissions;
 mod platform;
+mod reconnect_ui;
 mod report;
 #[cfg(windows)]
 mod screenshot;

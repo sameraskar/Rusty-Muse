@@ -236,6 +236,25 @@ pub fn automatic_prompt(kind: LookKind) -> AutomaticPrompt {
     }
 }
 
+/// One step of the Install path, in the order it runs.
+// Tasks 11.5 to 11.8 wire this into `offer`; until then only tests use it.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallStep {
+    StopTunnel,
+    StopMcp,
+    SaveReconnectMarker,
+    DownloadAndInstall,
+}
+
+/// The ordered steps Install takes, given whether the tunnel was active.
+// Stub with the beta.4 behaviour; tasks 11.5 to 11.8 implement and wire it in.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn install_plan(tunnel_was_active: bool) -> Vec<InstallStep> {
+    let _ = tunnel_was_active;
+    vec![InstallStep::DownloadAndInstall]
+}
+
 pub fn start(app: AppHandle) {
     thread::spawn(move || {
         thread::sleep(STARTUP_DELAY);
@@ -855,5 +874,26 @@ mod tests {
         assert!(!is_forward_semver("1.2.0-beta.2", "1.2.0-beta.2"));
         assert!(!is_forward_semver("1.2.0", "1.2.0-beta.3"));
         assert!(!is_forward_semver("bad", "1.2.0"));
+    }
+
+    #[test]
+    fn install_stops_the_bridge_first_and_marks_only_an_active_tunnel() {
+        // Feature: beta5-audit-fixes, Property 6: Reconnect marker is set iff a tunnel was active
+        // **Validates: Requirements 6.1, 6.2**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let was_active = rng.coin();
+            let plan = install_plan(was_active);
+            let at = |step: InstallStep| plan.iter().position(|s| *s == step);
+            assert_eq!(plan.last(), Some(&InstallStep::DownloadAndInstall));
+            let install = plan.len() - 1;
+            let tunnel = at(InstallStep::StopTunnel);
+            let mcp = at(InstallStep::StopMcp);
+            assert!(tunnel.is_some_and(|i| i < install), "{plan:?}");
+            assert!(mcp.is_some_and(|i| i < install), "{plan:?}");
+            let marker = at(InstallStep::SaveReconnectMarker);
+            assert_eq!(marker.is_some(), was_active, "{plan:?}");
+            assert!(!marker.is_some_and(|i| i >= install), "{plan:?}");
+        });
     }
 }

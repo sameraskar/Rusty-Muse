@@ -208,6 +208,15 @@ pub fn tunnel_dir(app: &AppHandle) -> PathBuf {
         .join("tunnel")
 }
 
+/// PIDs from `procs` whose executable lies inside `dir`, in input order.
+// Stub that selects nothing (beta.4 behaviour); tasks 11.5 to 11.8 implement
+// it and wire it into the startup cleanup.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn select_stale(procs: &[(u32, PathBuf)], dir: &Path) -> Vec<u32> {
+    let _ = (procs, dir);
+    Vec::new()
+}
+
 pub fn binary_path(app: &AppHandle) -> PathBuf {
     tunnel_dir(app).join(ARTIFACT.filename)
 }
@@ -1487,6 +1496,42 @@ mod tests {
                 assert_eq!(taken, None, "gen {request_gen} took gen {slot_gen}'s child");
                 assert_eq!(slot.take_any(), Some(value));
             }
+        });
+    }
+
+    #[test]
+    fn stale_cleanup_selects_only_processes_inside_the_tunnel_folder() {
+        // Feature: beta5-audit-fixes, Property 8: Stale cleanup selects only Rusty Muse's own cloudflared
+        // **Validates: Requirements 6.8**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        let root = std::env::temp_dir();
+        let dir = root.join("muse-tunnel-prop");
+        let siblings = [
+            "muse-tunnel-prop-evil",
+            "muse-tunnel-prop2",
+            "muse-tunnel-pro",
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let mut procs = Vec::new();
+            let mut expected = Vec::new();
+            let count = rng.int_in(0, 12);
+            for _ in 0..count {
+                let pid = rng.int_in(1, u64::from(u32::MAX)) as u32;
+                let name = format!("cloudflared-{}", rng.int_in(0, 99));
+                let kind = rng.int_in(0, 3);
+                let path = match kind {
+                    0 => dir.join(name),
+                    1 => dir.join("nested").join(name),
+                    2 => root.join(rng.pick(&siblings)).join(name),
+                    _ => root.join("elsewhere").join(name),
+                };
+                if kind <= 1 {
+                    expected.push(pid);
+                }
+                procs.push((pid, path));
+            }
+            rng.note("procs", &procs);
+            assert_eq!(select_stale(&procs, &dir), expected);
         });
     }
 
