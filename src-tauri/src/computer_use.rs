@@ -467,10 +467,6 @@ fn gate_input(
     }
 }
 
-pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<ToolOutput, String> {
-    call_tool_with_auth(name, args, cfg, &AuthContext::default())
-}
-
 pub fn call_tool_with_auth(
     name: &str,
     args: &Value,

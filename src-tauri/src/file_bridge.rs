@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::config::{self, ApprovalDefault, FileAccessConfig, FileAccessLevel};
+use crate::config::{ApprovalDefault, FileAccessConfig, FileAccessLevel};
 use crate::{audit, computer_use, dialogs};
 
 pub const MAX_DIR_ENTRIES: usize = 500;
