@@ -1042,7 +1042,9 @@ mod tests {
     fn capability_token_prompts_when_level_is_ask_every_action() {
         let mut cfg = config::Config::default();
         cfg.computer_use.level = ComputerUseLevel::AskEveryAction;
-        cfg.computer_use.trusted_chats.push(cap_session("cap-token"));
+        cfg.computer_use
+            .trusted_chats
+            .push(cap_session("cap-token"));
         let notepad = ForegroundApp {
             process_name: "notepad.exe".to_string(),
             elevated: false,
@@ -1077,7 +1079,9 @@ mod tests {
             cfg.computer_use.elevated_policy = rng.pick(&POLICIES);
             cfg.computer_use.allowed_apps = rng.vec_of(3, |r| r.pick(&APPS).to_string());
             cfg.computer_use.denied_apps = rng.vec_of(2, |r| r.pick(&APPS).to_string());
-            cfg.computer_use.trusted_chats.push(cap_session("cap-token"));
+            cfg.computer_use
+                .trusted_chats
+                .push(cap_session("cap-token"));
             let process_name = if rng.coin() {
                 rng.pick(&APPS).to_string()
             } else {
