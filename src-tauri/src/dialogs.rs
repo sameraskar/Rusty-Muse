@@ -488,8 +488,6 @@ pub use windows_impl::{
 
 #[cfg(target_os = "linux")]
 mod linux_impl {
-    #![allow(dead_code)]
-
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
@@ -724,6 +722,8 @@ mod linux_impl {
     }
 
     /// Offered when the webview process dies under the window.
+    // The only caller is the WebView2 process-failed hook, which is Windows only.
+    #[allow(dead_code)]
     pub fn ask_reload() -> bool {
         on_main(|| {
             let dialog = build(

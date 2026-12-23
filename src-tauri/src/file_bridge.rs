@@ -22,33 +22,12 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::config::{ApprovalDefault, FileAccessConfig, FileAccessLevel};
-use crate::{audit, computer_use, dialogs};
+use crate::util::{base64_decode, base64_encode, RateLimiter};
+use crate::{audit, dialogs};
 
 pub const MAX_DIR_ENTRIES: usize = 500;
 pub const RATE_LIMIT_MAX: usize = 60;
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
-
-struct RateLimiter {
-    hits: Vec<Instant>,
-}
-
-impl RateLimiter {
-    fn new() -> Self {
-        Self { hits: Vec::new() }
-    }
-
-    fn allow(&mut self, now: Instant, max: usize, window: Duration) -> bool {
-        self.hits.retain(|at| {
-            now.checked_duration_since(*at)
-                .is_some_and(|elapsed| elapsed < window)
-        });
-        if self.hits.len() >= max {
-            return false;
-        }
-        self.hits.push(now);
-        true
-    }
-}
 
 static FILE_RATE: Mutex<Option<RateLimiter>> = Mutex::new(None);
 
@@ -371,44 +350,6 @@ pub fn reverify_write_target_with_opts(
     Ok(verified)
 }
 
-/// Pure-Rust RFC 4648 Base64 decoder (ignores ASCII whitespace).
-pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if clean.is_empty() {
-        return Ok(Vec::new());
-    }
-    if clean.len() % 4 != 0 {
-        return Err("invalid base64 length".to_string());
-    }
-    let val = |b: u8| -> Result<u8, String> {
-        match b {
-            b'A'..=b'Z' => Ok(b - b'A'),
-            b'a'..=b'z' => Ok(b - b'a' + 26),
-            b'0'..=b'9' => Ok(b - b'0' + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err("invalid base64 character".to_string()),
-        }
-    };
-    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for chunk in clean.chunks(4) {
-        let a = val(chunk[0])?;
-        let b = val(chunk[1])?;
-        out.push((a << 2) | (b >> 4));
-        if chunk[2] != b'=' {
-            let c = val(chunk[2])?;
-            out.push((b << 4) | (c >> 2));
-            if chunk[3] != b'=' {
-                let d = val(chunk[3])?;
-                out.push((c << 6) | d);
-            }
-        } else if chunk[3] != b'=' {
-            return Err("invalid base64 padding".to_string());
-        }
-    }
-    Ok(out)
-}
-
 /// MCP tool descriptors exposed for the current file access level.
 pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
     if level == FileAccessLevel::Off {
@@ -660,7 +601,7 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 .map_err(|e| format!("read failed: {e}"))?;
 
             let (encoding, content) = match encoding_req {
-                "base64" => ("base64", computer_use::base64_encode(&slice)),
+                "base64" => ("base64", base64_encode(&slice)),
                 "utf8" => {
                     let text = String::from_utf8(slice).map_err(|_| {
                         "file slice is not valid UTF-8; use encoding=base64".to_string()
@@ -669,11 +610,11 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 }
                 _ => {
                     if slice.contains(&0) {
-                        ("base64", computer_use::base64_encode(&slice))
+                        ("base64", base64_encode(&slice))
                     } else {
                         match String::from_utf8(slice) {
                             Ok(text) => ("utf8", text),
-                            Err(err) => ("base64", computer_use::base64_encode(&err.into_bytes())),
+                            Err(err) => ("base64", base64_encode(&err.into_bytes())),
                         }
                     }
                 }
@@ -985,7 +926,7 @@ mod tests {
 
         // Binary base64 round-trip.
         let bytes = [0u8, 1, 2, 255, 128, 64];
-        let b64 = computer_use::base64_encode(&bytes);
+        let b64 = base64_encode(&bytes);
         call_tool(
             "fs_write_file",
             &json!({"root": grant, "path": "bin.dat", "content": b64, "encoding": "base64"}),
@@ -1101,26 +1042,6 @@ mod tests {
         )
         .is_err());
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn rate_limiter_enforces_window() {
-        let mut limiter = RateLimiter::new();
-        let start = Instant::now();
-        assert!(limiter.allow(start, 2, Duration::from_secs(60)));
-        assert!(limiter.allow(start + Duration::from_secs(1), 2, Duration::from_secs(60)));
-        assert!(!limiter.allow(start + Duration::from_secs(2), 2, Duration::from_secs(60)));
-        assert!(limiter.allow(start + Duration::from_secs(61), 2, Duration::from_secs(60)));
-    }
-
-    #[test]
-    fn base64_decode_matches_known_vectors() {
-        assert_eq!(base64_decode("").unwrap(), b"");
-        assert_eq!(base64_decode("Zg==").unwrap(), b"f");
-        assert_eq!(base64_decode("Zm8=").unwrap(), b"fo");
-        assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");
-        assert_eq!(base64_decode("Zm9vYmFy").unwrap(), b"foobar");
-        assert!(base64_decode("abc").is_err());
     }
 
     /// Clears the shared rate limiter so filesystem tests that write many times

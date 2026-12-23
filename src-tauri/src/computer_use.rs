@@ -307,33 +307,11 @@ pub enum ToolOutput {
     },
 }
 
-struct RateLimiter {
-    hits: Vec<Instant>,
-}
-
-impl RateLimiter {
-    fn new() -> Self {
-        Self { hits: Vec::new() }
-    }
-
-    fn allow(&mut self, now: Instant, max: usize, window: Duration) -> bool {
-        self.hits.retain(|at| {
-            now.checked_duration_since(*at)
-                .is_some_and(|elapsed| elapsed < window)
-        });
-        if self.hits.len() >= max {
-            return false;
-        }
-        self.hits.push(now);
-        true
-    }
-}
-
-static COMP_RATE: Mutex<Option<RateLimiter>> = Mutex::new(None);
+static COMP_RATE: Mutex<Option<crate::util::RateLimiter>> = Mutex::new(None);
 
 fn check_rate_limit() -> Result<(), String> {
     let mut slot = COMP_RATE.lock().expect("computer use rate limiter lock");
-    let limiter = slot.get_or_insert_with(RateLimiter::new);
+    let limiter = slot.get_or_insert_with(crate::util::RateLimiter::new);
     if limiter.allow(Instant::now(), RATE_LIMIT_MAX, RATE_LIMIT_WINDOW) {
         Ok(())
     } else {
@@ -775,7 +753,7 @@ pub fn call_tool_with_auth(
         }
         "computer_screenshot" => match backend_capture_png() {
             Ok((png, factor)) => {
-                let encoded = base64_encode(&png);
+                let encoded = crate::util::base64_encode(&png);
                 audit::record(
                     "computer_use",
                     "computer_screenshot",
@@ -1261,30 +1239,6 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
-}
-
-/// Pure-Rust RFC 4648 Base64 encoder.
-pub fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(b2 & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1823,12 +1777,6 @@ mod tests {
         assert_eq!(u32::from_be_bytes([png[16], png[17], png[18], png[19]]), 1);
         assert_eq!(u32::from_be_bytes([png[20], png[21], png[22], png[23]]), 1);
         assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
-
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
     }
 
     // Screenshot cap: a 3x2 image halved keeps the top-left pixel of each 2x2 block.

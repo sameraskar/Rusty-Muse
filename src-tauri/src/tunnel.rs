@@ -31,11 +31,11 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::mcp_server::MCP_PROTOCOL_VERSION;
 use crate::state::AppCore;
 use crate::{audit, mcp_server, options};
 
 pub const PINNED_VERSION: &str = "2026.12.2";
-const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -473,6 +473,7 @@ pub fn binary_path(app: &AppHandle) -> PathBuf {
     tunnel_dir(app).join(ARTIFACT.filename)
 }
 
+/// Cheap size-only check for the Options snapshot; never trust it to start the binary.
 pub fn binary_is_installed(app: &AppHandle) -> bool {
     let path = binary_path(app);
     fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == ARTIFACT.size)
@@ -624,7 +625,7 @@ pub fn start_if_ready(app: &AppHandle) {
         return;
     }
     let config = app.state::<AppCore>().config_snapshot();
-    if !config.tunnel_enabled || !binary_is_installed(app) {
+    if !config.tunnel_enabled || !binary_is_installed_verified(&binary_path(app)) {
         return;
     }
     let _ = enable(app);
@@ -749,6 +750,7 @@ fn run_worker(
     start_and_monitor(app, gen, bin, port, token)
 }
 
+/// Size plus pinned SHA-256 check; required before anything starts the binary.
 fn binary_is_installed_verified(bin: &Path) -> bool {
     let Ok(meta) = fs::metadata(bin) else {
         return false;

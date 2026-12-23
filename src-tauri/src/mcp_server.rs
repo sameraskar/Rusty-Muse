@@ -34,7 +34,7 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_KEEPALIVE_REQUESTS: usize = 64;
 const MAX_CONCURRENT_CONNS: usize = 16;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
-const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const ALLOW_METHODS_ALL: &str = "POST, GET, HEAD, OPTIONS";
 const ALLOW_METHODS_NO_GET: &str = "POST, HEAD, OPTIONS";
 

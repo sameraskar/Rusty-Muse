@@ -162,7 +162,6 @@ pub fn is_forward_semver(current: &str, candidate: &str) -> bool {
 
 /// Switches the update channel and clears any dismissed version from the
 /// previous channel so eligible updates on the new channel are offered.
-#[allow(dead_code)]
 pub fn switch_channel(app: &AppHandle, channel: UpdateChannel) {
     windowing::change_config(app, |config| {
         if config.update_channel != Some(channel) {

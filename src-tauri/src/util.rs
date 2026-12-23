@@ -1,11 +1,6 @@
-//! Shared helpers for the beta.5 fixes: safe text truncation, atomic file
-//! writes, one rate limiter and one Base64 pair. Later tasks implement the
-//! bodies test-first and move the duplicated copies in `computer_use`,
-//! `file_bridge` and `config` here.
-
-// Nothing calls these helpers yet. This allow is removed in task 13.2 once
-// every helper has a caller.
-#![allow(dead_code)]
+//! Shared helpers: safe text truncation, atomic file writes, one rate limiter
+//! and one Base64 pair, used by `computer_use`, `file_bridge`, `config` and
+//! `tunnel`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -96,27 +91,117 @@ impl RateLimiter {
     /// and returns true if fewer than `max` events remain. Returns false
     /// without recording when the limit is reached. A `now` earlier than a
     /// recorded event (clock went backwards) drops that event.
-    pub fn allow(&mut self, _now: Instant, _max: usize, _window: Duration) -> bool {
-        todo!("implemented in task 13.1")
+    pub fn allow(&mut self, now: Instant, max: usize, window: Duration) -> bool {
+        self.hits.retain(|at| {
+            now.checked_duration_since(*at)
+                .is_some_and(|elapsed| elapsed < window)
+        });
+        if self.hits.len() >= max {
+            return false;
+        }
+        self.hits.push(now);
+        true
     }
 }
 
 /// RFC 4648 Base64 encoder, standard alphabet with `=` padding.
-pub fn base64_encode(_input: &[u8]) -> String {
-    todo!("implemented in task 13.1")
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 /// RFC 4648 Base64 decoder, standard alphabet with `=` padding. ASCII
 /// whitespace is ignored; an empty input decodes to no bytes. Any other
 /// character, a length that is not a multiple of 4 after removing whitespace,
-/// or misplaced padding returns an error message.
-pub fn base64_decode(_input: &str) -> Result<Vec<u8>, String> {
-    todo!("implemented in task 13.1")
+/// or a group padded in its third position but not its fourth returns an
+/// error message.
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if clean.len() % 4 != 0 {
+        return Err("invalid base64 length".to_string());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("invalid base64 character".to_string()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return Err("invalid base64 padding".to_string());
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limiter_enforces_window() {
+        let mut limiter = RateLimiter::new();
+        let start = Instant::now();
+        assert!(limiter.allow(start, 2, Duration::from_secs(60)));
+        assert!(limiter.allow(start + Duration::from_secs(1), 2, Duration::from_secs(60)));
+        assert!(!limiter.allow(start + Duration::from_secs(2), 2, Duration::from_secs(60)));
+        assert!(limiter.allow(start + Duration::from_secs(61), 2, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn base64_encode_matches_known_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn base64_decode_matches_known_vectors() {
+        assert_eq!(base64_decode("").unwrap(), b"");
+        assert_eq!(base64_decode("Zg==").unwrap(), b"f");
+        assert_eq!(base64_decode("Zm8=").unwrap(), b"fo");
+        assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");
+        assert_eq!(base64_decode("Zm9vYmFy").unwrap(), b"foobar");
+        assert!(base64_decode("abc").is_err());
+    }
 
     #[test]
     fn truncate_chars_cuts_on_characters_not_bytes() {
