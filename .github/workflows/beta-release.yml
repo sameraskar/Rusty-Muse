@@ -26,12 +26,12 @@ jobs:
       version: ${{ steps.guard.outputs.version }}
     steps:
       - name: Checkout the beta tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -96,18 +96,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout the beta tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.tag }}
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Cache Rust build
@@ -284,7 +285,7 @@ jobs:
           cp "$sig" "dist/Rusty-Muse-${VERSION}-Linux-x64.AppImage.sig"
 
       - name: Upload build assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: beta-assets-${{ matrix.platform }}
           path: dist/*
@@ -298,12 +299,12 @@ jobs:
       contents: write
     steps:
       - name: Checkout the beta tag for reviewed release notes
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.tag }}
 
       - name: Download build assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: beta-assets-*
           path: dist
@@ -370,7 +371,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish GitHub prerelease
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.validate.outputs.tag }}
           name: Rusty Muse ${{ needs.validate.outputs.version }}
@@ -388,7 +389,7 @@ jobs:
           fail_on_unmatched_files: true
 
       - name: Update rolling beta-channel manifest prerelease
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: beta-channel
           name: Rusty Muse Beta Channel Manifest

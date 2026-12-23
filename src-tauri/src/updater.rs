@@ -890,6 +890,59 @@ mod tests {
     }
 
     #[test]
+    fn stable_and_beta_download_urls_pass_the_safety_check() {
+        // Stable keeps the bundler names, beta renames its assets; latest.json
+        // and beta-latest.json both point at one of these shapes.
+        let cases = [
+            (
+                "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/Muse_1.2.0_x64-setup.exe",
+                "windows",
+                true,
+            ),
+            (
+                "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/Muse_1.2.0_amd64.AppImage",
+                "linux",
+                true,
+            ),
+            (
+                "https://github.com/sameraskar/Rusty-Muse/releases/download/v1.2.0/Muse_1.2.0_x64-setup.exe",
+                "windows",
+                true,
+            ),
+            (
+                "https://github.com/sameraskar/Rusty-Muse/releases/download/v1.2.0-beta.5/Rusty-Muse-1.2.0-beta.5-Windows-x64-setup.exe",
+                "windows",
+                true,
+            ),
+            (
+                "https://github.com/sameraskar/Rusty-Muse/releases/download/v1.2.0-beta.5/Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage",
+                "linux",
+                true,
+            ),
+            // A deb cannot replace itself, so it is never an update target.
+            (
+                "https://github.com/sameraskar/Rusty-Muse/releases/download/v1.2.0/Muse_1.2.0_amd64.deb",
+                "linux",
+                false,
+            ),
+            (
+                "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/Muse_1.2.0_x64-setup.exe",
+                "linux",
+                false,
+            ),
+            (
+                "https://github.com/sameraskar/rusty-muse/releases/download/v1.2.0/Muse_1.2.0_amd64.AppImage",
+                "windows",
+                false,
+            ),
+        ];
+        for (raw, os, expected) in cases {
+            let url = Url::parse(raw).unwrap();
+            assert_eq!(is_valid_download_url(&url, os), expected, "{os}: {raw}");
+        }
+    }
+
+    #[test]
     fn linux_update_mode_only_auto_installs_appimage() {
         assert_eq!(
             linux_update_mode(true),
