@@ -24,6 +24,8 @@ mod report;
 #[cfg(windows)]
 mod screenshot;
 mod state;
+#[cfg(test)]
+mod test_support;
 mod tray;
 mod tunnel;
 mod update_ui;
