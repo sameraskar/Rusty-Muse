@@ -180,7 +180,7 @@ pub(crate) fn part_file_name(gen: u64) -> String {
 }
 
 /// True when a worker of the current generation owns the tunnel.
-fn current_worker_active() -> bool {
+pub(crate) fn current_worker_active() -> bool {
     let active = ACTIVE_GEN.load(Ordering::SeqCst);
     active != 0 && active == GENERATION.load(Ordering::SeqCst)
 }

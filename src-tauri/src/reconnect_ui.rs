@@ -19,6 +19,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::config::Config;
 use crate::state::AppCore;
 use crate::{mcp_server, windowing};
 
@@ -114,6 +115,18 @@ pub fn is_ready_phase(phase: &str) -> bool {
     phase == "ready" || phase == "ready_dns_warning"
 }
 
+/// The config change made when the popup is prepared: takes the marker and
+/// returns it.
+pub fn prepare_config(cfg: &mut Config) -> Option<String> {
+    cfg.tunnel_reconnect_pending.take()
+}
+
+/// The `tunnel_enabled` value saved when the popup closes.
+pub fn finish_tunnel_enabled(started: bool, worker_active: bool) -> bool {
+    let _ = worker_active;
+    started
+}
+
 /// Reads the reconnect marker and, when one is saved, holds the tunnel and
 /// clears the marker at once. Runs before the bridge starts, so
 /// `tunnel::start_if_ready` already sees the hold.
@@ -126,7 +139,7 @@ pub fn prepare_hold(app: &AppHandle) -> Option<String> {
     crate::tunnel::set_reconnect_hold(true);
     STARTED.store(false, Ordering::SeqCst);
     windowing::change_config(app, |config| {
-        config.tunnel_reconnect_pending = None;
+        prepare_config(config);
     });
     log::info!("update to {version} stopped the tunnel, showing the reconnect popup");
     Some(version)
@@ -146,12 +159,11 @@ pub fn show_on_startup(app: &AppHandle) {
 fn finish(app: &AppHandle, answer: ReconnectAnswer) {
     crate::tunnel::set_reconnect_hold(false);
     let started = STARTED.load(Ordering::SeqCst);
+    let worker_active = crate::tunnel::current_worker_active();
     windowing::change_config(app, |config| {
         let marker = config.tunnel_reconnect_pending.take();
         config.tunnel_reconnect_pending = marker_after(answer, marker);
-        if !started {
-            config.tunnel_enabled = false;
-        }
+        config.tunnel_enabled = finish_tunnel_enabled(started, worker_active);
     });
 }
 
@@ -322,6 +334,55 @@ mod tests {
                 None => assert_eq!(decision, StartupAction::Normal),
             }
             assert_eq!(marker_after(answer, marker), None);
+        });
+    }
+
+    #[test]
+    fn preparing_the_popup_clears_the_marker_and_turns_the_tunnel_off() {
+        // N-02: a crash while the popup is open must not start the tunnel at
+        // the next launch, so the setting is off from the moment it shows.
+        // **Validates: Requirements 3.1, 3.5**
+        let mut config = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.6".to_string()),
+            ..Config::default()
+        };
+        let marker = prepare_config(&mut config);
+        assert_eq!(marker.as_deref(), Some("1.2.0-beta.6"));
+        assert_eq!(config.tunnel_reconnect_pending, None);
+        assert!(!config.tunnel_enabled);
+    }
+
+    #[test]
+    fn the_reconnect_close_decision_matches_the_running_tunnel() {
+        // Feature: beta6-reaudit-fixes, Property 1: The reconnect close decision matches the running tunnel
+        // **Validates: Requirements 3.1, 3.3, 3.4, 3.5**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        let versions = ["1.2.0-beta.6", "1.2.0", "2.0.0-rc.1"];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let started = rng.coin();
+            let worker_active = rng.coin();
+            rng.note("started", &started);
+            rng.note("worker_active", &worker_active);
+            let enabled = finish_tunnel_enabled(started, worker_active);
+            assert_eq!(enabled, worker_active);
+
+            let marker = if rng.coin() {
+                Some(rng.pick(&versions).to_string())
+            } else {
+                None
+            };
+            let tunnel_enabled = rng.coin();
+            rng.note("marker", &marker);
+            rng.note("tunnel_enabled", &tunnel_enabled);
+            let mut config = Config {
+                tunnel_enabled,
+                tunnel_reconnect_pending: marker.clone(),
+                ..Config::default()
+            };
+            assert_eq!(prepare_config(&mut config), marker);
+            assert_eq!(config.tunnel_reconnect_pending, None);
+            assert!(!config.tunnel_enabled);
         });
     }
 
