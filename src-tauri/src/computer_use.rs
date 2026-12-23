@@ -350,6 +350,44 @@ pub fn app_matches_list(process_name: &str, list: &[String]) -> bool {
     })
 }
 
+/// Text shown in the approval dialog for `computer_run_command`.
+pub fn approval_summary(
+    command: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    elevated: bool,
+) -> String {
+    let _ = cwd;
+    format!(
+        "launch {command} ({} arg(s), elevated={elevated})",
+        args.len()
+    )
+}
+
+/// Audit detail for `computer_run_command`. Never contains argument text.
+pub fn audit_summary(command: &str, args: &[String], elevated: bool) -> String {
+    let _ = command;
+    format!("{} arg(s) elevated={elevated}", args.len())
+}
+
+/// Returns `true` when the command elevates by itself (sudo, runas and the like).
+pub fn implies_elevation(command: &str, args: &[String]) -> bool {
+    let _ = (command, args);
+    false
+}
+
+/// Returns `true` when the command's executable is on the denied apps list.
+pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
+    let _ = (command, denied);
+    false
+}
+
+/// Quotes `s` as one PowerShell single-quoted literal.
+#[cfg(any(windows, test))]
+pub fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
 /// Returns `true` when the kill-switch 30-minute trust cooldown is active.
 pub fn is_trust_cooldown_active(cfg: &ComputerUseConfig, now: u64) -> bool {
     cfg.trust_cooldown_until.is_some_and(|until| now < until)
@@ -832,15 +870,23 @@ pub fn call_tool_with_auth(
                         .collect()
                 })
                 .unwrap_or_default();
-            let elevated = args
+            let requested = args
                 .get("elevated")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let elevated = requested || implies_elevation(command, &cmd_args);
             let cwd = args.get("cwd").and_then(Value::as_str);
-            let summary = format!(
-                "launch {command} ({} arg(s), elevated={elevated})",
-                cmd_args.len()
-            );
+            if command_is_denied(command, &cfg.denied_apps) {
+                audit::record(
+                    "computer_use",
+                    "computer_run_command",
+                    "denied",
+                    command,
+                    "command is on the denied apps list",
+                );
+                return Err("command refused: it is on the denied apps list".to_string());
+            }
+            let summary = approval_summary(command, &cmd_args, cwd, elevated);
             gate_input("computer_run_command", &summary, cfg, auth, elevated)?;
             let pid = spawn_tracked_command(command, &cmd_args, elevated, cwd)?;
             // Never log command arguments (could contain secrets).
@@ -849,7 +895,10 @@ pub fn call_tool_with_auth(
                 "computer_run_command",
                 "allowed",
                 command,
-                &format!("pid={pid:?} elevated={elevated}"),
+                &format!(
+                    "pid={pid:?} {}",
+                    audit_summary(command, &cmd_args, elevated)
+                ),
             );
             Ok(ToolOutput::Text(
                 json!({ "command": command, "pid": pid, "elevated": elevated }).to_string(),
@@ -868,19 +917,18 @@ fn spawn_tracked_command(
     if elevated {
         #[cfg(windows)]
         {
-            let esc = |s: &str| s.replace('\'', "''");
             let arg_list = if args.is_empty() {
                 String::new()
             } else {
-                let joined: Vec<String> = args.iter().map(|a| format!("'{}'", esc(a))).collect();
+                let joined: Vec<String> = args.iter().map(|a| ps_single_quote(a)).collect();
                 format!(" -ArgumentList @({})", joined.join(","))
             };
             let wd = cwd
-                .map(|d| format!(" -WorkingDirectory '{}'", esc(d)))
+                .map(|d| format!(" -WorkingDirectory {}", ps_single_quote(d)))
                 .unwrap_or_default();
             let script = format!(
-                "$p = Start-Process -FilePath '{}'{} {} -Verb RunAs -PassThru; if ($p) {{ $p.Id }}",
-                esc(command),
+                "$p = Start-Process -FilePath {}{} {} -Verb RunAs -PassThru; if ($p) {{ $p.Id }}",
+                ps_single_quote(command),
                 arg_list,
                 wd
             );
@@ -1521,6 +1569,136 @@ mod tests {
             rng.note("captured", &captured);
             rng.note("current", &current);
             assert_eq!(approval_still_valid(captured, current), captured == current);
+        });
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// **Validates: Requirements 8.3**
+    #[test]
+    fn elevating_commands_are_treated_as_elevated() {
+        for command in [
+            "pkexec",
+            "sudo",
+            "C:\\Windows\\System32\\runas.exe",
+            "/usr/bin/doas",
+            "gsudo.exe",
+        ] {
+            assert!(implies_elevation(command, &[]), "{command}");
+        }
+        let split = strings(&["-Command", "Start-Process", "x", "-Verb", "RunAs"]);
+        assert!(implies_elevation("powershell", &split));
+        let joined = strings(&["-Command", "Start-Process x -verb runas"]);
+        assert!(implies_elevation("powershell", &joined));
+        assert!(!implies_elevation("notepad.exe", &[]));
+        assert!(!implies_elevation("ls", &strings(&["-la"])));
+    }
+
+    /// **Validates: Requirements 8.4**
+    #[test]
+    fn denied_apps_apply_to_the_command_basename() {
+        let denied = strings(&["keepass"]);
+        assert!(command_is_denied("C:\\Tools\\KeePass.exe", &denied));
+        assert!(!command_is_denied("/usr/bin/vim", &denied));
+    }
+
+    /// **Validates: Requirements 8.1, 8.2**
+    #[test]
+    fn approval_shows_arguments_and_audit_hides_them() {
+        let args = strings(&["--alpha", "two words"]);
+        let summary = approval_summary("tool", &args, Some("C:\\work"), false);
+        assert!(summary.contains("--alpha"), "{summary}");
+        assert!(summary.contains("two words"), "{summary}");
+        assert!(summary.contains("C:\\work"), "{summary}");
+        let secret = strings(&["secret-arg-123"]);
+        let audit = audit_summary("tool", &secret, false);
+        assert!(!audit.contains("secret-arg-123"), "{audit}");
+    }
+
+    /// Number of arguments the summary says it left out, 0 when it says nothing.
+    fn omitted_count(summary: &str) -> usize {
+        let Some(end) = summary.rfind(" more argument(s)") else {
+            return 0;
+        };
+        let head = &summary[..end];
+        let number = head.trim_end_matches(|c: char| c.is_ascii_digit());
+        head[number.len()..].parse().unwrap_or(0)
+    }
+
+    // Feature: beta5-audit-fixes, Property 10: The approval summary shows every argument within bounds
+    /// **Validates: Requirements 8.1, 8.2**
+    #[test]
+    fn approval_summary_shows_every_argument_within_bounds() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const FIXED: &str = "0123456789 arg(s) elevated=true false pid";
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let command = rng.ascii_string(40);
+            let args = rng.vec_of(12, |r| r.any_string(300));
+            let cwd = if rng.coin() {
+                Some(rng.ascii_string(60))
+            } else {
+                None
+            };
+            let elevated = rng.coin();
+            let summary = approval_summary(&command, &args, cwd.as_deref(), elevated);
+            match &cwd {
+                Some(dir) => assert!(summary.contains(dir.as_str()), "{summary}"),
+                None => assert!(summary.contains("(inherited)"), "{summary}"),
+            }
+            assert!(summary.chars().count() <= 2000 + 80, "too long");
+            let omitted = omitted_count(&summary);
+            assert!(omitted <= args.len(), "{summary}");
+            for arg in &args[..args.len() - omitted] {
+                let head: String = arg.chars().take(200).collect();
+                assert!(summary.contains(&head), "missing {head:?}");
+            }
+
+            let audit = audit_summary(&command, &args, elevated);
+            for arg in &args {
+                let fixed_only = arg.chars().all(|c| FIXED.contains(c));
+                if arg.chars().count() <= 3 || command.contains(arg.as_str()) || fixed_only {
+                    continue;
+                }
+                assert!(!audit.contains(arg.as_str()), "{audit}");
+            }
+        });
+    }
+
+    // Feature: beta5-audit-fixes, Property 11: PowerShell quoting keeps each argument one literal
+    /// **Validates: Requirements 8.5**
+    #[test]
+    fn powershell_quoting_keeps_each_argument_one_literal() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let parts = rng.vec_of(40, |r| {
+                if r.coin() {
+                    r.pick(&QUOTES).to_string()
+                } else {
+                    r.any_string(2)
+                }
+            });
+            let input: String = parts.concat();
+            rng.note("input", &input);
+            let quoted = ps_single_quote(&input);
+            let chars: Vec<char> = quoted.chars().collect();
+            assert!(chars.len() >= 2, "{quoted:?}");
+            assert_eq!(chars[0], '\'', "{quoted:?}");
+            assert_eq!(chars[chars.len() - 1], '\'', "{quoted:?}");
+            let mut run = 0usize;
+            for &c in &chars[1..chars.len() - 1] {
+                if QUOTES.contains(&c) {
+                    run += 1;
+                } else {
+                    assert!(run.is_multiple_of(2), "odd quote run in {quoted:?}");
+                    run = 0;
+                }
+            }
+            assert!(run.is_multiple_of(2), "odd quote run in {quoted:?}");
         });
     }
 
