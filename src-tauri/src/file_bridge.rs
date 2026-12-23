@@ -10,8 +10,16 @@
 //! Hard boundaries that ALWAYS remain enforced:
 //! - Path traversal (`..`), UNC/device prefixes, NTFS ADS, and NUL bytes.
 //! - System, home-root, browser-profile, and Rusty Muse app/tunnel directories.
-//! - Credential/secret filenames (`.env`, `.ssh`, `.aws`, keys, keystores, etc.).
+//! - Credential/secret names (`is_denied_secret_component`, after trailing
+//!   dots and spaces are stripped): `.env`, `.env.*`, `.ssh`, `.aws`,
+//!   `.gnupg`, `.kube`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`,
+//!   `.netrc`, `.npmrc`, `.git-credentials`, `.pgpass`, `.envrc`, `.docker`,
+//!   names starting with `credentials` or `secrets`, and the key and keystore
+//!   extensions `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, `.jks`, `.keystore`
+//!   and `.ppk`.
 //! - Canonical confinement strictly inside a granted folder.
+//! - Whole-file writes go through `util::write_atomically`: an exclusively
+//!   created, randomly named temp file that never opens a planted name.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

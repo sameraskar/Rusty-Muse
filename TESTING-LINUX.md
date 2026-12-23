@@ -13,13 +13,15 @@ muse.ai or Meta.
 ## What you need
 
 - A Debian, Ubuntu or Linux Mint machine (for the `.deb`) and, if you can, a
-  second distribution such as Fedora or Arch (for the AppImage).
+  second distribution such as Fedora or Arch (for the AppImage). The builds
+  are made on Ubuntu 22.04 and need glibc 2.35 or newer (`ldd --version`
+  prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.4-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  `Rusty-Muse-1.2.0-beta.5-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
   the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.4` or newer).
+  steps below on `1.2.0-beta.5` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -34,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.4-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.5-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -45,8 +47,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -62,7 +64,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -183,6 +185,22 @@ monitor. Report `RSS` and `PSS` if you can (`smem` or
 | Kill the WebKit web process while the window is visible (`pkill -f WebKitWebProcess`) | Window rebuilds on the last chat | |
 | Hide to tray, kill the web process | Rebuilds without stealing focus; summon shows the last chat | |
 
+### 13. Owner machine tests for 1.2.0-beta.5 on Linux
+
+The Linux counterparts of the beta.5 checks in `TESTING.md`. Run the
+computer use rows on X11; on Wayland computer use is refused by design.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.5-L1 (X11 identity): add `gnome-terminal-server` (or another executable whose name is longer than 15 characters) to the computer use denylist, focus that app, and ask the AI for one click | The click is refused as a denied app: the foreground name comes from `/proc/<pid>/exe`, not the 15-byte `comm` | |
+| beta.5-L2 (own-window refusal, X11): with **Rusty Options** focused, ask the AI for a click and a `computer_screenshot` | Both are refused and audited | |
+| beta.5-L3 (parent-death signal): with the tunnel **Ready**, run `pgrep -a cloudflared`, then `kill -9` the Rusty Muse process and run `pgrep -a cloudflared` again | First run lists one `cloudflared` from the Rusty Muse `tunnel/` folder; after the `kill -9` none is left | |
+| beta.5-L4 (stale cleanup): start a `cloudflared` of your own from another folder, then start Rusty Muse | Your own `cloudflared` keeps running after Rusty Muse starts; Rusty Muse ends only a `cloudflared` whose executable is inside its own `tunnel/` folder | |
+| beta.5-L5 (AppImage update with tunnel): on the `1.2.0-beta.4` AppImage with the tunnel **Ready**, accept the update to `1.2.0-beta.5` | The tunnel stops before the download, `pgrep -a cloudflared` finds nothing after the restart, the **Tunnel reconnect needed** popup shows once, and **Start tunnel now** shows a new Connector URL and a masked token | |
+| beta.5-L6 (`.deb` notice): on the `.deb`, run **Check for updates** with a newer beta published | The popup button reads **Download release** and opens the release page; nothing installs and the tunnel is not stopped | |
+| beta.5-L7 (config mode): run `stat -c %a ~/.config/com.samer.musewrapper/config.json` after changing any setting | Prints `600` | |
+| beta.5-L8 (download name): download a file named `Zoë.pdf` | Saved as `Zoë.pdf` in `~/Downloads`, the app keeps running | |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -199,6 +217,7 @@ monitor. Report `RSS` and `PSS` if you can (`smem` or
 | Autostart | | | |
 | Memory numbers | | | |
 | Crash rebuild, single instance | | | |
+| beta.5 checks (section 13) | | | |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
@@ -229,23 +248,23 @@ loaded, the switches apply even on the iGPU unless you explicitly set them to
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
 If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.4` and report each result:
+`1.2.0-beta.5` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.5-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux
@@ -291,8 +310,9 @@ If the window is still blank or hangs, please try the runs below on
   enabled in **Rusty Options**, downloads pinned `cloudflared 2026.12.2`
   (~39 MB), verifies SHA-256, and retries health checks for up to 96 seconds
   with DoH fallback, keeping the tunnel alive as **Ready (local DNS warning)**
-  if local DNS lags.
-- **Redesigned update popup & Trusted chat**: on `1.2.0-beta.4`, verify the
+  if local DNS lags. While enabled it starts again at every launch, and the
+  Connector URL and bearer token change on every tunnel or app restart.
+- **Redesigned update popup & Trusted chat**: since `1.2.0-beta.4`, verify the
   redesigned Update Available / Release Notes popup (`15.5px` body, `21px`
   title, light/dark themes, scroll-only notes), kill switch confirmation
   dialog + 30-minute trust cooldown, and allowed-maximum bridge defaults.

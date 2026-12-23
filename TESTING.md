@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.4` (`Rusty-Muse-1.2.0-beta.4-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.5` (`Rusty-Muse-1.2.0-beta.5-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -114,6 +114,23 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.5
+
+These cover the beta.5 fixes a unit test cannot prove. Run them on
+`Rusty-Muse-1.2.0-beta.5-Windows-x64-setup.exe` and write pass or fail next to
+the check. The beta.4 rows below that are still open stay part of the gate.
+
+| Check | How | Expected |
+| --- | --- | --- |
+| beta.5-A (update with tunnel running) | On `1.2.0-beta.4`, enable a bridge and **Enable tunnel** until **Ready**, then accept the update to `1.2.0-beta.5` with **Install now**. While the installer runs, and again after the new version has started, run `Get-Process cloudflared` in PowerShell | Before the installer starts, the tunnel and MCP server stop. While the installer runs, `Get-Process cloudflared` finds nothing. After the new version starts it still finds nothing, because the tunnel is held until the reconnect popup is answered |
+| beta.5-B (reconnect popup) | After beta.5-A, look at the first start of the new version. Press **Start tunnel now**. Repeat beta.5-A once more and press **Later** instead, then quit and start again | The **Tunnel reconnect needed** popup appears once and says the Connector URL and bearer token have changed. **Start tunnel now** shows progress, then a new Connector URL and a masked token with **Show** and **Copy**, and `Get-Process cloudflared` finds exactly one process. **Later** leaves the tunnel off and the tunnel switch in **Rusty Options** off. The next start shows no popup |
+| beta.5-C (own-window refusal) | Computer use at `trusted_chat`, elevated policy `Ask`. Ask the AI for an elevated `computer_run_command`, and while the approval dialog is open have it click the **Allow** coordinates. Then open **Rusty Options** and ask for a click inside it and a `computer_screenshot` | The click on the approval dialog is refused and audited, the dialog stays open for you. The click inside Rusty Options is refused and audited. The screenshot is refused with an error saying a Rusty Muse settings, update or approval window is open |
+| beta.5-D (masked tokens) | Open **Rusty Options** with the bridge on and one side-chat token. Press **Show** on the bearer token, wait 30 seconds; press **Show** again and click another window; press **Copy** on a masked token and paste it into Notepad | Tokens are masked by default. **Show** reveals the value, which masks again after 30 seconds or as soon as the window loses focus. **Copy** pastes the full token while the field stays masked |
+| beta.5-E (approval timeout) | Computer use at `ask_every_action`, ask for one mouse click and leave the approval dialog alone for two minutes | After 120 seconds the dialog closes by itself, the action is denied, and the audit log has the denial |
+| beta.5-F (kill switch with an elevated AI process) | Start Notepad yourself. Ask the AI to run one ordinary command (for example `ping -t 127.0.0.1`) and one elevated command, confirming the UAC prompt. Trigger the kill switch and confirm | The ordinary AI process tree ends. If the elevated one survives, the notification says how many elevated processes may still run, and the audit line says the same. Your own Notepad stays open |
+| beta.5-G (side-chat token after lowering the level) | At `trusted_chat`, create a side-chat token and make one call with it (no prompt). Set the level to `ask_every_action` and repeat the call with the same token | The repeated call is rejected as unauthorized, because lowering the level revoked the token; it never runs without a prompt. **Rusty Options** shows no side-chat tokens any more, and the audit log has one line with the number revoked |
+| beta.5-H (non-ASCII download name) | Download a file named `Zoë.pdf` from muse.ai (a chat attachment you uploaded with that name) | The file saves as `Zoë.pdf` in Downloads, Rusty Muse keeps running, and the draft in the chat is still there |
+
 ## Owner machine tests for 1.2.0-beta.4
 
 | Check | How | Expected |
@@ -141,7 +158,7 @@ the audit items they close.
 | beta.2-A (Rusty Options) | Right click the tray, click **Rusty Options** (above **Quit Rusty Muse**) | Opens isolated local settings window; toggling **Enable destroy**, zoom or download dialog stays in sync with the tray menu; closing destroys the window |
 | beta.2-B (Update channel) | In **Rusty Options**, verify default channel is `beta`, switch to `stable` and back to `beta`, run **Check for updates** | Beta checks `beta-latest.json`; stable checks `latest.json`; no downgrade offered from `1.2.0-beta.2` to `1.1.6` |
 | beta.2-C (Zero listeners by default) | With file access `off` and computer use `off`, run `netstat -ano` (or `Get-NetTCPConnection -LocalPort 38451`) | Nothing listening on port `38451` |
-| beta.2-D (File access & default Deny) | Enable `read_write_ask`, pick a non-system test folder, confirm token appears in Options, issue an MCP `fs_read_file` and `fs_write_file` | Read succeeds inside granted folder; `..` traversal and dotfiles are denied; write raises native dialog with **Deny** as default button; audit log records action without file contents |
+| beta.2-D (File access & default Deny) (superseded in beta.4/beta.5: dotfiles are shown and writes default to `Allow`, see beta.4-B) | Enable `read_write_ask`, pick a non-system test folder, confirm token appears in Options, issue an MCP `fs_read_file` and `fs_write_file` | Read succeeds inside granted folder; `..` traversal and dotfiles are denied; write raises native dialog with **Deny** as default button; audit log records action without file contents |
 | beta.2-E (Computer use & kill switch) | Enable `observe_only` or `ask_every_action`, test `computer_screenshot` and an action, then press `Ctrl+Alt+Shift+K` (or tray/Options kill switch) | Screenshot returns PNG; elevated window is refused; input asks with default **Deny**; kill switch stops the MCP listener immediately and sets both levels back to `off` |
 | beta.2-F (Main isolation) | Verify main `muse.ai` page has no access to Options commands | `window.__TAURI__` is not exposed; main capability remains `permissions: []` |
 
@@ -163,7 +180,7 @@ the audit items they close.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.4-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.5-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
@@ -342,23 +359,30 @@ result.
 
 Uninstall from **Settings**, **Apps**, **Installed apps**. The uninstaller asks
 whether to delete the application data; leave it unticked. Reinstall
-`Muse_1.1.4_x64-setup.exe` and start it: still signed in, window position and
+the installer from Before you start and start it: still signed in, window position and
 tray settings unchanged.
 
 ### 18. Automatic update prompt
 
 With a newer release published, quit and start Rusty Muse and wait half a minute (the
-first check waits 15 seconds). A native dialog appears with **Update now**,
-**Later** and **View release notes**.
+first check waits 15 seconds). The update popup opens with the current and new
+version, the channel, the release notes and the buttons **Install now**,
+**Later** and **Open on GitHub**. (Stable `1.1.x` showed a native
+dialog with **Update now**, **Later** and **View release notes**; on the
+`1.2.0` betas that dialog is only the fallback when the popup window cannot be
+created.)
 
-- Press **View release notes**: the browser opens the release page and Rusty Muse stays
-  on the current version.
-- Press **Later**: the dialog closes, `dismissed_version` in the config file now
+- **Later** has the keyboard focus when the popup opens; pressing Escape
+  answers Later.
+- Press **Open on GitHub**: the browser opens the release page and Rusty Muse
+  stays on the current version.
+- Press **Later**: the popup closes, `dismissed_version` in the config file now
   holds the newer version, and restarting Rusty Muse does not prompt again on its own.
-- Right click the tray and press **Check for updates**: the same dialog appears
+- Right click the tray and press **Check for updates**: the same popup appears
   even though the automatic prompt was dismissed.
-- Press **Update now**: the signed installer downloads and runs in passive mode,
-  Rusty Muse restarts on the new version.
+- Press **Install now**: the bridge and tunnel stop, the signed installer
+  downloads and runs in passive mode, and Rusty Muse restarts on the new
+  version.
 
 To test the failure path, disconnect the network and press **Check for updates**:
 a native dialog says **Could not check for updates** with a plain reason and offers

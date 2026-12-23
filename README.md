@@ -11,9 +11,18 @@ separate, independent project with its own focus:
 - **Privacy focused.** No telemetry, no analytics, no accounts. You sign in on
   muse.ai itself, inside the window, and the app never sees the password. The
   WebView2 profile in your AppData holds the session cookie, as a browser
-  profile would. The only network call Rusty Muse makes on its own is the update
-  check against this project's GitHub releases, once at startup and then at most
-  once every 24 hours; a failed check waits six hours before trying again.
+  profile would. Rusty Muse makes these network requests on its own, and no
+  others:
+  - The update check against this project's GitHub releases (`latest.json` on
+    the `stable` channel, `beta-latest.json` on the `beta` channel), once shortly
+    after startup and then at most once every 24 hours; a failed check waits six
+    hours before trying again.
+  - Only while the optional built-in tunnel is enabled: the one-time download of
+    the pinned `cloudflared` binary from github.com, a DNS-over-HTTPS query to
+    `1.1.1.1` when the local resolver does not know the new tunnel name yet, the
+    health check to the tunnel's own `trycloudflare.com` URL, and `cloudflared`
+    itself, which connects to Cloudflare. An enabled tunnel starts again at
+    every launch.
 - **Rust based.** Built with Rust, Tauri v2 and the WebView2 runtime that
   Windows already ships, so there is no bundled Chromium.
 - **Light.** The installer is about 2.7 MB. With **Enable destroy** ticked, the
@@ -77,22 +86,59 @@ local MCP bridges, both **off by default**:
 - **Computer use** (`off`, `observe_only`, `ask_every_action`,
   `trusted_allowlist`, `trusted_chat`): screenshot, mouse, keyboard and
   `computer_run_command` tools. **Trusted chat** supports `30m`, `2h` or
-  `forever` expiry (until revoke, disable or kill switch), separate capability
-  tokens for side chats, a user-managed app denylist (empty by default; no
-  invented automatic denylist), and **Elevated policy** (`Ask` default,
-  `Always allow`, `Always refuse`). On X11, text typing supports printable
-  ASCII punctuation and non-ASCII Unicode via `Ctrl+Shift+U` hex input; Wayland
-  returns explicit restriction errors.
+  `forever` expiry (until revoke, kill switch, or the level leaving Trusted
+  chat), separate capability tokens for side chats, a user-managed app denylist
+  (empty by default; no invented automatic denylist), and **Elevated policy**
+  (`Ask` default, `Always allow`, `Always refuse`). On X11, text typing
+  supports printable ASCII punctuation and non-ASCII Unicode via
+  `Ctrl+Shift+U` hex input; Wayland returns explicit restriction errors.
+
+**Trusted chat capability tokens.** A side-chat token skips approval only
+while the computer use level is `trusted_chat`. At any other level a request
+made with it is treated like any other request and asks again. Changing the
+level away from `trusted_chat` deletes every side-chat token and writes one
+audit line with the number revoked. A side-chat token also authorizes the file
+access tools, the same as the main bearer token.
+
+**Approvals.** An approval dialog left unanswered for 120 seconds closes
+itself as Deny and is audited. The `computer_run_command` approval shows the
+command, every argument (each cut at 200 characters, 2000 in total) and the
+working directory; the audit log keeps the arguments out. A command whose
+name is `pkexec`, `sudo`, `su`, `doas`, `runas` or `gsudo`, or whose
+arguments ask for `-Verb RunAs`, is treated as elevated whatever the
+`elevated` argument says, and a command whose name is in the denylist is
+refused.
+
+**Rusty Muse's own windows.** Mouse, keyboard and typing actions aimed at a
+window of Rusty Muse itself are refused and audited at every level, and every
+such action is refused while an approval dialog or the kill switch
+confirmation is open. `computer_screenshot` is refused while Rusty Options,
+the update popup, the reconnect popup, an approval dialog or the kill switch
+confirmation is open. Rusty Options shows the bearer token and side-chat
+tokens masked: **Show** reveals one for 30 seconds or until the window loses
+focus, and **Copy** works without revealing it. Screenshots larger than 8 MB
+of PNG data are downscaled and the result says by which factor.
 
 Zero TCP listeners bind until you explicitly turn a bridge on (and, for file
 access, grant a folder). Triggering the **Kill switch** from the tray menu,
-**Rusty Options**, or `Ctrl+Alt+Shift+K` (registered only while active) asks
-for confirmation listing exact effects: stops bridge, tunnel and trusted
-sessions, kills only AI-started process trees (leaving user processes and the
-PC untouched), and enforces a 30-minute trust cooldown. Pressing
-`Ctrl+Alt+Shift+K` a second time while the confirmation dialog is open bypasses
-confirmation immediately. Actions are recorded to an append-only audit log
-without file contents, typed text or screenshot bytes.
+**Rusty Options**, or `Ctrl+Alt+Shift+K` (registered only while the bridge
+runs) asks for confirmation listing its exact effects:
+
+- Stops the MCP bridge and the tunnel.
+- Revokes Trusted chat tokens and sets file access and computer use to Off.
+- Terminates the processes Rusty Muse started for the AI, and their child
+  processes, that are still running.
+- Processes it started with administrator or root rights may survive; the
+  notification afterwards says how many.
+- Never touches other processes: a process is signalled only while Rusty Muse
+  holds its handle or its recorded start time still matches.
+- Cancels any approval that is still open: an **Allow** given after the kill
+  switch is refused and audited.
+- Starts a 30-minute cooldown before Trusted chat can be used again.
+
+Pressing `Ctrl+Alt+Shift+K` a second time while the confirmation dialog is
+open bypasses confirmation immediately. Actions are recorded to an append-only
+audit log without file contents, typed text or screenshot bytes.
 
 The server listens on localhost only (`POST http://127.0.0.1:<port>/mcp`,
 default port `38451`) with loopback `Host` checks (accepting tunnel `Host`
@@ -104,9 +150,19 @@ Tunnel** in **Rusty Options**, which downloads pinned official `cloudflared
 2026.12.2` only on first enable (about 53 MB on Windows, 39 MB on Linux),
 verifies its SHA-256 checksum, retries health checks for up to 96 seconds with
 DNS-over-HTTPS fallback (keeping the tunnel alive with a **Ready (local DNS
-warning)** state if local DNS lags), and stops on kill switch or quit. No
-Cloudflare account is needed, and quick-tunnel URLs change on every restart.
-Rusty Muse ships no project relay.
+warning)** state if local DNS lags), and stops on kill switch, bridge disable,
+quit, or before an update installs. No Cloudflare account is needed. Rusty
+Muse ships no project relay.
+
+While the tunnel setting is on, the tunnel starts again at every launch of
+Rusty Muse (Windows sign-in start included) as soon as the bridge runs, and
+**Rusty Options** says so next to the switch. The Connector URL and the
+bearer token both change on every tunnel restart and every app restart, so
+muse.ai needs the new pair each time. `cloudflared` is tied to Rusty Muse's
+lifetime: on Windows it runs in a job object that ends it when Rusty Muse
+exits for any reason, and on Linux it gets a parent-death signal. At startup
+Rusty Muse also ends any `cloudflared` left running from its own `tunnel/`
+folder by an earlier run, and leaves every other `cloudflared` alone.
 
 ### Active development
 
@@ -114,6 +170,22 @@ Development resumed on the `beta` branch in December 2026 for Linux support,
 audit fixes and beta release tooling. Stable Windows releases stay on `main`
 (`1.1.6`) until beta hardware checks pass. Bug reports and test results are
 welcome on GitHub Issues.
+
+### Release path and rollback
+
+- Version path: `1.2.0-beta.5`, then further `1.2.0-beta.N` builds only if
+  testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
+  `1.2.0-beta.N`, so the forward-only update check accepts it.
+- The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
+  Linux (`.deb` and AppImage), and its `latest.json` has both a
+  `windows-x86_64` and a `linux-x86_64` entry. The same release workflow also
+  replaces `beta-latest.json` on the `beta-channel` prerelease with the stable
+  manifest, so beta users are offered `1.2.0`.
+- Rollback: the updater never downgrades. A bad stable release is fixed
+  forward with `1.2.1`. To withdraw a bad stable release, mark its GitHub
+  release as a prerelease so `releases/latest` falls back to the previous
+  stable; copies already installed stay on the withdrawn version until the fix
+  ships.
 
 ### Names kept for installed copies
 
@@ -169,6 +241,9 @@ section describes Linux beta behavior and the shared beta release downloads.
   `./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
+- **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
+  2.35 or newer (Ubuntu 22.04, Debian 12, Linux Mint 21 or a newer
+  equivalent).
   Windows beta testers can download the Windows installer from the same page.
   Install it over the existing Rusty Muse copy. Do not uninstall first, so the
   sign-in profile and settings stay in place.
@@ -362,9 +437,9 @@ it yourself.
 - **Start with Windows**: when on, Rusty Muse starts in the tray at sign-in without
   creating a WebView until you summon it. Off by default.
 - **Check for updates**: a manual check, which runs even when automatic checks
-  are off. It always ends on a native dialog: a progress dialog if the answer
-  takes over a second, the version you are on when there is nothing newer, the
-  update offer, or a plain reason with **Retry** and **Close**.
+  are off. It always ends on an answer: a progress dialog if the answer takes
+  over a second, the version you are on when there is nothing newer, the
+  update popup, or a plain reason with **Retry** and **Close**.
 - **Download complete dialog**: on by default. A small native dialog names the
   finished file and offers **Open folder** and **Close**. It cannot be refused
   by Windows, so it is the report that always arrives, even when Rusty Muse sits in
@@ -396,19 +471,61 @@ Rusty Muse updates itself from its own GitHub releases. The check is done by the
 shell, never by the page: the remote muse.ai page has no Tauri API access at all,
 and the updater plugin is only reachable from the shell.
 
-When a newer version exists, a native Windows dialog offers **Update now**,
-**Later**, or **View release notes**. Update now downloads the signed installer
-and runs it in passive mode, which shows the installer progress without asking
-questions. Later records that version and stops the automatic prompt for it;
-manual checks still offer it.
+When a newer version exists, Rusty Muse opens the **update popup**: a small
+local window (`label = "update"`) showing the current and new version, the
+channel and the release notes, with three buttons:
+
+- **Install now** downloads the signed installer and runs it. On Windows it
+  runs in passive mode, which shows the installer progress without asking
+  questions; a Linux AppImage is replaced in place and restarted. On a Linux
+  `.deb` install the button reads **Download release** and opens the release
+  page instead, because a `.deb` cannot update itself.
+- **Later** records that version and stops the automatic prompt for it;
+  manual checks still offer it. Closing the popup counts as Later.
+- **Open on GitHub** opens the release page in your browser.
+
+**Later** has the focus when the popup opens, so a stray Enter never installs,
+and Escape means Later. If the popup window cannot be created, a native
+dialog asks the same question (**Update now**, **Later**, **View release
+notes**).
+
+**Channels.** `stable` reads `latest.json` from the latest GitHub release;
+`beta` reads `beta-latest.json` from the rolling `beta-channel` prerelease.
+The default comes from the installed version: a `-beta.` build tracks `beta`,
+any other build tracks `stable`. Switch channels in **Rusty Options**; a
+switch clears the version you answered Later on. Only versions newer than the
+installed one are offered, never a downgrade.
+
+**Installing stops the bridge first.** Before the download starts, Rusty Muse
+stops the tunnel, `cloudflared` and the MCP server. If the install fails,
+the bridge is put back the way the settings say. If the tunnel was running,
+Rusty Muse remembers that (`tunnel_reconnect_pending`), and the first start of
+the new version keeps the tunnel stopped and shows the **Tunnel reconnect
+needed** popup once. It explains that the tunnel stopped for the update and
+that the Connector URL and bearer token have changed, and offers:
+
+- **Start tunnel now**: starts the tunnel, shows its progress, then the new
+  Connector URL and the bearer token (masked, with **Show** and **Copy**) to
+  paste into muse.ai. After that the **Later** button reads **Close**, and
+  closing keeps the tunnel running.
+- **Open Options**: opens **Rusty Options** and leaves the tunnel off.
+- **Later** (also Escape or closing the window): leaves the tunnel off.
+
+The popup shows only once: the marker is cleared whatever you answer, and a
+start without the marker never shows it. If you did not start the tunnel from
+the popup, the tunnel setting is turned off, so it does not start silently at
+the next launch; turn it on again in **Rusty Options** when you want it.
 
 The installer signature is verified against a public key compiled into the app
 (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`), so a modified installer
 is refused. The update manifest itself is not signed: tampering with it can only
 point the app at a file signed with the project key, which may be an older
-release. The
-update endpoint is
-`https://github.com/sameraskar/rusty-muse/releases/latest/download/latest.json`.
+release. The download URL in the manifest must be an HTTPS github.com address
+under this repository's releases. The update endpoints are
+`https://github.com/sameraskar/rusty-muse/releases/latest/download/latest.json`
+(`stable`) and
+`https://github.com/sameraskar/rusty-muse/releases/download/beta-channel/beta-latest.json`
+(`beta`).
 
 ## Configuration
 
@@ -441,6 +558,33 @@ defaults instead of failing.
 | `last_update_failure` | string or null | `null` | Unix epoch seconds (as a string) of the last failed automatic check. The next automatic attempt waits six hours from it. |
 | `dismissed_version` | string or null | `null` | Version you answered Later on. Automatic checks skip that version; manual checks still offer it. |
 | `dismissed_at` | string or null | `null` | Unix epoch seconds (as a string) of that Later answer. |
+| `update_channel` | `"stable"`, `"beta"` or null | `null` | Update channel chosen in **Rusty Options**. `null` follows the installed version: a `-beta.` build tracks `beta`, any other tracks `stable`. |
+| `mcp_port` | number | `38451` | Localhost port of the MCP bridge, used only while a bridge is on. A value outside 1024 to 65535 goes back to `38451`. |
+| `file_access.level` | `"off"`, `"read_only"` or `"read_write_ask"` | `"off"` | Optional file access bridge. |
+| `file_access.allowed_folders` | list of strings | `[]` | Granted folders, added with the folder picker in **Rusty Options**. Empty entries are dropped. The bridge listens only once at least one folder is granted. |
+| `file_access.approval_default` | `"allow"` or `"ask"` | `"allow"` | Whether a write runs at once or asks first with a native dialog. |
+| `file_access.show_dotfiles` | boolean | `true` | Show generic dotfiles. Secret and credential names stay blocked either way. |
+| `file_access.follow_symlinks` | boolean | `true` | Follow symlinks and junctions whose canonical target stays inside the grant. |
+| `file_access.chunked_transfer` | boolean | `true` | Allow reads and writes at an offset, in chunks. |
+| `file_access.max_file_bytes` | number | `26214400` (25 MB) | Largest file the bridge reads or writes. Clamped to 1048576 (1 MB) to 26214400 (25 MB). |
+| `file_access.max_chunk_bytes` | number | `5242880` (5 MB) | Largest chunk per request. Clamped to 65536 (64 KB) to 5242880 (5 MB), and never above `max_file_bytes`. |
+| `computer_use.level` | `"off"`, `"observe_only"`, `"ask_every_action"`, `"trusted_allowlist"` or `"trusted_chat"` | `"off"` | Optional computer use bridge. Leaving `trusted_chat` deletes every entry in `trusted_chats`. |
+| `computer_use.allowed_apps` | list of strings | `[]` | Apps that skip approval at `trusted_allowlist`. Empty entries are dropped. |
+| `computer_use.denied_apps` | list of strings | `[]` | Apps that are always refused, as the foreground app and as a command name. Empty entries are dropped. |
+| `computer_use.elevated_policy` | `"ask"`, `"always_allow"` or `"always_refuse"` | `"ask"` | What happens with an elevated foreground window or an elevated command. |
+| `computer_use.trusted_expiry` | `"30m"`, `"2h"` or `"forever"` | `"30m"` | How long general Trusted chat lasts once the level is set to `trusted_chat`. |
+| `computer_use.trusted_expires_at` | number or null | `null` | Unix epoch seconds when general Trusted chat ends, written by Rusty Muse. `null` with `forever`, or when the level is not `trusted_chat`. |
+| `computer_use.trusted_chats` | list of objects | `[]` | Trusted chat capability tokens for side chats: `id`, `label`, `token`, `expiry`, `created_at_epoch`, `expires_at_epoch`. Entries with an empty `id` or `token` are dropped. |
+| `computer_use.trust_cooldown_until` | number or null | `null` | Unix epoch seconds until which Trusted chat stays off, set to 30 minutes after a kill switch. |
+| `tunnel_enabled` | boolean | `false` | Built-in Cloudflare quick tunnel. While `true`, the tunnel starts again at every launch once the bridge runs and the verified `cloudflared` is in place. |
+| `tunnel_reconnect_pending` | string or null | `null` | Version whose install stopped a running tunnel. Written before the update installs, cleared when the reconnect popup is shown. |
+
+`config.json` holds the Trusted chat capability tokens in plain text, so
+treat it like a password file. On Linux it is written with mode `0600`
+(readable by you only); on Windows it sits in your own `%LOCALAPPDATA%`, which
+other standard users cannot read. Every save goes through a new, randomly
+named temporary file that is created exclusively and then renamed over
+`config.json`, so a crash never leaves half a file.
 
 ### The GPU switch uses its own profile
 
@@ -550,8 +694,12 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 
 - Optional local MCP file access, computer use, and built-in Cloudflare quick
   tunnel are off by default on beta builds and listen only on `127.0.0.1` when
-  enabled. Quick-tunnel URLs change on every restart. Wayland refuses direct
-  screen capture and input injection explicitly.
+  enabled. The Connector URL and the bearer token change on every tunnel or
+  app restart. Wayland refuses direct screen capture and input injection
+  explicitly.
+- The kill switch cannot always stop a process the AI started with
+  administrator or root rights; its notification says how many may still be
+  running, and you close those yourself.
 - An unsent draft, a running recording or an upload in flight is lost if the
   window is destroyed at the threshold, which only happens with **Enable
   destroy** ticked. It is off by default and **Destroy now** is disabled while
@@ -585,8 +733,14 @@ Builds run on GitHub Actions; a local Rust toolchain is optional. The workflow i
 `.github/workflows/build.yml` installs Node and Rust, generates the icon set from
 `src-tauri/icon-source.png`, runs `cargo fmt --check`, `cargo clippy -D warnings`,
 `cargo test` and `npx tauri build`, then uploads the NSIS installer artifact.
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches the same
-installer to a GitHub release with the matching changelog section.
+A Linux job on Ubuntu 22.04 runs the same checks and packages the `.deb` and
+AppImage. Pushing a stable `v<major>.<minor>.<patch>` tag runs
+`.github/workflows/release.yml`, which builds the Windows installer
+(`Muse_<version>_x64-setup.exe`) and the Linux `.deb` and AppImage, attaches
+them to a GitHub release with the matching changelog section, and writes
+`latest.json` and `beta-latest.json`. A `v*-beta.*` tag never runs it; it runs
+`.github/workflows/beta-release.yml` instead, which publishes a prerelease and
+updates `beta-latest.json` on `beta-channel`.
 
 Pinned versions: Tauri 2.13.0, tauri-build 2.8.0, Tauri CLI 2.13.0, the official
 plugins global-shortcut 2.4.1, single-instance 2.5.5, autostart 2.7.0, opener

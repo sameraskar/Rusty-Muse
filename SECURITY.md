@@ -18,11 +18,21 @@ is useful, but read it first and remove anything personal.
 
 - No telemetry, no analytics, no crash reporting service. A panic is written to
   the local log only.
-- The only network requests Rusty Muse makes on its own are update checks against
-  `https://github.com/sameraskar/rusty-muse/releases`, once shortly
-  after startup and then at most once every 24 hours, and only when automatic
-  update checks are on. Nothing about you is sent: the request carries no
-  identifiers, and the response is a public release manifest.
+- Rusty Muse makes these network requests on its own, and no others:
+  - Update checks against `https://github.com/sameraskar/rusty-muse/releases`
+    (`latest.json` on the `stable` channel, `beta-latest.json` on the
+    `beta-channel` prerelease for `beta`), once shortly after startup and then
+    at most once every 24 hours with a six hour wait after a failure, and only
+    when automatic update checks are on; a manual check from the tray runs
+    whenever you ask. Nothing about you is sent: the
+    request carries no identifiers, and the response is a public release
+    manifest.
+  - Only while the optional built-in tunnel is enabled: the one-time download
+    of the pinned `cloudflared` binary from github.com, a DNS-over-HTTPS query
+    to `1.1.1.1` when the local resolver lags, the health check to the
+    tunnel's own `trycloudflare.com` URL, and `cloudflared` itself, which
+    connects to Cloudflare. An enabled tunnel starts again at every launch, as
+    soon as the bridge runs.
 - Nothing else is sent anywhere except what muse.ai itself loads in the window.
 - No native API is exposed to the remote `muse.ai` page. The `main` window
   keeps `permissions: []` in `src-tauri/capabilities/default.json` and cannot
@@ -40,6 +50,20 @@ is useful, but read it first and remove anything personal.
   two commands: `update_get_offer` and `update_respond`), the same strict CSP,
   no click script, and no external navigation. Every command verifies that the
   caller window label is `"update"`.
+- **Reconnect popup (`label = "reconnect"`)** is shown once after an update
+  that stopped a running tunnel. It runs in its own local window with its own
+  capability manifest (`src-tauri/capabilities/reconnect.json`, three
+  commands: `reconnect_get_state`, `reconnect_start` and
+  `reconnect_respond`), the same strict CSP and no click script. Every command
+  verifies that the caller window label is `"reconnect"`, and navigation is
+  locked to the exact `reconnect.html` URL. It sends the Connector URL and the
+  bearer token to its page only once the tunnel is ready, and shows the token
+  masked.
+- **Updates stop the bridge.** Choosing **Install now** stops the tunnel,
+  `cloudflared` and the MCP server before the installer download starts. The
+  tunnel stays stopped on the next start until you answer the reconnect
+  popup; **Later**, **Open Options** or closing it turn the tunnel setting
+  off.
 - **Optional local MCP bridges (disabled by default)**: file access and
   computer use are both `off` by default, never prompt on their own, and bind
   zero TCP listeners until explicitly enabled (and, for file access, at least
@@ -58,12 +82,40 @@ is useful, but read it first and remove anything personal.
     strictly inside the grant and can be tightened in **Rusty Options** to
     `Ask`, hidden dotfiles/symlinks, or lower limits. Post-approval TOCTOU
     canonical re-verification runs before writes when approval is requested.
+    The secret names always blocked are `.env` and `.env.*`, `.ssh`, `.aws`,
+    `.gnupg`, `.kube`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `.netrc`,
+    `.npmrc`, `.git-credentials`, `.pgpass`, `.envrc`, `.docker`, names
+    starting with `credentials` or `secrets`, and names ending in `.pem`,
+    `.key`, `.p12`, `.pfx`, `.kdbx`, `.jks`, `.keystore` or `.ppk`; trailing
+    dots and spaces are stripped before the check, as Windows does when it
+    opens a name. `~/.mozilla/firefox` and the other browser profile folders
+    cannot be granted.
+  - A whole-file write goes through a temporary file with a random name,
+    created exclusively (it fails if anything, a symlink included, already
+    has that name) inside the target's verified parent folder, then renamed
+    over the target. A planted file or symlink is never opened, followed or
+    truncated, and a failed write removes its temporary file. `config.json`
+    is saved the same way, with mode `0600` on Linux. `fs_read_file` with
+    `limit: 0` is an error.
   - The MCP HTTP server binds `127.0.0.1` only, rejects any `Origin` header
     (`403`), validates loopback or tunnel `Host` headers (tunnel `Host` is
     accepted ONLY with a valid bearer or trusted-chat token checked in constant
     time), sends a separate 128-bit `Mcp-Session-Id` header, enforces a 10 MB
     HTTP body cap, handles up to 16 concurrent connections, and logs rejection
-    reasons without tokens or request bodies.
+    reasons without tokens or request bodies. A request with ambiguous framing
+    (both `Transfer-Encoding` and `Content-Length`, or two different
+    `Content-Length` values) gets `400` and the connection is closed. A
+    JSON-RPC batch array gets `400` with error `-32600` (batches are not
+    supported). A malformed `Authorization` header, non-ASCII bytes included,
+    is treated as unauthorized.
+  - **Trusted chat capability tokens** are named side-chat tokens stored in
+    `config.json` under `computer_use.trusted_chats`, separate from the main
+    bearer token. They skip approval only while `computer_use.level` is
+    `trusted_chat`; at any other level a request made with one is not
+    trusted. Changing the level away from `trusted_chat` deletes them all and
+    writes one audit line with the count. They also authorize the file access
+    tools. The main bearer token is never saved; it is generated at every
+    bridge start.
   - **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
     downloads official pinned `cloudflared 2026.12.2` only when enabled in
     **Rusty Options**, verifies exact byte size and a pure-Rust FIPS 180-4
@@ -73,20 +125,61 @@ is useful, but read it first and remove anything personal.
     while preserving SNI and `Host`), passes the bearer token and config to
     `curl --config -` via stdin only (never argv, temp files or logs), logs
     sanitized stderr only, keeps the tunnel alive on local DNS lag, and stops
-    immediately on kill switch, bridge disable or quit.
+    immediately on kill switch, bridge disable, quit or before an update
+    installs. On Windows `cloudflared` runs in a job object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and on Linux it is started with
+    `PR_SET_PDEATHSIG`, so it ends when Rusty Muse ends for any reason, a
+    crash included. At startup Rusty Muse ends any `cloudflared` process whose
+    executable lies inside its own `tunnel/` folder, left by an earlier run,
+    and never touches another `cloudflared`. Each tunnel start has its own
+    generation, and an old worker that is still finishing can only stop or
+    delete the child process and `.part` download it created itself. The
+    Connector URL and the bearer token change on every tunnel or app restart.
   - Computer use supports `off`, `observe_only`, `ask_every_action`,
     `trusted_allowlist` and `trusted_chat` (with `30m`, `2h` or `forever`
     expiry, separate side-chat capability tokens, user-managed `denied_apps`
     empty by default with no invented automatic denylist, and `ElevatedPolicy`
     defaulting to `Ask` with `AlwaysAllow` and `AlwaysRefuse`). It refuses
     synthetic input and capture on Wayland with explicit errors, and never logs
-    typed text or screenshot bytes.
+    typed text or screenshot bytes. A command named `pkexec`, `sudo`, `su`,
+    `doas`, `runas` or `gsudo`, or one whose arguments ask for `-Verb RunAs`,
+    is treated as elevated whatever the request says, and a command whose
+    name is in `denied_apps` is refused. The elevated PowerShell wrapper
+    doubles the ASCII apostrophe and the Unicode single quotes `U+2018` to
+    `U+201B`, so each argument stays one literal. The run command approval
+    shows the command, the arguments (200 characters each, 2000 in total) and
+    the working directory; the audit line records only the argument count.
+    On Linux the foreground app is identified by the basename of
+    `/proc/<pid>/exe`, with `comm` only as a fallback.
+  - **Rusty Muse's own windows.** The foreground lookup returns the window
+    owner's process ID, and mouse, keyboard and typing actions aimed at a
+    window of the Rusty Muse process are refused and audited at every level
+    and elevated policy. While an approval dialog or the kill switch
+    confirmation is open, every such action is refused, whoever sent it.
+    `computer_screenshot` is refused, with an audit entry, while Rusty
+    Options, the update popup, the reconnect popup, an approval dialog or the
+    kill switch confirmation is open. Rusty Options and the reconnect popup
+    show tokens masked; **Show** reveals one for 30 seconds or until the
+    window loses focus, and **Copy** never unmasks it. A screenshot is capped
+    at 8 MB of PNG data and downscaled to fit.
+  - **Approvals** left unanswered for 120 seconds close as Deny and are
+    audited. Every approval records the kill switch epoch when it opens; an
+    **Allow** given after the kill switch has run since then is refused and
+    audited, for computer use and for file writes.
   - The kill switch asks for confirmation first from the tray menu, **Rusty
     Options**, or `Ctrl+Alt+Shift+K` (registered only while the MCP server is
-    running), listing exact effects: stops bridge, tunnel and trusted sessions,
-    kills only AI-started PID trees (leaving user processes untouched), and
-    enforces a 30-minute trust cooldown. A second press of `Ctrl+Alt+Shift+K`
-    while the dialog is open bypasses confirmation immediately.
+    running). The confirmation lists the exact effects: it stops the MCP
+    bridge and the tunnel; revokes Trusted chat tokens and sets file access
+    and computer use to Off; terminates the processes Rusty Muse started for
+    the AI, and their child processes, that are still running; processes it
+    started with administrator or root rights may survive, and the
+    notification afterwards says how many; it never touches other processes;
+    it cancels any approval that is still open; and it starts a 30-minute
+    cooldown before Trusted chat can be used again. Rusty Muse keeps the
+    handle of every process it starts for the AI and prunes exited ones, so a
+    PID the OS has reused for another program is never signalled. A second
+    press of `Ctrl+Alt+Shift+K` while the dialog is open bypasses confirmation
+    immediately.
   - The append-only audit log records timestamp, bridge, action, decision,
     sanitized target and reason, never file contents, typed text or images.
 - Update channel switching uses `latest.json` for `stable` (untouched) and

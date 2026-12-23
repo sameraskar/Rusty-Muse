@@ -1,6 +1,8 @@
-//! WebView2 permission answers for muse.ai: camera and microphone allowed on
-//! the muse hosts, everything else follows the browser default. Linux answers
-//! the same question in `platform/linux.rs` through the WebKitGTK signal.
+//! WebView2 permission answers for muse.ai: microphone, camera and
+//! notifications are allowed on `https` muse hosts only; every other kind, any
+//! other origin and any unparseable request is denied explicitly, never left
+//! to the browser default. Linux answers the same question in
+//! `platform/linux.rs` through the WebKitGTK signal.
 #![cfg(windows)]
 
 use tauri::WebviewWindow;
