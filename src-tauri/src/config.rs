@@ -21,6 +21,23 @@ pub const DEFAULT_MCP_PORT: u16 = 38451;
 pub const MIN_MCP_PORT: u16 = 1024;
 pub const MAX_MCP_PORT: u16 = 65535;
 
+pub const DEFAULT_MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const MIN_MAX_FILE_BYTES: usize = 1024 * 1024;
+pub const MAX_MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const DEFAULT_MAX_CHUNK_BYTES: usize = 5 * 1024 * 1024;
+pub const MIN_MAX_CHUNK_BYTES: usize = 64 * 1024;
+pub const MAX_MAX_CHUNK_BYTES: usize = 5 * 1024 * 1024;
+
+/// Default approval behavior for file writes once the user enables read+write.
+/// Defaults to `Allow` (maximum); users can switch to `Ask` in Rusty Options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDefault {
+    #[default]
+    Allow,
+    Ask,
+}
+
 /// Optional local file access level. Disabled by default; never prompts on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -31,11 +48,32 @@ pub enum FileAccessLevel {
     ReadWriteAsk,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileAccessConfig {
     pub level: FileAccessLevel,
     pub allowed_folders: Vec<String>,
+    pub approval_default: ApprovalDefault,
+    pub show_dotfiles: bool,
+    pub follow_symlinks: bool,
+    pub chunked_transfer: bool,
+    pub max_file_bytes: usize,
+    pub max_chunk_bytes: usize,
+}
+
+impl Default for FileAccessConfig {
+    fn default() -> Self {
+        Self {
+            level: FileAccessLevel::Off,
+            allowed_folders: Vec::new(),
+            approval_default: ApprovalDefault::Allow,
+            show_dotfiles: true,
+            follow_symlinks: true,
+            chunked_transfer: true,
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            max_chunk_bytes: DEFAULT_MAX_CHUNK_BYTES,
+        }
+    }
 }
 
 pub const TRUST_COOLDOWN_SECS: u64 = 30 * 60;
@@ -317,6 +355,15 @@ impl Config {
         self.file_access
             .allowed_folders
             .retain(|entry| !entry.trim().is_empty());
+        self.file_access.max_file_bytes = self
+            .file_access
+            .max_file_bytes
+            .clamp(MIN_MAX_FILE_BYTES, MAX_MAX_FILE_BYTES);
+        self.file_access.max_chunk_bytes = self
+            .file_access
+            .max_chunk_bytes
+            .clamp(MIN_MAX_CHUNK_BYTES, MAX_MAX_CHUNK_BYTES)
+            .min(self.file_access.max_file_bytes);
         self.computer_use
             .allowed_apps
             .retain(|entry| !entry.trim().is_empty());
@@ -727,6 +774,12 @@ mod tests {
         let loaded = load(&path);
         assert_eq!(loaded.file_access.level, FileAccessLevel::Off);
         assert!(loaded.file_access.allowed_folders.is_empty());
+        assert_eq!(loaded.file_access.approval_default, ApprovalDefault::Allow);
+        assert!(loaded.file_access.show_dotfiles);
+        assert!(loaded.file_access.follow_symlinks);
+        assert!(loaded.file_access.chunked_transfer);
+        assert_eq!(loaded.file_access.max_file_bytes, DEFAULT_MAX_FILE_BYTES);
+        assert_eq!(loaded.file_access.max_chunk_bytes, DEFAULT_MAX_CHUNK_BYTES);
         assert_eq!(loaded.computer_use.level, ComputerUseLevel::Off);
         assert!(loaded.computer_use.allowed_apps.is_empty());
         assert!(loaded.computer_use.denied_apps.is_empty());

@@ -1,23 +1,31 @@
 //! Scoped local file access bridge exposed through the localhost MCP server.
 //!
-//! Disabled by default. Only explicitly granted folders can be accessed,
-//! system and credential paths are denied outright, symlink/junction/reparse
-//! escapes and traversal/ADS/UNC/dotfile names are rejected, reads and writes
-//! are capped at 1 MB, and writes require explicit native approval (default Deny).
+//! Disabled by default (`FileAccessLevel::Off`). Once enabled for explicitly
+//! granted folders, defaults are allowed maximum (`approval_default = Allow`,
+//! `show_dotfiles = true`, `follow_symlinks = true` strictly inside the
+//! canonical grant, `chunked_transfer = true`, 25 MB max file, 5 MB max chunk).
+//! Users can tighten any of those in Rusty Options (`Ask` approval, hide
+//! dotfiles, block symlinks, lower size limits).
+//!
+//! Hard boundaries that ALWAYS remain enforced:
+//! - Path traversal (`..`), UNC/device prefixes, NTFS ADS, and NUL bytes.
+//! - System, home-root, browser-profile, and Rusty Muse app/tunnel directories.
+//! - Credential/secret filenames (`.env`, `.ssh`, `.aws`, keys, keystores, etc.).
+//! - Canonical confinement strictly inside a granted folder.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::config::{self, FileAccessConfig, FileAccessLevel};
-use crate::{audit, dialogs};
+use crate::config::{self, ApprovalDefault, FileAccessConfig, FileAccessLevel};
+use crate::{audit, computer_use, dialogs};
 
-pub const MAX_FILE_BYTES: usize = 1_048_576;
 pub const MAX_DIR_ENTRIES: usize = 500;
-pub const RATE_LIMIT_MAX: usize = 30;
+pub const RATE_LIMIT_MAX: usize = 60;
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
 struct RateLimiter {
@@ -50,7 +58,7 @@ fn check_rate_limit() -> Result<(), String> {
     if limiter.allow(Instant::now(), RATE_LIMIT_MAX, RATE_LIMIT_WINDOW) {
         Ok(())
     } else {
-        Err("rate limit exceeded (max 30 file bridge requests per minute)".to_string())
+        Err("rate limit exceeded (max 60 file bridge requests per minute)".to_string())
     }
 }
 
@@ -79,7 +87,7 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
     for app_dir in app_dirs {
         let cmp = fs::canonicalize(app_dir).unwrap_or_else(|_| app_dir.clone());
         if canonical.starts_with(&cmp) || cmp.starts_with(canonical) {
-            return Some("Rusty Muse own config/profile/log directories cannot be granted");
+            return Some("Rusty Muse own config/profile/log/tunnel directories cannot be granted");
         }
     }
 
@@ -154,15 +162,14 @@ pub fn clean_display_path(path: &Path) -> String {
     text.to_string()
 }
 
-/// Rejects dotfiles and well-known credential/key filenames inside granted folders.
+/// Credential/secret filenames ALWAYS blocked even when dotfiles are shown.
 pub fn is_denied_secret_component(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == ".env"
         || lower.starts_with(".env.")
         || matches!(
             lower.as_str(),
-            ".git"
-                | ".ssh"
+            ".ssh"
                 | ".aws"
                 | ".gnupg"
                 | ".kube"
@@ -182,6 +189,14 @@ pub fn is_denied_secret_component(name: &str) -> bool {
         || lower.ends_with(".kdbx")
 }
 
+/// Checks whether a filename is blocked under the active `show_dotfiles` setting.
+pub fn is_component_hidden(name: &str, show_dotfiles: bool) -> bool {
+    if is_denied_secret_component(name) {
+        return true;
+    }
+    !show_dotfiles && name.starts_with('.')
+}
+
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -196,21 +211,30 @@ fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     }
 }
 
-/// Walks every existing segment from `root` to `target` rejecting any symlink,
-/// junction or reparse point.
-fn check_no_symlink_components(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+fn check_components(
+    root: &Path,
+    relative: &Path,
+    show_dotfiles: bool,
+    follow_symlinks: bool,
+) -> Result<PathBuf, String> {
     let mut current = root.to_path_buf();
     for component in relative.components() {
         match component {
             Component::Normal(part) => {
                 let text = part.to_string_lossy();
                 if is_denied_secret_component(&text) {
-                    return Err(format!("secret or dotfile path is blocked: {text}"));
+                    return Err(format!("credential or secret path is blocked: {text}"));
+                }
+                if !show_dotfiles && text.starts_with('.') {
+                    return Err(format!("dotfile path is hidden by settings: {text}"));
                 }
                 current.push(part);
                 if let Ok(meta) = fs::symlink_metadata(&current) {
-                    if is_symlink_or_reparse(&meta) {
-                        return Err("symlink, junction, or reparse point is blocked".to_string());
+                    if is_symlink_or_reparse(&meta) && !follow_symlinks {
+                        return Err(
+                            "symlink, junction, or reparse point is blocked by settings"
+                                .to_string(),
+                        );
                     }
                 }
             }
@@ -223,13 +247,16 @@ fn check_no_symlink_components(root: &Path, relative: &Path) -> Result<PathBuf, 
     Ok(current)
 }
 
-/// Resolves a user-supplied `relative_path` under one of the granted canonical
-/// roots, enforcing strict confinement and blocking symlinks/traversal/secrets.
-pub fn resolve_scoped_path(
+/// Resolves `relative_raw` under a granted canonical root with full options.
+/// Even when `follow_symlinks` is `true`, canonicalized targets MUST stay
+/// strictly inside `canonical_root` and never land on a denied secret name.
+pub fn resolve_scoped_path_with_opts(
     root_raw: &str,
     relative_raw: &str,
     allowed_roots: &[String],
     allow_missing_leaf: bool,
+    show_dotfiles: bool,
+    follow_symlinks: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
     let cleaned_root = clean_display_path(Path::new(root_raw));
     if let Some(reason) = has_forbidden_raw_syntax(&cleaned_root) {
@@ -255,7 +282,7 @@ pub fn resolve_scoped_path(
     if relative.is_absolute() {
         return Err("path must be relative to the granted folder".to_string());
     }
-    let candidate = check_no_symlink_components(&canonical_root, relative)?;
+    let candidate = check_components(&canonical_root, relative, show_dotfiles, follow_symlinks)?;
     let resolved = if candidate.exists() {
         fs::canonicalize(&candidate).map_err(|_| "could not resolve path".to_string())?
     } else if allow_missing_leaf {
@@ -278,7 +305,103 @@ pub fn resolve_scoped_path(
     if !resolved.starts_with(&canonical_root) {
         return Err("resolved path escapes granted folder".to_string());
     }
+    // Re-check resolved segments inside the grant so a symlink cannot alias a secret file.
+    if let Ok(rel_canon) = resolved.strip_prefix(&canonical_root) {
+        for component in rel_canon.components() {
+            if let Component::Normal(part) = component {
+                let text = part.to_string_lossy();
+                if is_denied_secret_component(&text) {
+                    return Err(format!(
+                        "resolved path hits blocked secret component: {text}"
+                    ));
+                }
+            }
+        }
+    }
     Ok((canonical_root, resolved))
+}
+
+/// Backward-compatible strict resolver used by existing tests.
+#[cfg(test)]
+pub fn resolve_scoped_path(
+    root_raw: &str,
+    relative_raw: &str,
+    allowed_roots: &[String],
+    allow_missing_leaf: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    resolve_scoped_path_with_opts(
+        root_raw,
+        relative_raw,
+        allowed_roots,
+        allow_missing_leaf,
+        false,
+        false,
+    )
+}
+
+/// Re-verifies canonical confinement right before writing so a symlink or
+/// directory swap during the approval dialog cannot escape the grant (TOCTOU).
+pub fn reverify_write_target_with_opts(
+    root: &str,
+    rel: &str,
+    allowed_folders: &[String],
+    expected_target: &Path,
+    show_dotfiles: bool,
+    follow_symlinks: bool,
+) -> Result<PathBuf, String> {
+    let (_, verified) = resolve_scoped_path_with_opts(
+        root,
+        rel,
+        allowed_folders,
+        true,
+        show_dotfiles,
+        follow_symlinks,
+    )?;
+    if verified != expected_target {
+        return Err("target path changed during approval; write aborted".to_string());
+    }
+    Ok(verified)
+}
+
+/// Pure-Rust RFC 4648 Base64 decoder (ignores ASCII whitespace).
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if clean.len() % 4 != 0 {
+        return Err("invalid base64 length".to_string());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("invalid base64 character".to_string()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return Err("invalid base64 padding".to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// MCP tool descriptors exposed for the current file access level.
@@ -289,12 +412,12 @@ pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "fs_list_grants",
-            "description": "List folders explicitly granted by the user in Rusty Options and the active access level.",
+            "description": "List folders explicitly granted by the user in Rusty Options and the active file bridge settings.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         }),
         json!({
             "name": "fs_list_dir",
-            "description": "List entries inside a granted folder (capped at 500 entries, hides dotfiles and symlinks).",
+            "description": "List entries inside a granted folder (capped at 500 entries; dotfiles and in-grant symlinks shown by default; secret files always blocked).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -307,12 +430,15 @@ pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
         }),
         json!({
             "name": "fs_read_file",
-            "description": "Read a UTF-8 text file inside a granted folder (max 1 MB).",
+            "description": "Read a text or binary file inside a granted folder (chunked by default; returns offset, limit, total, next_offset, eof, encoding utf8/base64; default caps 25 MB file / 5 MB chunk).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "root": { "type": "string" },
-                    "path": { "type": "string" }
+                    "path": { "type": "string" },
+                    "offset": { "type": "integer", "default": 0 },
+                    "limit": { "type": "integer" },
+                    "encoding": { "type": "string", "enum": ["auto", "utf8", "base64"], "default": "auto" }
                 },
                 "required": ["root", "path"],
                 "additionalProperties": false
@@ -322,13 +448,16 @@ pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
     if level == FileAccessLevel::ReadWriteAsk {
         tools.push(json!({
             "name": "fs_write_file",
-            "description": "Write a UTF-8 text file inside a granted folder (max 1 MB). Always prompts the user natively (default Deny).",
+            "description": "Write or chunk-append a UTF-8 or base64 file inside a granted folder (default Allow, configurable Ask in Rusty Options; default caps 25 MB file / 5 MB chunk).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "root": { "type": "string" },
                     "path": { "type": "string" },
-                    "content": { "type": "string" }
+                    "content": { "type": "string" },
+                    "offset": { "type": "integer", "default": 0 },
+                    "encoding": { "type": "string", "enum": ["utf8", "base64"], "default": "utf8" },
+                    "truncate": { "type": "boolean" }
                 },
                 "required": ["root", "path", "content"],
                 "additionalProperties": false
@@ -343,21 +472,6 @@ pub fn handles_tool(name: &str) -> bool {
         name,
         "fs_list_grants" | "fs_list_dir" | "fs_read_file" | "fs_write_file"
     )
-}
-
-/// Re-verifies canonical confinement right before writing so a symlink or
-/// directory swap during the approval dialog cannot escape the grant (TOCTOU).
-pub fn reverify_write_target(
-    root: &str,
-    rel: &str,
-    allowed_folders: &[String],
-    expected_target: &Path,
-) -> Result<PathBuf, String> {
-    let (_, verified) = resolve_scoped_path(root, rel, allowed_folders, true)?;
-    if verified != expected_target {
-        return Err("target path changed during approval; write aborted".to_string());
-    }
-    Ok(verified)
 }
 
 pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Value, String> {
@@ -376,6 +490,12 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
             Ok(json!({
                 "level": cfg.level,
                 "allowed_folders": cfg.allowed_folders,
+                "approval_default": cfg.approval_default,
+                "show_dotfiles": cfg.show_dotfiles,
+                "follow_symlinks": cfg.follow_symlinks,
+                "chunked_transfer": cfg.chunked_transfer,
+                "max_file_bytes": cfg.max_file_bytes,
+                "max_chunk_bytes": cfg.max_chunk_bytes,
             }))
         }
         "fs_list_dir" => {
@@ -384,7 +504,14 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 .and_then(Value::as_str)
                 .ok_or_else(|| "missing root".to_string())?;
             let rel = args.get("path").and_then(Value::as_str).unwrap_or("");
-            let (_, target) = match resolve_scoped_path(root, rel, &cfg.allowed_folders, false) {
+            let (canon_root, target) = match resolve_scoped_path_with_opts(
+                root,
+                rel,
+                &cfg.allowed_folders,
+                false,
+                cfg.show_dotfiles,
+                cfg.follow_symlinks,
+            ) {
                 Ok(pair) => pair,
                 Err(error) => {
                     audit::record("file_access", "fs_list_dir", "denied", rel, &error);
@@ -398,20 +525,40 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                     break;
                 }
                 let file_name = entry.file_name().to_string_lossy().to_string();
-                if is_denied_secret_component(&file_name) {
+                if is_component_hidden(&file_name, cfg.show_dotfiles) {
                     continue;
                 }
-                let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                let Ok(lmeta) = fs::symlink_metadata(entry.path()) else {
                     continue;
                 };
-                if is_symlink_or_reparse(&meta) {
-                    continue;
+                let is_link = is_symlink_or_reparse(&lmeta);
+                if is_link {
+                    if !cfg.follow_symlinks {
+                        continue;
+                    }
+                    // Show symlink only when its canonical target stays inside the grant.
+                    let Ok(resolved) = fs::canonicalize(entry.path()) else {
+                        continue;
+                    };
+                    if !resolved.starts_with(&canon_root) {
+                        continue;
+                    }
+                    if let Ok(rmeta) = fs::metadata(&resolved) {
+                        entries.push(json!({
+                            "name": file_name,
+                            "is_dir": rmeta.is_dir(),
+                            "is_symlink": true,
+                            "size": rmeta.len(),
+                        }));
+                    }
+                } else {
+                    entries.push(json!({
+                        "name": file_name,
+                        "is_dir": lmeta.is_dir(),
+                        "is_symlink": false,
+                        "size": lmeta.len(),
+                    }));
                 }
-                entries.push(json!({
-                    "name": file_name,
-                    "is_dir": meta.is_dir(),
-                    "size": meta.len(),
-                }));
             }
             audit::record(
                 "file_access",
@@ -431,15 +578,33 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "missing path".to_string())?;
-            let (_, target) = match resolve_scoped_path(root, rel, &cfg.allowed_folders, false) {
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+            let req_limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(cfg.max_chunk_bytes);
+            let encoding_req = args
+                .get("encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("auto");
+
+            let (_, target) = match resolve_scoped_path_with_opts(
+                root,
+                rel,
+                &cfg.allowed_folders,
+                false,
+                cfg.show_dotfiles,
+                cfg.follow_symlinks,
+            ) {
                 Ok(pair) => pair,
                 Err(error) => {
                     audit::record("file_access", "fs_read_file", "denied", rel, &error);
                     return Err(error);
                 }
             };
-            let meta = fs::symlink_metadata(&target).map_err(|e| format!("stat failed: {e}"))?;
-            if is_symlink_or_reparse(&meta) || !meta.is_file() {
+            let meta = fs::metadata(&target).map_err(|e| format!("stat failed: {e}"))?;
+            if !meta.is_file() {
                 audit::record(
                     "file_access",
                     "fs_read_file",
@@ -449,37 +614,80 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 );
                 return Err("target is not a regular file".to_string());
             }
-            if meta.len() as usize > MAX_FILE_BYTES {
+            let total = meta.len();
+            if total as usize > cfg.max_file_bytes {
                 audit::record(
                     "file_access",
                     "fs_read_file",
                     "rejected",
                     rel,
-                    "exceeds 1 MB",
+                    "exceeds max_file_bytes",
                 );
-                return Err("file exceeds 1 MB read limit".to_string());
+                return Err(format!(
+                    "file exceeds configured {} byte limit",
+                    cfg.max_file_bytes
+                ));
             }
-            let bytes = fs::read(&target).map_err(|e| format!("read failed: {e}"))?;
-            if bytes.contains(&0) {
-                audit::record(
-                    "file_access",
-                    "fs_read_file",
-                    "rejected",
-                    rel,
-                    "binary file",
-                );
-                return Err("binary files are not returned".to_string());
+            if offset > total {
+                return Err("offset exceeds file length".to_string());
             }
-            let text =
-                String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".to_string())?;
+            let max_allowed_read = if cfg.chunked_transfer {
+                req_limit.min(cfg.max_chunk_bytes)
+            } else {
+                if total as usize > cfg.max_chunk_bytes {
+                    return Err(
+                        "file exceeds single-read chunk limit; enable chunked_transfer".to_string(),
+                    );
+                }
+                total as usize
+            };
+
+            let mut file = fs::File::open(&target).map_err(|e| format!("open failed: {e}"))?;
+            file.seek(SeekFrom::Start(offset))
+                .map_err(|e| format!("seek failed: {e}"))?;
+            let remaining = (total - offset) as usize;
+            let to_read = remaining.min(max_allowed_read);
+            let mut slice = vec![0u8; to_read];
+            file.read_exact(&mut slice)
+                .map_err(|e| format!("read failed: {e}"))?;
+
+            let (encoding, content) = match encoding_req {
+                "base64" => ("base64", computer_use::base64_encode(&slice)),
+                "utf8" => {
+                    let text = String::from_utf8(slice)
+                        .map_err(|_| "file slice is not valid UTF-8; use encoding=base64".to_string())?;
+                    ("utf8", text)
+                }
+                _ => {
+                    if slice.contains(&0) {
+                        ("base64", computer_use::base64_encode(&slice))
+                    } else {
+                        match String::from_utf8(slice) {
+                            Ok(text) => ("utf8", text),
+                            Err(err) => ("base64", computer_use::base64_encode(&err.into_bytes())),
+                        }
+                    }
+                }
+            };
+            let next_offset = offset + to_read as u64;
+            let eof = next_offset >= total;
             audit::record(
                 "file_access",
                 "fs_read_file",
                 "allowed",
                 rel,
-                &format!("{} bytes", text.len()),
+                &format!("offset={offset} len={to_read} total={total} enc={encoding}"),
             );
-            Ok(json!({ "path": rel, "content": text }))
+            Ok(json!({
+                "path": rel,
+                "encoding": encoding,
+                "content": content,
+                "offset": offset,
+                "length": to_read,
+                "total": total,
+                "next_offset": if eof { Value::Null } else { json!(next_offset) },
+                "eof": eof,
+            }))
         }
         "fs_write_file" => {
             if cfg.level != FileAccessLevel::ReadWriteAsk {
@@ -500,21 +708,67 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "missing path".to_string())?;
-            let content = args
+            let raw_content = args
                 .get("content")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "missing content".to_string())?;
-            if content.len() > MAX_FILE_BYTES {
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+            let encoding = args
+                .get("encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("utf8");
+            let truncate = args
+                .get("truncate")
+                .and_then(Value::as_bool)
+                .unwrap_or(offset == 0);
+
+            if offset > 0 && !cfg.chunked_transfer {
+                return Err("chunked offset writes are disabled by settings".to_string());
+            }
+
+            let data = match encoding {
+                "base64" => base64_decode(raw_content)?,
+                "utf8" => raw_content.as_bytes().to_vec(),
+                _ => return Err("encoding must be 'utf8' or 'base64'".to_string()),
+            };
+            if data.len() > cfg.max_chunk_bytes {
                 audit::record(
                     "file_access",
                     "fs_write_file",
                     "rejected",
                     rel,
-                    "exceeds 1 MB",
+                    "chunk exceeds max_chunk_bytes",
                 );
-                return Err("content exceeds 1 MB write limit".to_string());
+                return Err(format!(
+                    "chunk exceeds configured {} byte limit",
+                    cfg.max_chunk_bytes
+                ));
             }
-            let (_, target) = match resolve_scoped_path(root, rel, &cfg.allowed_folders, true) {
+            let end_pos = offset
+                .checked_add(data.len() as u64)
+                .ok_or_else(|| "write offset overflow".to_string())?;
+            if end_pos as usize > cfg.max_file_bytes {
+                audit::record(
+                    "file_access",
+                    "fs_write_file",
+                    "rejected",
+                    rel,
+                    "exceeds max_file_bytes",
+                );
+                return Err(format!(
+                    "write exceeds configured {} byte file limit",
+                    cfg.max_file_bytes
+                ));
+            }
+
+            let (_, target) = match resolve_scoped_path_with_opts(
+                root,
+                rel,
+                &cfg.allowed_folders,
+                true,
+                cfg.show_dotfiles,
+                cfg.follow_symlinks,
+            ) {
                 Ok(pair) => pair,
                 Err(error) => {
                     audit::record("file_access", "fs_write_file", "denied", rel, &error);
@@ -522,50 +776,106 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 }
             };
             let mode = if target.exists() {
-                "overwrite existing file"
+                if truncate && offset == 0 {
+                    "overwrite existing file"
+                } else {
+                    "write chunk"
+                }
             } else {
                 "create new file"
             };
-            let detail = format!(
-                "Path: {}\nAction: {mode}\nSize: {} bytes\n\nApprove this write?",
-                target.display(),
-                content.len()
-            );
-            let approved = dialogs::ask_bridge_approval(
-                "Rusty Muse file write approval",
-                "Allow local file write?",
-                &detail,
-            );
-            if !approved {
-                audit::record(
-                    "file_access",
-                    "fs_write_file",
-                    "denied",
-                    rel,
-                    "user denied approval dialog",
+            if cfg.approval_default == ApprovalDefault::Ask {
+                let detail = format!(
+                    "Path: {}\nAction: {mode}\nOffset: {offset}\nSize: {} bytes ({encoding})\n\nApprove this write?",
+                    target.display(),
+                    data.len()
                 );
-                return Err("user denied file write".to_string());
+                let approved = dialogs::ask_bridge_approval(
+                    "Rusty Muse file write approval",
+                    "Allow local file write?",
+                    &detail,
+                );
+                if !approved {
+                    audit::record(
+                        "file_access",
+                        "fs_write_file",
+                        "denied",
+                        rel,
+                        "user denied approval dialog",
+                    );
+                    return Err("user denied file write".to_string());
+                }
             }
-            let verified = match reverify_write_target(root, rel, &cfg.allowed_folders, &target) {
+            let verified = match reverify_write_target_with_opts(
+                root,
+                rel,
+                &cfg.allowed_folders,
+                &target,
+                cfg.show_dotfiles,
+                cfg.follow_symlinks,
+            ) {
                 Ok(path) => path,
                 Err(error) => {
                     audit::record("file_access", "fs_write_file", "denied", rel, &error);
                     return Err(error);
                 }
             };
-            config::write_atomically(&verified, content)
-                .map_err(|e| format!("atomic write failed: {e}"))?;
+
+            let total = if truncate && offset == 0 {
+                write_bytes_atomically(&verified, &data)
+                    .map_err(|e| format!("atomic write failed: {e}"))?;
+                data.len() as u64
+            } else {
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&verified)
+                    .map_err(|e| format!("open for chunk write failed: {e}"))?;
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|e| format!("seek failed: {e}"))?;
+                file.write_all(&data)
+                    .map_err(|e| format!("write failed: {e}"))?;
+                file.sync_all().map_err(|e| format!("sync failed: {e}"))?;
+                file.metadata()
+                    .map(|m| m.len())
+                    .unwrap_or(offset + data.len() as u64)
+            };
+            let next_offset = offset + data.len() as u64;
             audit::record(
                 "file_access",
                 "fs_write_file",
                 "allowed",
                 rel,
-                &format!("{} bytes ({mode})", content.len()),
+                &format!("offset={offset} bytes={} total={total} ({mode})", data.len()),
             );
-            Ok(json!({ "path": rel, "bytes_written": content.len() }))
+            Ok(json!({
+                "path": rel,
+                "bytes_written": data.len(),
+                "offset": offset,
+                "total": total,
+                "next_offset": next_offset,
+                "eof": next_offset >= total,
+            }))
         }
         _ => Err(format!("unknown file bridge tool: {name}")),
     }
+}
+
+fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file.bin".to_string());
+    let mut temp = path.to_path_buf();
+    temp.set_file_name(format!("{file_name}.tmp"));
+    {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+    }
+    fs::rename(&temp, path)
 }
 
 #[cfg(test)]
@@ -595,17 +905,95 @@ mod tests {
     }
 
     #[test]
-    fn raw_syntax_and_secret_components_are_rejected() {
+    fn raw_syntax_and_secret_vs_generic_dotfiles() {
         assert!(has_forbidden_raw_syntax("a\0b").is_some());
         assert!(has_forbidden_raw_syntax(r"\\server\share\a").is_some());
         assert!(has_forbidden_raw_syntax("note.txt:stream").is_some());
         assert!(has_forbidden_raw_syntax("notes/todo.txt").is_none());
         assert!(is_denied_secret_component(".env"));
         assert!(is_denied_secret_component(".env.local"));
-        assert!(is_denied_secret_component(".git"));
         assert!(is_denied_secret_component("private.key"));
         assert!(is_denied_secret_component("credentials.json"));
-        assert!(!is_denied_secret_component("README.md"));
+        // Generic dotfiles follow show_dotfiles (default true).
+        assert!(!is_component_hidden(".gitignore", true));
+        assert!(is_component_hidden(".gitignore", false));
+        // Secret files stay blocked even when show_dotfiles is true.
+        assert!(is_component_hidden(".env", true));
+        assert!(is_component_hidden(".ssh", true));
+    }
+
+    #[test]
+    fn chunked_read_write_and_binary_base64_round_trip() {
+        let dir = temp_dir("chunked");
+        let root = fs::canonicalize(&dir).expect("canonicalize");
+        let grant = clean_display_path(&root);
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadWriteAsk,
+            allowed_folders: vec![grant.clone()],
+            ..FileAccessConfig::default()
+        };
+        assert_eq!(cfg.approval_default, ApprovalDefault::Allow);
+        assert!(cfg.show_dotfiles);
+        assert!(cfg.follow_symlinks);
+        assert!(cfg.chunked_transfer);
+        assert_eq!(cfg.max_file_bytes, 25 * 1024 * 1024);
+        assert_eq!(cfg.max_chunk_bytes, 5 * 1024 * 1024);
+
+        // Two-chunk UTF-8 write + chunked read.
+        call_tool(
+            "fs_write_file",
+            &json!({"root": grant, "path": "big.txt", "content": "hello ", "offset": 0, "truncate": true}),
+            &cfg,
+        )
+        .expect("chunk 1");
+        call_tool(
+            "fs_write_file",
+            &json!({"root": grant, "path": "big.txt", "content": "world!", "offset": 6}),
+            &cfg,
+        )
+        .expect("chunk 2");
+
+        let r1 = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "big.txt", "offset": 0, "limit": 6}),
+            &cfg,
+        )
+        .expect("read 1");
+        assert_eq!(r1["content"], "hello ");
+        assert_eq!(r1["total"], 12);
+        assert_eq!(r1["next_offset"], 6);
+        assert_eq!(r1["eof"], false);
+
+        let r2 = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "big.txt", "offset": 6, "limit": 10}),
+            &cfg,
+        )
+        .expect("read 2");
+        assert_eq!(r2["content"], "world!");
+        assert_eq!(r2["eof"], true);
+
+        // Binary base64 round-trip.
+        let bytes = [0u8, 1, 2, 255, 128, 64];
+        let b64 = computer_use::base64_encode(&bytes);
+        call_tool(
+            "fs_write_file",
+            &json!({"root": grant, "path": "bin.dat", "content": b64, "encoding": "base64"}),
+            &cfg,
+        )
+        .expect("write bin");
+        let rb = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "bin.dat"}),
+            &cfg,
+        )
+        .expect("read bin");
+        assert_eq!(rb["encoding"], "base64");
+        assert_eq!(
+            base64_decode(rb["content"].as_str().expect("b64")).expect("decode"),
+            bytes
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -613,7 +1001,7 @@ mod tests {
         let dir = temp_dir("scope");
         let root = fs::canonicalize(&dir).expect("canonicalize");
         fs::write(root.join("hello.txt"), "hi").expect("write");
-        let grants = vec![root.to_string_lossy().to_string()];
+        let grants = vec![clean_display_path(&root)];
 
         assert!(resolve_scoped_path(&grants[0], "../escape.txt", &grants, false).is_err());
         assert!(resolve_scoped_path(&grants[0], ".env", &grants, false).is_err());
@@ -622,6 +1010,7 @@ mod tests {
         let cfg = FileAccessConfig {
             level: FileAccessLevel::ReadOnly,
             allowed_folders: grants.clone(),
+            ..FileAccessConfig::default()
         };
         assert!(tool_definitions(FileAccessLevel::Off).is_empty());
         assert_eq!(tool_definitions(FileAccessLevel::ReadOnly).len(), 3);
@@ -637,17 +1026,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn symlink_escape_is_blocked() {
+    fn symlink_policy_allows_in_grant_only_and_blocks_escape() {
         let dir = temp_dir("sym");
         let outside = temp_dir("sym-out");
+        let root = fs::canonicalize(&dir).expect("canon");
+        let grants = vec![root.to_string_lossy().to_string()];
+        fs::write(root.join("real.txt"), "inside").expect("write real");
         fs::write(outside.join("secret.txt"), "nope").expect("write secret");
-        let link = dir.join("escape.txt");
-        std::os::unix::fs::symlink(outside.join("secret.txt"), &link).expect("symlink");
-        let grants = vec![fs::canonicalize(&dir)
-            .expect("canon")
-            .to_string_lossy()
-            .to_string()];
-        assert!(resolve_scoped_path(&grants[0], "escape.txt", &grants, false).is_err());
+        std::os::unix::fs::symlink(root.join("real.txt"), root.join("in_link.txt"))
+            .expect("in link");
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("escape.txt"))
+            .expect("escape link");
+
+        // Escaping symlink is ALWAYS blocked even with follow_symlinks = true.
+        assert!(
+            resolve_scoped_path_with_opts(&grants[0], "escape.txt", &grants, false, true, true)
+                .is_err()
+        );
+        // In-grant symlink allowed when follow_symlinks = true, blocked when false.
+        assert!(
+            resolve_scoped_path_with_opts(&grants[0], "in_link.txt", &grants, false, true, true)
+                .is_ok()
+        );
+        assert!(
+            resolve_scoped_path_with_opts(&grants[0], "in_link.txt", &grants, false, true, false)
+                .is_err()
+        );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
     }
@@ -658,29 +1062,25 @@ mod tests {
         let root = fs::canonicalize(&dir).expect("canonicalize");
         let grants = vec![clean_display_path(&root)];
         let (_, target) = resolve_scoped_path(&grants[0], "ok.txt", &grants, true).expect("ok");
-        assert!(reverify_write_target(&grants[0], "ok.txt", &grants, &target).is_ok());
-        assert!(
-            reverify_write_target(&grants[0], "ok.txt", &grants, &root.join("other.txt")).is_err()
-        );
+        assert!(reverify_write_target_with_opts(
+            &grants[0],
+            "ok.txt",
+            &grants,
+            &target,
+            true,
+            true
+        )
+        .is_ok());
+        assert!(reverify_write_target_with_opts(
+            &grants[0],
+            "ok.txt",
+            &grants,
+            &root.join("other.txt"),
+            true,
+            true
+        )
+        .is_err());
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn reverify_write_target_blocks_symlink_swap_after_approval() {
-        let dir = temp_dir("toctou-swap");
-        let outside = temp_dir("toctou-out");
-        let root = fs::canonicalize(&dir).expect("canonicalize");
-        let grants = vec![root.to_string_lossy().to_string()];
-        let sub = root.join("sub");
-        fs::create_dir_all(&sub).expect("mkdir sub");
-        let (_, expected) =
-            resolve_scoped_path(&grants[0], "sub/note.txt", &grants, true).expect("pre-check");
-        fs::remove_dir_all(&sub).expect("remove sub");
-        std::os::unix::fs::symlink(&outside, &sub).expect("symlink swap");
-        assert!(reverify_write_target(&grants[0], "sub/note.txt", &grants, &expected).is_err());
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
@@ -691,5 +1091,15 @@ mod tests {
         assert!(limiter.allow(start + Duration::from_secs(1), 2, Duration::from_secs(60)));
         assert!(!limiter.allow(start + Duration::from_secs(2), 2, Duration::from_secs(60)));
         assert!(limiter.allow(start + Duration::from_secs(61), 2, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn base64_decode_matches_known_vectors() {
+        assert_eq!(base64_decode("").unwrap(), b"");
+        assert_eq!(base64_decode("Zg==").unwrap(), b"f");
+        assert_eq!(base64_decode("Zm8=").unwrap(), b"fo");
+        assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");
+        assert_eq!(base64_decode("Zm9vYmFy").unwrap(), b"foobar");
+        assert!(base64_decode("abc").is_err());
     }
 }

@@ -29,7 +29,7 @@ use crate::config::{ComputerUseLevel, Config, FileAccessLevel};
 use crate::state::AppCore;
 use crate::{computer_use, file_bridge, hotkeys};
 
-const MAX_HTTP_BYTES: usize = 2 * 1024 * 1024;
+const MAX_HTTP_BYTES: usize = 10 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_KEEPALIVE_REQUESTS: usize = 64;
 const MAX_CONCURRENT_CONNS: usize = 16;
@@ -135,7 +135,9 @@ fn fill_random_bytes(bytes: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn random_hex(num_bytes: usize) -> Result<String, String> {
+/// Generates a hex-encoded random string using the OS CSPRNG (used for bearer
+/// tokens, session IDs, and separate Trusted chat capability tokens).
+pub fn random_hex(num_bytes: usize) -> Result<String, String> {
     let mut bytes = vec![0u8; num_bytes];
     fill_random_bytes(&mut bytes)?;
     let mut hex = String::with_capacity(num_bytes * 2);
@@ -718,8 +720,15 @@ pub fn serve_connection(
             .host
             .as_deref()
             .is_some_and(|h| is_valid_host_header(h, port));
-        let token_ok = extract_bearer_token(meta.authorization.as_deref())
-            .is_some_and(|tok| constant_time_eq(tok.as_bytes(), expected_token.as_bytes()));
+        let config_now = config_provider();
+        let auth_result = authenticate_token(
+            extract_bearer_token(meta.authorization.as_deref()),
+            expected_token,
+            &config_now,
+            crate::config::now_epoch_secs(),
+        );
+        let auth_ctx = auth_result.as_ref().ok().cloned();
+        let token_ok = auth_ctx.is_some();
 
         if !host_ok && !token_ok {
             write_rejection(
@@ -732,6 +741,7 @@ pub fn serve_connection(
             );
             return;
         }
+        let unauth_reason = auth_result.err().unwrap_or("unauthorized");
 
         let session_header = [("Mcp-Session-Id", session_id)];
         match meta.method.as_str() {
@@ -755,8 +765,8 @@ pub fn serve_connection(
                         &mut stream,
                         &meta,
                         "401 Unauthorized",
-                        "unauthorized",
-                        r#"{"error":"unauthorized"}"#,
+                        unauth_reason,
+                        &format!(r#"{{"error":"{unauth_reason}"}}"#),
                         &[],
                     );
                     return;
@@ -779,8 +789,8 @@ pub fn serve_connection(
                         &mut stream,
                         &meta,
                         "401 Unauthorized",
-                        "unauthorized",
-                        r#"{"error":"unauthorized"}"#,
+                        unauth_reason,
+                        &format!(r#"{{"error":"{unauth_reason}"}}"#),
                         &[],
                     );
                     return;
@@ -807,8 +817,8 @@ pub fn serve_connection(
                         &mut stream,
                         &meta,
                         "401 Unauthorized",
-                        "unauthorized",
-                        r#"{"error":"unauthorized"}"#,
+                        unauth_reason,
+                        &format!(r#"{{"error":"{unauth_reason}"}}"#),
                         &[],
                     );
                     return;
@@ -895,7 +905,8 @@ pub fn serve_connection(
         };
 
         let config = config_provider();
-        let ok = match handle_jsonrpc(&payload, &config) {
+        let active_auth = auth_ctx.unwrap_or_default();
+        let ok = match handle_jsonrpc_with_auth(&payload, &config, &active_auth) {
             Some(response) => write_response(
                 &mut stream,
                 "200 OK",
@@ -919,9 +930,53 @@ pub fn serve_connection(
     }
 }
 
+/// Validates either the main MCP bearer token OR a separate named Trusted
+/// chat capability token (enforcing session expiry and kill-switch cooldown).
+pub fn authenticate_token(
+    presented: Option<&str>,
+    expected_token: &str,
+    config: &Config,
+    now: u64,
+) -> Result<computer_use::AuthContext, &'static str> {
+    let Some(token) = presented else {
+        return Err("unauthorized");
+    };
+    if constant_time_eq(token.as_bytes(), expected_token.as_bytes()) {
+        let trusted_active = computer_use::is_general_trust_active(&config.computer_use, now);
+        return Ok(computer_use::AuthContext {
+            trusted_active,
+            chat_label: None,
+        });
+    }
+    for session in &config.computer_use.trusted_chats {
+        if constant_time_eq(token.as_bytes(), session.token.as_bytes()) {
+            if computer_use::is_trust_cooldown_active(&config.computer_use, now) {
+                return Err("trust_cooldown_active");
+            }
+            if session.expires_at_epoch.is_some_and(|exp| now >= exp) {
+                return Err("trusted_chat_expired");
+            }
+            return Ok(computer_use::AuthContext {
+                trusted_active: true,
+                chat_label: Some(session.label.clone()),
+            });
+        }
+    }
+    Err("unauthorized")
+}
+
 /// Pure JSON-RPC 2.0 MCP router (supports `initialize`, `ping`, `tools/list`,
 /// `tools/call`). Notifications without an `id` return `None`.
+#[cfg(test)]
 pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
+    handle_jsonrpc_with_auth(request, config, &computer_use::AuthContext::default())
+}
+
+pub fn handle_jsonrpc_with_auth(
+    request: &Value,
+    config: &Config,
+    auth: &computer_use::AuthContext,
+) -> Option<Value> {
     let id = request.get("id").cloned();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -975,7 +1030,8 @@ pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
                     }),
                 })
             } else if computer_use::handles_tool(name) {
-                let outcome = computer_use::call_tool(name, &args, &config.computer_use);
+                let outcome =
+                    computer_use::call_tool_with_auth(name, &args, &config.computer_use, auth);
                 id.map(|id| match outcome {
                     Ok(computer_use::ToolOutput::Text(text)) => json!({
                         "jsonrpc": "2.0",
@@ -1140,6 +1196,34 @@ mod tests {
             &config,
         );
         assert!(notif.is_none());
+    }
+
+    #[test]
+    fn capability_token_auth_respects_expiry_and_cooldown() {
+        let mut cfg = Config::default();
+        cfg.computer_use.trusted_chats.push(crate::config::TrustedChatSession {
+            id: "c1".into(),
+            label: "Side chat".into(),
+            token: "cap-secret-token".into(),
+            expiry: crate::config::TrustedExpiry::Minutes30,
+            created_at_epoch: 1000,
+            expires_at_epoch: Some(2800),
+        });
+        let ok = authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500)
+            .expect("valid cap token");
+        assert!(ok.trusted_active);
+        assert_eq!(ok.chat_label.as_deref(), Some("Side chat"));
+
+        assert_eq!(
+            authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 2800),
+            Err("trusted_chat_expired")
+        );
+
+        cfg.computer_use.trust_cooldown_until = Some(2000);
+        assert_eq!(
+            authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500),
+            Err("trust_cooldown_active")
+        );
     }
 
     #[test]

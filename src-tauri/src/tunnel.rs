@@ -10,9 +10,13 @@
 //! - Passes `--http-host-header 127.0.0.1:<port>` so the local MCP server
 //!   receives the loopback Host header (and also accepts tunnel Host with a
 //!   valid 256-bit bearer token).
-//! - Health-checks MCP `initialize` through the public tunnel URL before
-//!   reporting `ready`; passes the bearer token via `curl --config -` stdin
-//!   only (never on the command line, never in temp files, never in logs).
+//! - Health-checks MCP `initialize` through the public tunnel URL over a
+//!   96-second backoff schedule with exact DNS/connect/TLS/HTTP/body error
+//!   classification, sanitized curl stderr logging, and a DNS-over-HTTPS
+//!   fallback (pinning the resolved IP via `resolve = "<host>:443:<ip>"` so
+//!   TLS SNI and Host stay intact). Keeps the tunnel alive and Connector URL
+//!   copyable during DNS propagation and reports `ready_dns_warning` instead
+//!   of killing a healthy tunnel when only local DNS lags.
 //! - Stops immediately on kill switch, bridge disable, or app quit.
 
 use std::fs::{self, File};
@@ -523,6 +527,175 @@ fn spawn_download_cmd(part: &Path) -> Result<Child, String> {
     }
 }
 
+/// Backoff delays (seconds) between health-check attempts (total = 96 s).
+pub const HEALTH_BACKOFF_SECS: &[u64] = &[2, 2, 3, 3, 4, 5, 5, 6, 8, 8, 10, 10, 10, 10, 10];
+
+/// Structured outcome of a single tunnel health-check attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HealthCheckError {
+    DnsResolve(String),
+    Connect(String),
+    Tls(String),
+    HttpStatus(u16),
+    InvalidBody(String),
+    Other(i32, String),
+}
+
+impl HealthCheckError {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::DnsResolve(_) => "dns_resolve",
+            Self::Connect(_) => "connect",
+            Self::Tls(_) => "tls",
+            Self::HttpStatus(_) => "http_status",
+            Self::InvalidBody(_) => "invalid_body",
+            Self::Other(_, _) => "curl_error",
+        }
+    }
+
+    pub fn user_message(&self, host: &str) -> String {
+        match self {
+            Self::DnsResolve(detail) => format!(
+                "Could not resolve {host} locally (DNS propagation or VPN/local resolver lag): {detail}"
+            ),
+            Self::Connect(detail) => format!("Could not connect to {host}: {detail}"),
+            Self::Tls(detail) => format!("TLS handshake failed for {host}: {detail}"),
+            Self::HttpStatus(code) => format!("Tunnel reached, but returned HTTP {code}"),
+            Self::InvalidBody(detail) => format!("Unexpected MCP initialize response: {detail}"),
+            Self::Other(code, detail) => format!("curl exit {code}: {detail}"),
+        }
+    }
+}
+
+/// Sanitizes curl stderr into one safe line (never contains tokens or bodies).
+pub fn sanitize_curl_stderr(raw: &str) -> String {
+    let single: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || ch == '\r' || ch == '\n' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let trimmed = single.split_whitespace().collect::<Vec<_>>().join(" ");
+    let redacted = crate::logging::redact(&trimmed);
+    if redacted.len() > 160 {
+        format!("{}...", &redacted[..160])
+    } else {
+        redacted
+    }
+}
+
+/// Maps a curl exit code + stderr into a structured `HealthCheckError`.
+pub fn classify_curl_error(exit_code: i32, stderr: &str) -> HealthCheckError {
+    let detail = sanitize_curl_stderr(stderr);
+    let safe_detail = if detail.is_empty() {
+        format!("curl exit {exit_code}")
+    } else {
+        detail
+    };
+    match exit_code {
+        6 => HealthCheckError::DnsResolve(safe_detail),
+        7 | 28 => HealthCheckError::Connect(safe_detail),
+        35 | 51 | 58 | 60 => HealthCheckError::Tls(safe_detail),
+        other => HealthCheckError::Other(other, safe_detail),
+    }
+}
+
+/// Extracts the first IPv4 A record from Cloudflare's DoH `application/dns-json` response.
+pub fn parse_doh_a_record(json_text: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_text).ok()?;
+    let answers = val.get("Answer")?.as_array()?;
+    for entry in answers {
+        let rr_type = entry.get("type").and_then(serde_json::Value::as_u64);
+        if rr_type != Some(1) {
+            continue;
+        }
+        let Some(ip) = entry.get("data").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if ip.parse::<std::net::Ipv4Addr>().is_ok() {
+            return Some(ip.to_string());
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HealthLoopOutcome {
+    Ready { via_doh: bool },
+    ReadyDnsWarning { last_error: String },
+    Failed { reason: String },
+    Cancelled,
+}
+
+/// Pure testable retry loop over `HEALTH_BACKOFF_SECS` (96 s total).
+/// Keeps a live tunnel running on persistent local DNS failure (`ReadyDnsWarning`).
+pub fn run_health_check_loop(
+    host: &str,
+    delays_secs: &[u64],
+    mut is_cancelled: impl FnMut() -> bool,
+    mut is_child_alive: impl FnMut() -> bool,
+    mut check_direct: impl FnMut() -> Result<(), HealthCheckError>,
+    mut resolve_doh: impl FnMut() -> Option<String>,
+    mut check_pinned: impl FnMut(&str) -> Result<(), HealthCheckError>,
+    mut sleep_secs: impl FnMut(u64),
+    mut on_waiting: impl FnMut(usize, usize, &HealthCheckError),
+) -> HealthLoopOutcome {
+    let total = delays_secs.len();
+    let mut last_err: Option<HealthCheckError> = None;
+    let mut pinned_ip: Option<String> = None;
+
+    for (idx, delay) in delays_secs.iter().enumerate() {
+        if is_cancelled() {
+            return HealthLoopOutcome::Cancelled;
+        }
+        if !is_child_alive() {
+            return HealthLoopOutcome::Failed {
+                reason: "cloudflared exited during health check".to_string(),
+            };
+        }
+        match check_direct() {
+            Ok(()) => return HealthLoopOutcome::Ready { via_doh: false },
+            Err(err) => {
+                if matches!(err, HealthCheckError::DnsResolve(_)) {
+                    if pinned_ip.is_none() {
+                        pinned_ip = resolve_doh();
+                    }
+                    if let Some(ref ip) = pinned_ip {
+                        if check_pinned(ip).is_ok() {
+                            return HealthLoopOutcome::Ready { via_doh: true };
+                        }
+                    }
+                }
+                on_waiting(idx + 1, total, &err);
+                last_err = Some(err);
+                if idx + 1 < total {
+                    sleep_secs(*delay);
+                }
+            }
+        }
+    }
+
+    match last_err {
+        Some(HealthCheckError::DnsResolve(detail)) if is_child_alive() => {
+            HealthLoopOutcome::ReadyDnsWarning {
+                last_error: format!(
+                    "Tunnel process is running, but local health check could not resolve {host} (local DNS or VPN lag: {detail}). Muse cloud may still reach it; test in Settings, Connectors."
+                ),
+            }
+        }
+        Some(other) => HealthLoopOutcome::Failed {
+            reason: other.user_message(host),
+        },
+        None => HealthLoopOutcome::Failed {
+            reason: format!("health check did not run for {host}"),
+        },
+    }
+}
+
 fn start_and_monitor(
     app: &AppHandle,
     gen: u64,
@@ -613,47 +786,110 @@ fn start_and_monitor(
         return Err("timed out waiting for trycloudflare.com URL".to_string());
     };
     let connector_url = format!("{public_url}/mcp");
+    let host = public_url
+        .strip_prefix("https://")
+        .unwrap_or(&public_url)
+        .to_string();
     set_state(
-        "health_checking",
-        "Verifying MCP initialize through tunnel...",
+        "waiting_dns",
+        &format!(
+            "Waiting for DNS propagation for {host} (up to 96 s; Connector URL is ready to copy)..."
+        ),
         Some(public_url.clone()),
         false,
     );
     options::notify_changed(app);
 
-    let mut healthy = false;
-    for attempt in 1..=8 {
-        if is_stale(gen) {
+    let started_at = Instant::now();
+    let app_wait = app.clone();
+    let host_wait = host.clone();
+    let pub_wait = public_url.clone();
+    let outcome = run_health_check_loop(
+        &host,
+        HEALTH_BACKOFF_SECS,
+        || is_stale(gen),
+        || {
+            TUNNEL_CHILD
+                .lock()
+                .ok()
+                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()))
+                .is_none()
+        },
+        || health_check_tunnel(&connector_url, &host, token, None),
+        || query_doh_ipv4(&host),
+        |ip| health_check_tunnel(&connector_url, &host, token, Some(ip)),
+        |secs| {
+            let step_end = Instant::now() + Duration::from_secs(secs);
+            while Instant::now() < step_end {
+                if is_stale(gen) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        },
+        |attempt, total, err| {
+            let elapsed = started_at.elapsed().as_secs();
+            let msg = err.user_message(&host_wait);
+            log::info!(
+                "tunnel health check attempt {attempt}/{total} elapsed={elapsed}s host={host_wait} kind={} detail=\"{}\"",
+                err.kind(),
+                sanitize_curl_stderr(&msg)
+            );
+            let phase = if matches!(err, HealthCheckError::DnsResolve(_)) {
+                "waiting_dns"
+            } else {
+                "health_checking"
+            };
+            set_state(
+                phase,
+                &format!("Attempt {attempt}/{total} ({elapsed}s): {msg}"),
+                Some(pub_wait.clone()),
+                false,
+            );
+            options::notify_changed(&app_wait);
+        },
+    );
+
+    match outcome {
+        HealthLoopOutcome::Cancelled => {
             kill_child_slot(&TUNNEL_CHILD);
             return Ok(());
         }
-        match health_check_tunnel(&connector_url, token) {
-            Ok(()) => {
-                healthy = true;
-                break;
-            }
-            Err(reason) => {
-                log::info!("tunnel health check attempt {attempt}/8 failed: {reason}");
-                thread::sleep(Duration::from_secs(2));
-            }
+        HealthLoopOutcome::Failed { reason } => {
+            kill_child_slot(&TUNNEL_CHILD);
+            return Err(reason);
+        }
+        HealthLoopOutcome::Ready { via_doh } => {
+            let mode = if via_doh {
+                "health check passed via DoH IP pinning"
+            } else {
+                "health check passed"
+            };
+            log::info!("built-in tunnel ready host={host} ({mode})");
+            audit::record("tunnel", "ready", "allowed", &host, mode);
+            set_state(
+                "ready",
+                &format!(
+                    "Tunnel ready ({mode}). Quick-tunnel URL changes on restart; no Cloudflare account needed."
+                ),
+                Some(public_url),
+                true,
+            );
+            options::notify_changed(app);
+        }
+        HealthLoopOutcome::ReadyDnsWarning { last_error } => {
+            log::warn!("built-in tunnel running with local DNS warning host={host}: {last_error}");
+            audit::record(
+                "tunnel",
+                "ready_dns_warning",
+                "allowed",
+                &host,
+                "local DNS failed after 96s; tunnel kept alive for Muse cloud",
+            );
+            set_state("ready_dns_warning", &last_error, Some(public_url), false);
+            options::notify_changed(app);
         }
     }
-
-    if !healthy {
-        kill_child_slot(&TUNNEL_CHILD);
-        return Err("tunnel started, but MCP initialize health check failed".to_string());
-    }
-
-    let host = public_url.strip_prefix("https://").unwrap_or(&public_url);
-    log::info!("built-in tunnel ready host={host}");
-    audit::record("tunnel", "ready", "allowed", host, "health check passed");
-    set_state(
-        "ready",
-        "Tunnel ready. Quick-tunnel URL changes on restart; no Cloudflare account needed.",
-        Some(public_url),
-        true,
-    );
-    options::notify_changed(app);
 
     // Keep monitoring child lifetime until stopped or killed.
     loop {
@@ -672,10 +908,43 @@ fn start_and_monitor(
     }
 }
 
+/// Queries Cloudflare DoH for an IPv4 A record as a health-check-only fallback
+/// when the system DNS resolver has not propagated a new `trycloudflare.com` name.
+fn query_doh_ipv4(host: &str) -> Option<String> {
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let url = format!("https://1.1.1.1/dns-query?name={host}&type=A");
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "6",
+        "-H",
+        "Accept: application/dns-json",
+        &url,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    configure_hidden(&mut cmd);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let body = String::from_utf8_lossy(&output.stdout);
+    parse_doh_a_record(&body)
+}
+
 /// Calls MCP `initialize` through the public tunnel URL using `curl --config -`
 /// so the bearer token is passed via stdin only (never argv, never temp file,
-/// never logged).
-fn health_check_tunnel(connector_url: &str, token: &str) -> Result<(), String> {
+/// never logged). Optionally pins `resolved_ip` via `resolve = "<host>:443:<ip>"`
+/// while preserving TLS SNI and the HTTP `Host` header.
+fn health_check_tunnel(
+    connector_url: &str,
+    host: &str,
+    token: &str,
+    resolved_ip: Option<&str>,
+) -> Result<(), HealthCheckError> {
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let body = format!(
         r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"{MCP_PROTOCOL_VERSION}","capabilities":{{}},"clientInfo":{{"name":"rusty-muse-healthcheck","version":"{}"}}}}}}"#,
@@ -699,34 +968,46 @@ fn health_check_tunnel(connector_url: &str, token: &str) -> Result<(), String> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("could not run {curl_bin}: {e}"))?;
+        .map_err(|e| HealthCheckError::Other(-1, format!("could not run {curl_bin}: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         let safe_url = connector_url.replace(['"', '\r', '\n'], "");
+        let safe_host = host.replace(['"', '\r', '\n'], "");
         let safe_tok = token.replace(['"', '\r', '\n'], "");
         let safe_body = body.replace('"', "\\\"");
+        let resolve_line = resolved_ip
+            .map(|ip| {
+                let safe_ip = ip.replace(['"', '\r', '\n'], "");
+                format!("resolve = \"{safe_host}:443:{safe_ip}\"\n")
+            })
+            .unwrap_or_default();
         let cfg_text = format!(
-            "url = \"{safe_url}\"\nrequest = \"POST\"\nheader = \"Authorization: Bearer {safe_tok}\"\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\ndata = \"{safe_body}\"\n"
+            "url = \"{safe_url}\"\nrequest = \"POST\"\n{resolve_line}header = \"Authorization: Bearer {safe_tok}\"\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\ndata = \"{safe_body}\"\n"
         );
         stdin
             .write_all(cfg_text.as_bytes())
-            .map_err(|e| format!("could not pass health check config: {e}"))?;
+            .map_err(|e| HealthCheckError::Other(-1, format!("stdin config write failed: {e}")))?;
     }
     let output = child
         .wait_with_output()
-        .map_err(|e| format!("health check wait failed: {e}"))?;
+        .map_err(|e| HealthCheckError::Other(-1, format!("health check wait failed: {e}")))?;
     if !output.status.success() {
-        return Err(format!("curl exit {}", output.status));
+        let code = output.status.code().unwrap_or(-1);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(classify_curl_error(code, &stderr));
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let (resp_body, code) = match text.rsplit_once('\n') {
+    let (resp_body, code_str) = match text.rsplit_once('\n') {
         Some((b, c)) => (b, c.trim()),
         None => ("", text.trim()),
     };
-    if code != "200" {
-        return Err(format!("unexpected HTTP status {code}"));
+    let status_code = code_str.parse::<u16>().unwrap_or(0);
+    if status_code != 200 {
+        return Err(HealthCheckError::HttpStatus(status_code));
     }
     if !resp_body.contains("protocolVersion") {
-        return Err("response missing protocolVersion".to_string());
+        return Err(HealthCheckError::InvalidBody(
+            "response missing protocolVersion".to_string(),
+        ));
     }
     Ok(())
 }
@@ -923,5 +1204,109 @@ mod tests {
             .sha256
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn classify_curl_error_distinguishes_dns_connect_tls_and_other() {
+        assert!(matches!(
+            classify_curl_error(6, "curl: (6) Could not resolve host: abc.trycloudflare.com\n"),
+            HealthCheckError::DnsResolve(_)
+        ));
+        assert!(matches!(
+            classify_curl_error(7, "Failed to connect"),
+            HealthCheckError::Connect(_)
+        ));
+        assert!(matches!(
+            classify_curl_error(28, "Operation timed out"),
+            HealthCheckError::Connect(_)
+        ));
+        assert!(matches!(
+            classify_curl_error(60, "SSL certificate problem"),
+            HealthCheckError::Tls(_)
+        ));
+        assert!(matches!(
+            classify_curl_error(52, "Empty reply"),
+            HealthCheckError::Other(52, _)
+        ));
+        const { assert!(HEALTH_BACKOFF_SECS.len() >= 10) };
+        let total: u64 = HEALTH_BACKOFF_SECS.iter().sum();
+        assert!(total >= 90, "backoff must be >= 90s, got {total}s");
+    }
+
+    #[test]
+    fn parse_doh_a_record_extracts_ipv4_only() {
+        let json = r#"{"Status":0,"Answer":[{"name":"a.trycloudflare.com","type":28,"data":"2606:4700::1"},{"name":"a.trycloudflare.com","type":1,"data":"104.16.123.45"}]}"#;
+        assert_eq!(parse_doh_a_record(json).as_deref(), Some("104.16.123.45"));
+        assert_eq!(parse_doh_a_record(r#"{"Status":3}"#), None);
+    }
+
+    #[test]
+    fn health_loop_handles_delayed_dns_doh_and_persistent_dns_warning() {
+        // Delayed DNS succeeds on attempt 3.
+        let mut count = 0;
+        let ok = run_health_check_loop(
+            "test.trycloudflare.com",
+            &[1, 1, 1, 1],
+            || false,
+            || true,
+            || {
+                count += 1;
+                if count < 3 {
+                    Err(HealthCheckError::DnsResolve("nxdomain".into()))
+                } else {
+                    Ok(())
+                }
+            },
+            || None,
+            |_| Err(HealthCheckError::Connect("unused".into())),
+            |_| {},
+            |_, _, _| {},
+        );
+        assert_eq!(ok, HealthLoopOutcome::Ready { via_doh: false });
+
+        // DoH IP pinning rescues local curl 6 failure.
+        let doh = run_health_check_loop(
+            "test.trycloudflare.com",
+            &[1, 1],
+            || false,
+            || true,
+            || Err(HealthCheckError::DnsResolve("nxdomain".into())),
+            || Some("104.16.123.45".into()),
+            |ip| {
+                assert_eq!(ip, "104.16.123.45");
+                Ok(())
+            },
+            |_| {},
+            |_, _, _| {},
+        );
+        assert_eq!(doh, HealthLoopOutcome::Ready { via_doh: true });
+
+        // Persistent local DNS failure keeps alive tunnel with warning.
+        let warn = run_health_check_loop(
+            "test.trycloudflare.com",
+            &[1, 1],
+            || false,
+            || true,
+            || Err(HealthCheckError::DnsResolve("nxdomain".into())),
+            || None,
+            |_| Err(HealthCheckError::Connect("unused".into())),
+            |_| {},
+            |_, _, _| {},
+        );
+        assert!(matches!(warn, HealthLoopOutcome::ReadyDnsWarning { .. }));
+
+        // HTTP error fails hard with exact status message.
+        let http_err = run_health_check_loop(
+            "test.trycloudflare.com",
+            &[1],
+            || false,
+            || true,
+            || Err(HealthCheckError::HttpStatus(502)),
+            || None,
+            |_| Err(HealthCheckError::Connect("unused".into())),
+            |_| {},
+            |_, _, _| {},
+        );
+        assert!(matches!(http_err, HealthLoopOutcome::Failed { reason } if reason.contains("502")));
     }
 }
