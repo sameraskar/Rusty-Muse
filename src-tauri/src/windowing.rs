@@ -164,6 +164,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // A crash or an installer can leave our cloudflared running; end it before
     // the bridge (and maybe a new tunnel) starts (A-11, Req 6.8).
     crate::tunnel::cleanup_stale(&crate::tunnel::tunnel_dir(app));
+    // After an update that stopped an active tunnel, hold the tunnel and ask
+    // once before the bridge starts it again (A-11, Req 6.3).
+    crate::reconnect_ui::show_on_startup(app);
     crate::mcp_server::reconcile(app);
     Ok(())
 }

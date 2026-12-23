@@ -116,6 +116,14 @@ static CANCEL_FLAG: AtomicBool = AtomicBool::new(false);
 static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 static DL_BYTES: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Set while the reconnect popup waits for the user after an update, so the
+/// bridge start does not bring the tunnel back silently (A-11, Req 6.3).
+static RECONNECT_HOLD: AtomicBool = AtomicBool::new(false);
+
+/// Holds or releases the automatic tunnel start for the reconnect popup.
+pub fn set_reconnect_hold(hold: bool) {
+    RECONNECT_HOLD.store(hold, Ordering::SeqCst);
+}
 
 /// Child slot tagged with the worker generation that filled it (A-07), so a
 /// stale worker can never take, kill or poll a newer worker's child.
@@ -609,9 +617,10 @@ pub fn remove_binary(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Starts the tunnel automatically on bridge start ONLY if the user previously
-/// enabled it and the verified binary is already installed.
+/// enabled it and the verified binary is already installed. Does nothing while
+/// the reconnect popup holds the tunnel after an update.
 pub fn start_if_ready(app: &AppHandle) {
-    if current_worker_active() {
+    if RECONNECT_HOLD.load(Ordering::SeqCst) || current_worker_active() {
         return;
     }
     let config = app.state::<AppCore>().config_snapshot();

@@ -2,18 +2,25 @@
 //! active tunnel.
 //!
 //! Runs as a separate local window (`label = "reconnect"`) with its own minimal
-//! capability file. Every command checks the window label, `on_navigation`
-//! allows only the exact `reconnect.html` URL, and the remote `muse.ai` main
-//! window keeps zero API access.
+//! capability file (`capabilities/reconnect.json`). Every command checks the
+//! window label, `on_navigation` allows only the exact `reconnect.html` URL,
+//! and the remote `muse.ai` main window keeps zero API access.
 //!
-//! This file currently holds the pure decision helpers as stubs with the beta.4
-//! behaviour. Tasks 11.5 to 11.8 implement them and wire in the window and
-//! commands.
+//! The saved marker is cleared as soon as the popup is prepared, so it shows
+//! once even if Rusty Muse crashes while it is open. Until the user answers,
+//! `tunnel::start_if_ready` is held so the tunnel does not start silently.
 
-// Tasks 11.5 to 11.8 wire these items in; until then only tests use them.
-#![cfg_attr(not(test), allow(dead_code))]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::thread;
 
-use tauri::Url;
+use serde::Serialize;
+use tauri::{
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+use crate::state::AppCore;
+use crate::{mcp_server, windowing};
 
 pub const RECONNECT_WINDOW_LABEL: &str = "reconnect";
 
@@ -21,6 +28,13 @@ pub const RECONNECT_WINDOW_LABEL: &str = "reconnect";
 const RECONNECT_PAGE: &str = "http://tauri.localhost/reconnect.html";
 #[cfg(target_os = "linux")]
 const RECONNECT_PAGE: &str = "tauri://localhost/reconnect.html";
+
+const POPUP_TITLE: &str = "Rusty Muse tunnel reconnect needed";
+
+/// Version whose install stopped the tunnel, for `reconnect_get_state`.
+static VERSION: Mutex<Option<String>> = Mutex::new(None);
+/// True once **Start tunnel now** succeeded, so closing keeps the tunnel on.
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// What startup does about the reconnect popup.
 #[derive(Debug, PartialEq, Eq)]
@@ -38,26 +52,234 @@ pub enum ReconnectAnswer {
     Closed,
 }
 
-/// Decides from the saved reconnect-pending marker whether to show the popup.
-pub fn startup_decision(marker: Option<&str>) -> StartupAction {
-    let _ = marker;
-    StartupAction::Normal
+/// What the popup shows. The Connector URL and token are only sent once the
+/// tunnel is ready.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReconnectState {
+    pub version: String,
+    pub phase: String,
+    pub detail: String,
+    pub connector_url: Option<String>,
+    pub token: Option<String>,
 }
 
-/// The marker value to save after the popup was handled with `answer`.
+/// Decides from the saved reconnect-pending marker whether to show the popup.
+pub fn startup_decision(marker: Option<&str>) -> StartupAction {
+    match marker {
+        Some(version) => StartupAction::ShowReconnect {
+            version: version.to_string(),
+        },
+        None => StartupAction::Normal,
+    }
+}
+
+/// The marker value to save after the popup was handled with `answer`. Every
+/// answer, closing the window included, clears it so the popup shows once.
 pub fn marker_after(answer: ReconnectAnswer, marker: Option<String>) -> Option<String> {
-    let _ = answer;
-    marker
+    let _ = (answer, marker);
+    None
 }
 
 pub fn ensure_reconnect_window(label: &str) -> Result<(), String> {
-    let _ = label;
-    Ok(())
+    if label == RECONNECT_WINDOW_LABEL {
+        Ok(())
+    } else {
+        log::warn!("blocked reconnect popup command from unexpected window label={label}");
+        Err("forbidden".to_string())
+    }
 }
 
 pub fn is_reconnect_url(url: &Url) -> bool {
-    let _ = url;
-    true
+    url.as_str() == RECONNECT_PAGE
+}
+
+/// Maps a button choice from the popup. Anything unknown means **Later**.
+pub fn answer_for(choice: &str) -> ReconnectAnswer {
+    match choice.trim().to_ascii_lowercase().as_str() {
+        "options" => ReconnectAnswer::OpenOptions,
+        _ => ReconnectAnswer::Later,
+    }
+}
+
+/// The explanation shown in the popup and in the native fallback dialog.
+pub fn reconnect_message(version: &str) -> String {
+    format!(
+        "Rusty Muse stopped the built-in tunnel to install version {version}. The Connector URL \
+         and the bearer token have changed, so muse.ai needs the new values."
+    )
+}
+
+/// Tunnel phases in which the Connector URL works.
+pub fn is_ready_phase(phase: &str) -> bool {
+    phase == "ready" || phase == "ready_dns_warning"
+}
+
+/// Reads the reconnect marker and, when one is saved, holds the tunnel and
+/// clears the marker at once. Runs before the bridge starts, so
+/// `tunnel::start_if_ready` already sees the hold.
+pub fn prepare_hold(app: &AppHandle) -> Option<String> {
+    let config = app.state::<AppCore>().config_snapshot();
+    let marker = config.tunnel_reconnect_pending;
+    let StartupAction::ShowReconnect { version } = startup_decision(marker.as_deref()) else {
+        return None;
+    };
+    crate::tunnel::set_reconnect_hold(true);
+    STARTED.store(false, Ordering::SeqCst);
+    windowing::change_config(app, |config| {
+        config.tunnel_reconnect_pending = None;
+    });
+    log::info!("update to {version} stopped the tunnel, showing the reconnect popup");
+    Some(version)
+}
+
+/// Shows the reconnect popup when an update stopped an active tunnel. Call
+/// before `mcp_server::reconcile` at startup.
+pub fn show_on_startup(app: &AppHandle) {
+    if let Some(version) = prepare_hold(app) {
+        open(app, version);
+    }
+}
+
+/// Releases the hold and saves what the answer means. Unless the tunnel was
+/// started from the popup, the tunnel setting is turned off so it does not
+/// start silently at the next launch.
+fn finish(app: &AppHandle, answer: ReconnectAnswer) {
+    crate::tunnel::set_reconnect_hold(false);
+    let started = STARTED.load(Ordering::SeqCst);
+    windowing::change_config(app, |config| {
+        let marker = config.tunnel_reconnect_pending.take();
+        config.tunnel_reconnect_pending = marker_after(answer, marker);
+        if !started {
+            config.tunnel_enabled = false;
+        }
+    });
+}
+
+/// Opens the reconnect popup for `version`.
+pub fn open(app: &AppHandle, version: String) {
+    if let Ok(mut slot) = VERSION.lock() {
+        *slot = Some(version.clone());
+    }
+    if let Some(existing) = app.get_webview_window(RECONNECT_WINDOW_LABEL) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let built = WebviewWindowBuilder::new(
+        app,
+        RECONNECT_WINDOW_LABEL,
+        WebviewUrl::App("reconnect.html".into()),
+    )
+    .title(POPUP_TITLE)
+    .inner_size(560.0, 480.0)
+    .min_inner_size(460.0, 400.0)
+    .center()
+    .on_navigation(|url| {
+        if is_reconnect_url(url) {
+            true
+        } else {
+            log::warn!(
+                "blocked navigation from reconnect popup to {}",
+                crate::navigation::origin_label(url)
+            );
+            false
+        }
+    })
+    .build();
+
+    let window = match built {
+        Ok(window) => window,
+        Err(error) => {
+            log::warn!("could not open the reconnect popup ({error}), using a native dialog");
+            fallback(app, &version);
+            return;
+        }
+    };
+
+    crate::own_ui::guard_until_destroyed(&window);
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            finish(&handle, ReconnectAnswer::Closed);
+        }
+    });
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// Tells the user with a native dialog and leaves the tunnel stopped.
+fn fallback(app: &AppHandle, version: &str) {
+    finish(app, ReconnectAnswer::Closed);
+    let message = reconnect_message(version);
+    let spawned = thread::Builder::new()
+        .name("muse-reconnect-notice".to_string())
+        .spawn(move || crate::dialogs::tell(POPUP_TITLE, &message));
+    if let Err(error) = spawned {
+        log::warn!("could not show the reconnect notice: {error}");
+    }
+}
+
+#[tauri::command]
+pub fn reconnect_get_state(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<ReconnectState, String> {
+    ensure_reconnect_window(window.label())?;
+    let version = VERSION
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_default();
+    let tunnel = crate::tunnel::snapshot(&app);
+    let ready = is_ready_phase(&tunnel.state);
+    let connector_url = tunnel.connector_url.filter(|_| ready);
+    let token = mcp_server::status().1.filter(|_| ready);
+    Ok(ReconnectState {
+        version,
+        phase: tunnel.state,
+        detail: tunnel.detail,
+        connector_url,
+        token,
+    })
+}
+
+#[tauri::command]
+pub fn reconnect_start(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_reconnect_window(window.label())?;
+    crate::tunnel::set_reconnect_hold(false);
+    windowing::change_config(&app, |config| config.tunnel_enabled = true);
+    mcp_server::reconcile(&app);
+    if let Err(error) = crate::tunnel::enable(&app) {
+        windowing::change_config(&app, |config| config.tunnel_enabled = false);
+        return Err(error);
+    }
+    STARTED.store(true, Ordering::SeqCst);
+    windowing::change_config(&app, |config| {
+        let marker = config.tunnel_reconnect_pending.take();
+        config.tunnel_reconnect_pending = marker_after(ReconnectAnswer::StartTunnel, marker);
+    });
+    log::info!("tunnel started from the reconnect popup");
+    crate::options::notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reconnect_respond(
+    window: WebviewWindow,
+    app: AppHandle,
+    choice: String,
+) -> Result<(), String> {
+    ensure_reconnect_window(window.label())?;
+    let answer = answer_for(&choice);
+    finish(&app, answer);
+    if answer == ReconnectAnswer::OpenOptions {
+        crate::options::open(&app);
+    }
+    if let Some(win) = app.get_webview_window(RECONNECT_WINDOW_LABEL) {
+        let _ = win.destroy();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -118,5 +340,33 @@ mod tests {
         assert!(!is_reconnect_url(
             &Url::parse(&format!("{RECONNECT_PAGE}?x=1")).unwrap()
         ));
+    }
+
+    #[test]
+    fn popup_buttons_map_to_answers_and_unknown_means_later() {
+        assert_eq!(answer_for("options"), ReconnectAnswer::OpenOptions);
+        assert_eq!(answer_for(" Options "), ReconnectAnswer::OpenOptions);
+        assert_eq!(answer_for("later"), ReconnectAnswer::Later);
+        assert_eq!(answer_for("start"), ReconnectAnswer::Later);
+        assert_eq!(answer_for(""), ReconnectAnswer::Later);
+    }
+
+    #[test]
+    fn message_names_the_version_and_the_changed_values() {
+        let text = reconnect_message("1.2.0-beta.5");
+        assert!(text.contains("install version 1.2.0-beta.5."));
+        assert!(text.contains("Connector URL"));
+        assert!(text.contains("bearer token have changed"));
+        assert!(!text.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn url_and_token_are_only_shown_once_the_tunnel_is_ready() {
+        assert!(is_ready_phase("ready"));
+        assert!(is_ready_phase("ready_dns_warning"));
+        assert!(!is_ready_phase("downloading"));
+        assert!(!is_ready_phase("starting"));
+        assert!(!is_ready_phase("error"));
+        assert!(!is_ready_phase("disabled"));
     }
 }

@@ -15,6 +15,9 @@ fn main() {
             "options_set_denied_apps",
             "update_get_offer",
             "update_respond",
+            "reconnect_get_state",
+            "reconnect_start",
+            "reconnect_respond",
         ]),
     ))
     .expect("failed to run tauri build");

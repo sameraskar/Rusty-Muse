@@ -83,6 +83,9 @@ fn main() {
             options::options_set_denied_apps,
             update_ui::update_get_offer,
             update_ui::update_respond,
+            reconnect_ui::reconnect_get_state,
+            reconnect_ui::reconnect_start,
+            reconnect_ui::reconnect_respond,
         ])
         .setup(|app| {
             #[cfg(windows)]

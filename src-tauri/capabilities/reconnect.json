@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "reconnect",
+  "description": "Scoped strictly to the local tunnel reconnect popup shown once after an update. The remote muse.ai main window never receives these permissions.",
+  "windows": ["reconnect"],
+  "permissions": [
+    "allow-reconnect-get-state",
+    "allow-reconnect-start",
+    "allow-reconnect-respond"
+  ]
+}
