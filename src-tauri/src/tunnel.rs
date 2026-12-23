@@ -328,9 +328,12 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
     let spawned = thread::Builder::new()
         .name("muse-tunnel".to_string())
         .spawn(move || {
+            let guard = WorkerGuard::new(gen);
             let outcome = run_worker(&app_clone, gen, &dir, &bin, port, &token);
+            // Clear the flag before notifying, so Options sees the final
+            // state. The guard only matters when `run_worker` panics.
+            drop(guard);
             if GENERATION.load(Ordering::SeqCst) == gen {
-                WORKER_ACTIVE.store(false, Ordering::SeqCst);
                 if let Err(reason) = outcome {
                     if !CANCEL_FLAG.load(Ordering::SeqCst) {
                         log::warn!("tunnel worker stopped: {reason}");
@@ -346,6 +349,38 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
         return Err(format!("could not spawn tunnel worker: {error}"));
     }
     Ok(())
+}
+
+/// Owns the worker-active flag for one tunnel generation. Its `Drop` also runs
+/// while a panic unwinds, so a worker that panics can never leave the flag set
+/// and block every later Enable tunnel (A-10, Req 5.5). A guard from a stale
+/// generation leaves the flag and state alone, since a newer worker owns them.
+struct WorkerGuard {
+    gen: u64,
+}
+
+impl WorkerGuard {
+    fn new(gen: u64) -> Self {
+        Self { gen }
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if GENERATION.load(Ordering::SeqCst) != self.gen {
+            return;
+        }
+        WORKER_ACTIVE.store(false, Ordering::SeqCst);
+        if thread::panicking() {
+            log::error!("tunnel worker panicked");
+            set_state(
+                "error",
+                "Tunnel worker stopped unexpectedly. Press Enable tunnel to retry.",
+                None,
+                false,
+            );
+        }
+    }
 }
 
 fn is_stale(gen: u64) -> bool {
@@ -581,11 +616,7 @@ pub fn sanitize_curl_stderr(raw: &str) -> String {
         .collect();
     let trimmed = single.split_whitespace().collect::<Vec<_>>().join(" ");
     let redacted = crate::logging::redact(&trimmed);
-    if redacted.len() > 160 {
-        format!("{}...", &redacted[..160])
-    } else {
-        redacted
-    }
+    crate::util::truncate_chars(&redacted, 160)
 }
 
 /// Maps a curl exit code + stderr into a structured `HealthCheckError`.
@@ -1328,6 +1359,24 @@ mod tests {
             sanitize_curl_stderr("curl: (6)\r\nno host"),
             "curl: (6) no host"
         );
+    }
+
+    #[test]
+    fn worker_guard_clears_flag_and_reports_error_when_worker_panics() {
+        // A-10, Req 5.5: a panicking worker used to leave WORKER_ACTIVE set,
+        // so every later Enable tunnel returned Ok without starting anything.
+        let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        WORKER_ACTIVE.store(true, Ordering::SeqCst);
+        set_state("starting", "test", None, false);
+        let outcome = std::panic::catch_unwind(|| {
+            let _guard = WorkerGuard::new(gen);
+            panic!("boom");
+        });
+        assert!(outcome.is_err());
+        assert!(!WORKER_ACTIVE.load(Ordering::SeqCst));
+        let state = read_state();
+        assert_eq!(state.phase, "error");
+        assert!(state.detail.contains("Enable tunnel"));
     }
 
     #[test]

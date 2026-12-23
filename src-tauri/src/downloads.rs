@@ -184,7 +184,12 @@ fn is_reserved_device_name(name: &str) -> bool {
     }
     let bytes = stem.as_bytes();
     if bytes.len() == 4 {
-        let family = &stem[..3];
+        // `get` returns None when byte 3 is inside a character: a non-ASCII
+        // stem is never a device name.
+        let family = match stem.get(..3) {
+            Some(family) => family,
+            None => return false,
+        };
         if (family == "COM" || family == "LPT") && (b'1'..=b'9').contains(&bytes[3]) {
             return true;
         }

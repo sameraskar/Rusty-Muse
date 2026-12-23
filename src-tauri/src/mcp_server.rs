@@ -443,11 +443,11 @@ fn parse_request_head(raw: &str) -> Result<ReqMeta, &'static str> {
 
 fn extract_bearer_token(header: Option<&str>) -> Option<&str> {
     let raw = header?.trim();
-    if raw.len() < 7 {
-        return None;
-    }
-    if raw[..7].eq_ignore_ascii_case("bearer ") {
-        Some(raw[7..].trim())
+    // `get` returns None when byte 7 is inside a character, so a non-ASCII
+    // header is refused instead of panicking the connection thread.
+    let scheme = raw.get(..7)?;
+    if scheme.eq_ignore_ascii_case("bearer ") {
+        raw.get(7..).map(str::trim)
     } else {
         None
     }

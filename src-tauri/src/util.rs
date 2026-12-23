@@ -15,8 +15,11 @@ use std::time::{Duration, Instant};
 /// `...` is appended, so the result holds at most `max + 3` characters and is
 /// a prefix of `s` followed by `...`. Text that already fits is returned
 /// unchanged.
-pub fn truncate_chars(_s: &str, _max: usize) -> String {
-    todo!("implemented test-first in task 4.3")
+pub fn truncate_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}...", &s[..cut]),
+        None => s.to_string(),
+    }
 }
 
 /// Writes `bytes` to `path` so that readers see either the old file or the
@@ -109,4 +112,44 @@ pub fn base64_encode(_input: &[u8]) -> String {
 /// or misplaced padding returns an error message.
 pub fn base64_decode(_input: &str) -> Result<Vec<u8>, String> {
     todo!("implemented in task 13.1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_chars_cuts_on_characters_not_bytes() {
+        assert_eq!(truncate_chars("hello", 5), "hello");
+        assert_eq!(truncate_chars("hello", 3), "hel...");
+        assert_eq!(truncate_chars("", 0), "");
+        assert_eq!(truncate_chars("a", 0), "...");
+        // A byte cut at 3 would land inside the second "ü" and panic.
+        assert_eq!(truncate_chars("üüüü", 2), "üü...");
+        assert_eq!(truncate_chars("€😀x", 2), "€😀...");
+        let long = "ü".repeat(200);
+        let cut = truncate_chars(&long, 160);
+        assert_eq!(cut.chars().count(), 163);
+        assert!(cut.starts_with(&"ü".repeat(160)));
+    }
+
+    #[test]
+    fn truncate_chars_never_panics_on_arbitrary_unicode() {
+        // Feature: beta5-audit-fixes, Property 5: Text helpers never panic on arbitrary Unicode
+        // **Validates: Requirements 5.3**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let s = rng.any_string(64);
+            let max = rng.int_in(0, 70) as usize;
+            let out = truncate_chars(&s, max);
+            assert!(out.chars().count() <= max + 3, "{out:?} too long");
+            if s.chars().count() <= max {
+                assert_eq!(out, s);
+            } else {
+                let head = out.strip_suffix("...").expect("cut ends in ...");
+                assert!(s.starts_with(head), "{head:?} not a prefix");
+                assert_eq!(head.chars().count(), max);
+            }
+        });
+    }
 }
