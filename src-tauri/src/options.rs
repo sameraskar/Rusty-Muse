@@ -17,7 +17,7 @@ use crate::{
     updater, windowing, zoom,
 };
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 static KILL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static KILL_BYPASSED: AtomicBool = AtomicBool::new(false);
