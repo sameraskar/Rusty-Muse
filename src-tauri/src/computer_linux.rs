@@ -553,7 +553,10 @@ mod tests {
             .expect("exe file name")
             .to_string_lossy()
             .to_ascii_lowercase();
-        assert!(expected.len() > 15, "test binary name should exceed comm length");
+        assert!(
+            expected.len() > 15,
+            "test binary name should exceed comm length"
+        );
         assert_eq!(process_identity(std::process::id()), expected);
     }
 }

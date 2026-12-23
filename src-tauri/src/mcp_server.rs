@@ -1381,7 +1381,10 @@ mod tests {
             )
             .as_bytes(),
         );
-        assert!(two_lengths.starts_with("HTTP/1.1 400"), "resp={two_lengths}");
+        assert!(
+            two_lengths.starts_with("HTTP/1.1 400"),
+            "resp={two_lengths}"
+        );
 
         stop.store(true, Ordering::SeqCst);
         let _ = handle.join();

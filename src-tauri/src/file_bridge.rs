@@ -1365,7 +1365,10 @@ mod tests {
             let suffix: String = (0..suffix_len).map(|_| rng.pick(&['.', ' '])).collect();
             let name = format!("{cased}{suffix}");
             rng.note("name", &name);
-            assert!(is_denied_secret_component(&name), "{name:?} must be blocked");
+            assert!(
+                is_denied_secret_component(&name),
+                "{name:?} must be blocked"
+            );
         });
     }
 }
