@@ -1182,7 +1182,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&victim).expect("read victim"), "safe");
         let meta = fs::symlink_metadata(root.join("a.txt")).expect("a.txt exists");
         assert!(meta.file_type().is_file(), "a.txt must be a regular file");
-        assert_eq!(fs::read_to_string(root.join("a.txt")).expect("read a.txt"), "PWNED");
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt")).expect("read a.txt"),
+            "PWNED"
+        );
         assert_eq!(
             fs::read_link(root.join("a.txt.tmp")).expect("planted symlink is untouched"),
             victim
@@ -1248,13 +1251,19 @@ mod tests {
             )
             .expect("write through the bridge");
 
-            assert_eq!(fs::read_to_string(root.join(&name)).expect("read target"), content);
+            assert_eq!(
+                fs::read_to_string(root.join(&name)).expect("read target"),
+                content
+            );
             if linked {
                 assert_eq!(
                     fs::read_link(&sibling_path).expect("sibling is still a symlink"),
                     pointee
                 );
-                assert_eq!(fs::read_to_string(&pointee).expect("read pointee"), sibling_content);
+                assert_eq!(
+                    fs::read_to_string(&pointee).expect("read pointee"),
+                    sibling_content
+                );
             } else {
                 let meta = fs::symlink_metadata(&sibling_path).expect("sibling still exists");
                 assert!(meta.is_file(), "sibling must stay a regular file");
@@ -1265,7 +1274,11 @@ mod tests {
             }
             let mut expected = vec![name, sibling];
             expected.sort();
-            assert_eq!(entry_names(&root), expected, "no temp file may be left behind");
+            assert_eq!(
+                entry_names(&root),
+                expected,
+                "no temp file may be left behind"
+            );
             let _ = fs::remove_dir_all(&case_dir);
         });
         let _ = fs::remove_dir_all(&base);

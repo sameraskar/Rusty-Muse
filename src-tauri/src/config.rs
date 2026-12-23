@@ -482,7 +482,10 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&victim).expect("read victim"), "safe");
         let meta = fs::symlink_metadata(&path).expect("config.json exists");
-        assert!(meta.file_type().is_file(), "config.json must be a regular file");
+        assert!(
+            meta.file_type().is_file(),
+            "config.json must be a regular file"
+        );
         let text = fs::read_to_string(&path).expect("read config");
         serde_json::from_str::<serde_json::Value>(&text).expect("config.json is valid JSON");
         assert_eq!(
