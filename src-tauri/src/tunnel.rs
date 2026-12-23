@@ -633,6 +633,7 @@ pub enum HealthLoopOutcome {
 
 /// Pure testable retry loop over `HEALTH_BACKOFF_SECS` (96 s total).
 /// Keeps a live tunnel running on persistent local DNS failure (`ReadyDnsWarning`).
+#[allow(clippy::too_many_arguments)]
 pub fn run_health_check_loop(
     host: &str,
     delays_secs: &[u64],
@@ -1209,7 +1210,10 @@ mod tests {
     #[test]
     fn classify_curl_error_distinguishes_dns_connect_tls_and_other() {
         assert!(matches!(
-            classify_curl_error(6, "curl: (6) Could not resolve host: abc.trycloudflare.com\n"),
+            classify_curl_error(
+                6,
+                "curl: (6) Could not resolve host: abc.trycloudflare.com\n"
+            ),
             HealthCheckError::DnsResolve(_)
         ));
         assert!(matches!(

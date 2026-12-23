@@ -1201,14 +1201,16 @@ mod tests {
     #[test]
     fn capability_token_auth_respects_expiry_and_cooldown() {
         let mut cfg = Config::default();
-        cfg.computer_use.trusted_chats.push(crate::config::TrustedChatSession {
-            id: "c1".into(),
-            label: "Side chat".into(),
-            token: "cap-secret-token".into(),
-            expiry: crate::config::TrustedExpiry::Minutes30,
-            created_at_epoch: 1000,
-            expires_at_epoch: Some(2800),
-        });
+        cfg.computer_use
+            .trusted_chats
+            .push(crate::config::TrustedChatSession {
+                id: "c1".into(),
+                label: "Side chat".into(),
+                token: "cap-secret-token".into(),
+                expiry: crate::config::TrustedExpiry::Minutes30,
+                created_at_epoch: 1000,
+                expires_at_epoch: Some(2800),
+            });
         let ok = authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500)
             .expect("valid cap token");
         assert!(ok.trusted_active);

@@ -231,10 +231,8 @@ fn check_components(
                 current.push(part);
                 if let Ok(meta) = fs::symlink_metadata(&current) {
                     if is_symlink_or_reparse(&meta) && !follow_symlinks {
-                        return Err(
-                            "symlink, junction, or reparse point is blocked by settings"
-                                .to_string(),
-                        );
+                        return Err("symlink, junction, or reparse point is blocked by settings"
+                            .to_string());
                     }
                 }
             }
@@ -365,10 +363,7 @@ pub fn reverify_write_target_with_opts(
 
 /// Pure-Rust RFC 4648 Base64 decoder (ignores ASCII whitespace).
 pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.is_empty() {
         return Ok(Vec::new());
     }
@@ -654,8 +649,9 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
             let (encoding, content) = match encoding_req {
                 "base64" => ("base64", computer_use::base64_encode(&slice)),
                 "utf8" => {
-                    let text = String::from_utf8(slice)
-                        .map_err(|_| "file slice is not valid UTF-8; use encoding=base64".to_string())?;
+                    let text = String::from_utf8(slice).map_err(|_| {
+                        "file slice is not valid UTF-8; use encoding=base64".to_string()
+                    })?;
                     ("utf8", text)
                 }
                 _ => {
@@ -848,7 +844,10 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 "fs_write_file",
                 "allowed",
                 rel,
-                &format!("offset={offset} bytes={} total={total} ({mode})", data.len()),
+                &format!(
+                    "offset={offset} bytes={} total={total} ({mode})",
+                    data.len()
+                ),
             );
             Ok(json!({
                 "path": rel,
@@ -1039,19 +1038,34 @@ mod tests {
             .expect("escape link");
 
         // Escaping symlink is ALWAYS blocked even with follow_symlinks = true.
-        assert!(
-            resolve_scoped_path_with_opts(&grants[0], "escape.txt", &grants, false, true, true)
-                .is_err()
-        );
+        assert!(resolve_scoped_path_with_opts(
+            &grants[0],
+            "escape.txt",
+            &grants,
+            false,
+            true,
+            true
+        )
+        .is_err());
         // In-grant symlink allowed when follow_symlinks = true, blocked when false.
-        assert!(
-            resolve_scoped_path_with_opts(&grants[0], "in_link.txt", &grants, false, true, true)
-                .is_ok()
-        );
-        assert!(
-            resolve_scoped_path_with_opts(&grants[0], "in_link.txt", &grants, false, true, false)
-                .is_err()
-        );
+        assert!(resolve_scoped_path_with_opts(
+            &grants[0],
+            "in_link.txt",
+            &grants,
+            false,
+            true,
+            true
+        )
+        .is_ok());
+        assert!(resolve_scoped_path_with_opts(
+            &grants[0],
+            "in_link.txt",
+            &grants,
+            false,
+            true,
+            false
+        )
+        .is_err());
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
     }
@@ -1063,12 +1077,7 @@ mod tests {
         let grants = vec![clean_display_path(&root)];
         let (_, target) = resolve_scoped_path(&grants[0], "ok.txt", &grants, true).expect("ok");
         assert!(reverify_write_target_with_opts(
-            &grants[0],
-            "ok.txt",
-            &grants,
-            &target,
-            true,
-            true
+            &grants[0], "ok.txt", &grants, &target, true, true
         )
         .is_ok());
         assert!(reverify_write_target_with_opts(
