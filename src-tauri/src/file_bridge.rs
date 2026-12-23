@@ -818,7 +818,7 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
             };
 
             let total = if truncate && offset == 0 {
-                write_bytes_atomically(&verified, &data)
+                crate::util::write_atomically(&verified, &data)
                     .map_err(|e| format!("atomic write failed: {e}"))?;
                 data.len() as u64
             } else {
@@ -860,21 +860,6 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
         }
         _ => Err(format!("unknown file bridge tool: {name}")),
     }
-}
-
-fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file.bin".to_string());
-    let mut temp = path.to_path_buf();
-    temp.set_file_name(format!("{file_name}.tmp"));
-    {
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-    }
-    fs::rename(&temp, path)
 }
 
 #[cfg(test)]

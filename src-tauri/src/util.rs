@@ -30,8 +30,51 @@ pub fn truncate_chars(_s: &str, _max: usize) -> String {
 /// retried up to 3 times, then reported as an error. The temp file is then
 /// renamed over `path`. Every error after the temp file exists removes it
 /// before returning.
-pub fn write_atomically(_path: &Path, _bytes: &[u8]) -> std::io::Result<()> {
-    todo!("implemented test-first in task 2.3")
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+
+    const ATTEMPTS: usize = 3;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+
+    let mut created = None;
+    for _ in 0..ATTEMPTS {
+        let suffix = crate::mcp_server::random_hex(8).map_err(Error::other)?;
+        let temp = parent.join(format!(".{file_name}.{suffix}.rmtmp"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temp) {
+            Ok(file) => {
+                created = Some((temp, file));
+                break;
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let Some((temp, mut file)) = created else {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "could not create a unique temp file for the atomic write",
+        ));
+    };
+
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // Close the handle before the rename: Windows cannot rename an open file.
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 /// Sliding-window rate limiter: allows at most `max` events in any `window`.

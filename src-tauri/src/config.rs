@@ -405,23 +405,12 @@ pub fn save(path: &Path, config: &Config) -> std::io::Result<()> {
     write_atomically(path, &format!("{text}\n"))
 }
 
-/// Writes to a sibling `.tmp` file, flushes it to disk, then renames it over the
-/// target. A crash halfway through leaves the previous file intact instead of a
-/// truncated one, and a reader never sees half a document.
+/// Writes `contents` through `util::write_atomically`: an exclusive, randomly
+/// named temp file that is flushed and renamed over the target. A crash halfway
+/// through leaves the previous file intact, a reader never sees half a
+/// document, and a planted file or symlink is never opened.
 pub fn write_atomically(path: &Path, contents: &str) -> std::io::Result<()> {
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "config.json".to_string());
-    let mut temp = path.to_path_buf();
-    temp.set_file_name(format!("{file_name}.tmp"));
-    {
-        use std::io::Write;
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(contents.as_bytes())?;
-        file.sync_all()?;
-    }
-    fs::rename(&temp, path)
+    crate::util::write_atomically(path, contents.as_bytes())
 }
 
 #[cfg(test)]
@@ -449,7 +438,7 @@ mod tests {
             .expect("list the folder")
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.file_name().to_string_lossy().to_string())
-            .filter(|name| name.ends_with(".tmp"))
+            .filter(|name| name.ends_with(".tmp") || name.ends_with(".rmtmp"))
             .collect();
         assert!(
             leftovers.is_empty(),
