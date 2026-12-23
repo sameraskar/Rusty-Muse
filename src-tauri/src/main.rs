@@ -30,6 +30,7 @@ mod tray;
 mod tunnel;
 mod update_ui;
 mod updater;
+mod util;
 mod webview_hooks;
 #[cfg(windows)]
 mod webview_windows;
