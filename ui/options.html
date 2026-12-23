@@ -376,10 +376,13 @@
         <div id="tunnel-progress-bar" class="progress-bar"></div>
       </div>
       <div class="actions">
-        <button id="tunnel-toggle" type="button">Enable tunnel</button>
+        <button id="tunnel-toggle" type="button" aria-describedby="tunnel-autostart-note">Enable tunnel</button>
         <button id="tunnel-cancel" class="secondary" type="button" style="display: none">Cancel download</button>
         <button id="tunnel-remove" class="secondary" type="button" style="display: none">Remove tunnel tool</button>
       </div>
+      <p id="tunnel-autostart-note" class="muted">
+        While enabled, the tunnel starts again every time Rusty Muse starts.
+      </p>
       <div id="tunnel-ready-panel" style="display: none; margin-top: 12px">
         <div class="row">
           <label for="tunnel-connector-url">Connector URL (paste into muse.ai)</label>

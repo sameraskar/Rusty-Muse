@@ -367,6 +367,10 @@ struct ReqMeta {
     authorization: Option<String>,
     content_length: Option<usize>,
     content_length_invalid: bool,
+    /// A second Content-Length header disagreed with the first.
+    content_length_conflict: bool,
+    /// Any Transfer-Encoding header was sent, chunked or not.
+    transfer_encoding_present: bool,
     chunked: bool,
     expect_continue: bool,
     origin_present: bool,
@@ -406,10 +410,16 @@ fn parse_request_head(raw: &str) -> Result<ReqMeta, &'static str> {
             "authorization" => meta.authorization = Some(val.to_string()),
             "origin" => meta.origin_present = true,
             "content-length" => match val.parse::<usize>() {
-                Ok(n) => meta.content_length = Some(n),
+                Ok(n) => {
+                    if meta.content_length.is_some_and(|prev| prev != n) {
+                        meta.content_length_conflict = true;
+                    }
+                    meta.content_length = Some(n);
+                }
                 Err(_) => meta.content_length_invalid = true,
             },
             "transfer-encoding" => {
+                meta.transfer_encoding_present = true;
                 if val
                     .split(',')
                     .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
@@ -848,6 +858,21 @@ pub fn serve_connection(
             );
             return;
         }
+        // Two framings for one body is a request smuggling vector: refuse it
+        // and close instead of guessing which length the sender meant.
+        if (meta.transfer_encoding_present && meta.content_length.is_some())
+            || meta.content_length_conflict
+        {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "400 Bad Request",
+                "ambiguous_framing",
+                r#"{"error":"ambiguous_framing"}"#,
+                &[],
+            );
+            return;
+        }
         if meta.expect_continue
             && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
                 || stream.flush().is_err())
@@ -903,6 +928,17 @@ pub fn serve_connection(
                 return;
             }
         };
+        if payload.is_array() {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "400 Bad Request",
+                "batch_not_supported",
+                r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"batch requests are not supported"},"id":null}"#,
+                &session_header,
+            );
+            return;
+        }
 
         let config = config_provider();
         let active_auth = auth_ctx.unwrap_or_default();
@@ -1044,18 +1080,24 @@ pub fn handle_jsonrpc_with_auth(
                             "isError": false
                         }
                     }),
-                    Ok(computer_use::ToolOutput::ImagePngBase64(data)) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "content": [{
-                                "type": "image",
-                                "data": data,
-                                "mimeType": "image/png"
-                            }],
-                            "isError": false
+                    Ok(computer_use::ToolOutput::ImagePngBase64 { png_base64, note }) => {
+                        let mut content = vec![json!({
+                            "type": "image",
+                            "data": png_base64,
+                            "mimeType": "image/png"
+                        })];
+                        if let Some(note) = note {
+                            content.push(json!({ "type": "text", "text": note }));
                         }
-                    }),
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": content,
+                                "isError": false
+                            }
+                        })
+                    }
                     Err(error) => json!({
                         "jsonrpc": "2.0",
                         "id": id,

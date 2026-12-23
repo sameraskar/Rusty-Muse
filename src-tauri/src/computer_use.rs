@@ -300,7 +300,11 @@ pub enum ActionGate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolOutput {
     Text(String),
-    ImagePngBase64(String),
+    /// A PNG screenshot; `note` says when it was downscaled to fit the cap.
+    ImagePngBase64 {
+        png_base64: String,
+        note: Option<String>,
+    },
 }
 
 struct RateLimiter {
@@ -770,16 +774,20 @@ pub fn call_tool_with_auth(
             Err(SCREENSHOT_REFUSED.to_string())
         }
         "computer_screenshot" => match backend_capture_png() {
-            Ok(png) => {
+            Ok((png, factor)) => {
                 let encoded = base64_encode(&png);
                 audit::record(
                     "computer_use",
                     "computer_screenshot",
                     "allowed",
                     "screen",
-                    &format!("{} bytes png", png.len()),
+                    &format!("{} bytes png, scale 1/{factor}", png.len()),
                 );
-                Ok(ToolOutput::ImagePngBase64(encoded))
+                let note = (factor > 1).then(|| format!("scaled 1/{factor}"));
+                Ok(ToolOutput::ImagePngBase64 {
+                    png_base64: encoded,
+                    note,
+                })
             }
             Err(error) => {
                 audit::record(
@@ -1071,7 +1079,7 @@ fn spawn_tracked_command(
 }
 
 #[cfg(windows)]
-fn backend_capture_png() -> Result<Vec<u8>, String> {
+fn backend_capture_png() -> Result<(Vec<u8>, u32), String> {
     crate::computer_windows::capture_screen_png()
 }
 #[cfg(windows)]
@@ -1100,7 +1108,7 @@ fn backend_key_press(combo: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn backend_capture_png() -> Result<Vec<u8>, String> {
+fn backend_capture_png() -> Result<(Vec<u8>, u32), String> {
     crate::computer_linux::capture_screen_png()
 }
 #[cfg(target_os = "linux")]
@@ -1129,17 +1137,42 @@ fn backend_key_press(combo: &str) -> Result<(), String> {
 }
 
 /// Largest screenshot payload, counted as uncompressed RGBA plus PNG filter bytes.
-// Task 12.6 wires this into the screenshot backends; until then only tests use it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const SCREENSHOT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Smallest integer downscale factor that keeps a `width` x `height` capture
-/// within `max_bytes`. Stub: beta.4 never downscales, so this returns 1 until
-/// task 12.6 implements it.
-#[cfg_attr(not(test), allow(dead_code))]
+/// within `max_bytes`, measured as uncompressed RGBA plus one filter byte per
+/// row so it bounds the stored PNG the encoder writes.
 pub fn screenshot_scale(width: u32, height: u32, max_bytes: usize) -> u32 {
-    let _ = (width, height, max_bytes);
-    1
+    let longest = width.max(height).max(1);
+    let mut factor = 1;
+    while factor < longest {
+        let w = width.div_ceil(factor) as usize;
+        let h = height.div_ceil(factor) as usize;
+        if w * h * 4 + h <= max_bytes {
+            break;
+        }
+        factor += 1;
+    }
+    factor
+}
+
+/// Nearest-neighbour downscale of a tightly packed RGBA buffer by `factor`,
+/// giving `width.div_ceil(factor)` x `height.div_ceil(factor)` pixels.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn downscale_rgba(width: u32, height: u32, rgba: &[u8], factor: u32) -> (u32, u32, Vec<u8>) {
+    let factor = factor.max(1);
+    let out_w = width.div_ceil(factor);
+    let out_h = height.div_ceil(factor);
+    let stride = width as usize * 4;
+    let mut out = Vec::with_capacity(out_w as usize * out_h as usize * 4);
+    for y in 0..out_h as usize {
+        let row = y * factor as usize * stride;
+        for x in 0..out_w as usize {
+            let start = row + x * factor as usize * 4;
+            out.extend_from_slice(&rgba[start..start + 4]);
+        }
+    }
+    (out_w, out_h, out)
 }
 
 /// Pure-Rust uncompressed DEFLATE-stored PNG encoder (zero external crates).
@@ -1796,6 +1829,16 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    // Screenshot cap: a 3x2 image halved keeps the top-left pixel of each 2x2 block.
+    #[test]
+    fn downscale_rgba_keeps_one_pixel_per_block() {
+        let pixels: Vec<u8> = (0..6u8).flat_map(|i| [i, i, i, 255]).collect();
+        let (w, h, small) = downscale_rgba(3, 2, &pixels, 2);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(small, vec![0, 0, 0, 255, 2, 2, 2, 255]);
+        assert_eq!(screenshot_scale(3, 2, 1024), 1);
     }
 
     /// Uncompressed RGBA bytes plus one filter byte per row.

@@ -25,9 +25,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SM_CXSCREEN, SM_CYSCREEN,
 };
 
-use crate::computer_use::{encode_rgba_png, ForegroundApp};
+use crate::computer_use::{
+    downscale_rgba, encode_rgba_png, screenshot_scale, ForegroundApp, SCREENSHOT_MAX_BYTES,
+};
 
-pub fn capture_screen_png() -> Result<Vec<u8>, String> {
+/// Captures the primary screen as PNG, downscaled to fit
+/// `SCREENSHOT_MAX_BYTES`; returns the PNG and the downscale factor.
+pub fn capture_screen_png() -> Result<(Vec<u8>, u32), String> {
     unsafe {
         let width = GetSystemMetrics(SM_CXSCREEN);
         let height = GetSystemMetrics(SM_CYSCREEN);
@@ -88,7 +92,13 @@ pub fn capture_screen_png() -> Result<Vec<u8>, String> {
             px.swap(0, 2);
             px[3] = 255;
         }
-        encode_rgba_png(width as u32, height as u32, &bgra)
+        let (width, height) = (width as u32, height as u32);
+        let factor = screenshot_scale(width, height, SCREENSHOT_MAX_BYTES);
+        if factor > 1 {
+            let (w, h, small) = downscale_rgba(width, height, &bgra, factor);
+            return encode_rgba_png(w, h, &small).map(|png| (png, factor));
+        }
+        encode_rgba_png(width, height, &bgra).map(|png| (png, 1))
     }
 }
 

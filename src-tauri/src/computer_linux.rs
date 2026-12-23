@@ -11,7 +11,9 @@ use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CString}
 use std::fs;
 use std::ptr;
 
-use crate::computer_use::ForegroundApp;
+use gtk::gdk_pixbuf::InterpType;
+
+use crate::computer_use::{screenshot_scale, ForegroundApp, SCREENSHOT_MAX_BYTES};
 use crate::platform;
 
 const WAYLAND_SCREENSHOT_ERR: &str =
@@ -88,7 +90,9 @@ type XTestFakeMotionEventFn =
 type XTestFakeButtonEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
 type XTestFakeKeyEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
 
-pub fn capture_screen_png() -> Result<Vec<u8>, String> {
+/// Captures the X11 root window as PNG, downscaled to fit
+/// `SCREENSHOT_MAX_BYTES`; returns the PNG and the downscale factor.
+pub fn capture_screen_png() -> Result<(Vec<u8>, u32), String> {
     if platform::is_wayland_session() {
         return Err(WAYLAND_SCREENSHOT_ERR.to_string());
     }
@@ -103,8 +107,20 @@ pub fn capture_screen_png() -> Result<Vec<u8>, String> {
         let Some(pixbuf) = root.pixbuf(0, 0, width, height) else {
             return Err(WAYLAND_SCREENSHOT_ERR.to_string());
         };
+        let (full_w, full_h) = (pixbuf.width().max(1) as u32, pixbuf.height().max(1) as u32);
+        let factor = screenshot_scale(full_w, full_h, SCREENSHOT_MAX_BYTES);
+        let pixbuf = if factor > 1 {
+            let scaled_w = full_w.div_ceil(factor) as i32;
+            let scaled_h = full_h.div_ceil(factor) as i32;
+            pixbuf
+                .scale_simple(scaled_w, scaled_h, InterpType::Bilinear)
+                .ok_or_else(|| "screenshot downscale failed".to_string())?
+        } else {
+            pixbuf
+        };
         pixbuf
             .save_to_bufferv("png", &[])
+            .map(|png| (png, factor))
             .map_err(|error| format!("PNG encode failed: {error}"))
     })
     .unwrap_or_else(|| Err("display was not reachable for capture".to_string()))
@@ -226,7 +242,17 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
 }
 
 /// Lowercased name of process `pid`, or "unknown" when it cannot be read.
+/// The executable basename comes from `/proc/<pid>/exe` because `comm` is
+/// cut at 15 bytes; `comm` is the fallback when the link cannot be read.
 pub(crate) fn process_identity(pid: u32) -> String {
+    if let Ok(path) = fs::read_link(format!("/proc/{pid}/exe")) {
+        if let Some(name) = path.file_name() {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
     fs::read_to_string(format!("/proc/{pid}/comm"))
         .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_else(|_| "unknown".to_string())

@@ -156,9 +156,13 @@
         "Current version: " + offer.current_version + "   New version: " + offer.version;
       installBtn.textContent = offer.manual_only ? "Download release" : "Install now";
       renderNotes(document.getElementById("notes"), offer.notes);
-      installBtn.focus();
+      // Later is the safe default: Enter on an unread popup must not install.
+      laterBtn.focus();
     })
     .catch(function (err) {
+      // version-meta is the live region, so the failure is announced.
+      document.getElementById("version-meta").textContent = "Could not load update details.";
+      laterBtn.focus();
       const notesEl = document.getElementById("notes");
       while (notesEl.firstChild) {
         notesEl.removeChild(notesEl.firstChild);

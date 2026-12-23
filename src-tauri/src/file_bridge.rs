@@ -111,6 +111,7 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
         "/google/chrome",
         "/microsoft/edge",
         "/mozilla/firefox",
+        "/.mozilla/firefox",
         "/program files",
         "/program files (x86)",
         "/programdata",
@@ -164,7 +165,9 @@ pub fn clean_display_path(path: &Path) -> String {
 
 /// Credential/secret filenames ALWAYS blocked even when dotfiles are shown.
 pub fn is_denied_secret_component(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    // Windows drops trailing dots and spaces when it opens a name, so
+    // `.env. ` reaches `.env`; match the name the filesystem will use.
+    let lower = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
     lower == ".env"
         || lower.starts_with(".env.")
         || matches!(
@@ -179,6 +182,10 @@ pub fn is_denied_secret_component(name: &str) -> bool {
                 | "id_dsa"
                 | ".netrc"
                 | ".npmrc"
+                | ".git-credentials"
+                | ".pgpass"
+                | ".envrc"
+                | ".docker"
         )
         || lower.starts_with("credentials")
         || lower.starts_with("secrets")
@@ -187,6 +194,9 @@ pub fn is_denied_secret_component(name: &str) -> bool {
         || lower.ends_with(".p12")
         || lower.ends_with(".pfx")
         || lower.ends_with(".kdbx")
+        || lower.ends_with(".jks")
+        || lower.ends_with(".keystore")
+        || lower.ends_with(".ppk")
 }
 
 /// Checks whether a filename is blocked under the active `show_dotfiles` setting.
@@ -579,6 +589,9 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                 .and_then(Value::as_u64)
                 .map(|n| n as usize)
                 .unwrap_or(cfg.max_chunk_bytes);
+            if args.get("limit").and_then(Value::as_u64) == Some(0) {
+                return Err("limit must be at least 1".to_string());
+            }
             let encoding_req = args
                 .get("encoding")
                 .and_then(Value::as_str)
