@@ -417,17 +417,8 @@ pub fn options_set_setting(
             let level: ComputerUseLevel = serde_json::from_value(value)
                 .map_err(|_| "invalid computer use level".to_string())?;
             windowing::change_config(&app, |config| {
-                config.computer_use.level = level;
-                if level == ComputerUseLevel::TrustedChat {
-                    let now = config::now_epoch_secs();
-                    config.computer_use.trusted_expires_at = config
-                        .computer_use
-                        .trusted_expiry
-                        .duration_secs()
-                        .map(|secs| now.saturating_add(secs));
-                } else {
-                    config.computer_use.trusted_expires_at = None;
-                }
+                let now = config::now_epoch_secs();
+                config::apply_computer_use_level(&mut config.computer_use, level, now);
             });
             audit::record(
                 "computer_use",

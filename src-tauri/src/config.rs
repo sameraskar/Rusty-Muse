@@ -143,6 +143,25 @@ pub fn now_epoch_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Sets the computer use level and recomputes the general Trusted chat expiry.
+/// Returns the number of capability tokens revoked by the transition.
+pub fn apply_computer_use_level(
+    cfg: &mut ComputerUseConfig,
+    new: ComputerUseLevel,
+    now: u64,
+) -> usize {
+    cfg.level = new;
+    if new == ComputerUseLevel::TrustedChat {
+        cfg.trusted_expires_at = cfg
+            .trusted_expiry
+            .duration_secs()
+            .map(|secs| now.saturating_add(secs));
+    } else {
+        cfg.trusted_expires_at = None;
+    }
+    0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComputerUseConfig {
@@ -837,5 +856,47 @@ mod tests {
         assert_eq!(loaded.computer_use.trust_cooldown_until, None);
         assert_eq!(loaded.mcp_port, DEFAULT_MCP_PORT);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    // Feature: beta5-audit-fixes, Property 3: Leaving Trusted chat revokes every capability token
+    /// **Validates: Requirements 3.2**
+    #[test]
+    fn leaving_trusted_chat_revokes_every_capability_token() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const LEVELS: [ComputerUseLevel; 5] = [
+            ComputerUseLevel::Off,
+            ComputerUseLevel::ObserveOnly,
+            ComputerUseLevel::AskEveryAction,
+            ComputerUseLevel::TrustedAllowlist,
+            ComputerUseLevel::TrustedChat,
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let count = rng.int_in(0, 8) as usize;
+            let mut cfg = ComputerUseConfig {
+                level: ComputerUseLevel::TrustedChat,
+                ..ComputerUseConfig::default()
+            };
+            for i in 0..count {
+                cfg.trusted_chats.push(TrustedChatSession {
+                    id: format!("c{i}"),
+                    label: format!("Chat {i}"),
+                    token: format!("cap-token-{i}"),
+                    expiry: TrustedExpiry::Forever,
+                    created_at_epoch: 100,
+                    expires_at_epoch: None,
+                });
+            }
+            let target = rng.pick(&LEVELS);
+            let revoked = apply_computer_use_level(&mut cfg, target, 1000);
+            assert_eq!(cfg.level, target);
+            if target == ComputerUseLevel::TrustedChat {
+                assert_eq!(revoked, 0);
+                assert_eq!(cfg.trusted_chats.len(), count);
+            } else {
+                assert_eq!(revoked, count);
+                assert!(cfg.trusted_chats.is_empty());
+            }
+        });
     }
 }

@@ -227,6 +227,11 @@ pub fn is_general_trust_active(cfg: &ComputerUseConfig, now: u64) -> bool {
     cfg.trusted_expires_at.is_none_or(|exp| now < exp)
 }
 
+/// Whether an action may skip per-action approval for this request.
+pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) -> bool {
+    auth.trusted_active || is_general_trust_active(cfg, now)
+}
+
 /// Looks up a valid, unexpired `TrustedChatSession` by capability token.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn is_session_valid(session: &TrustedChatSession, cfg: &ComputerUseConfig, now: u64) -> bool {
@@ -419,7 +424,7 @@ fn gate_input(
         .unwrap_or("unknown");
     let chat_tag = auth.chat_label.as_deref().unwrap_or("main");
     let now = config::now_epoch_secs();
-    let trusted_active = auth.trusted_active || is_general_trust_active(cfg, now);
+    let trusted_active = effective_trust(cfg, auth, now);
     match decide_action_gate_with_policy(cfg, fg.as_ref(), action_is_elevated, trusted_active) {
         ActionGate::Refuse(reason) => {
             audit::record(
@@ -1004,6 +1009,91 @@ mod tests {
         };
         assert!(!is_session_valid(&session, &cfg, 1500));
         assert!(is_session_valid(&session, &cfg, 5000));
+    }
+
+    const MAIN_TOKEN: &str = "main-bearer-token-for-tests";
+
+    fn cap_session(token: &str) -> TrustedChatSession {
+        TrustedChatSession {
+            id: "c1".to_string(),
+            label: "Side chat".to_string(),
+            token: token.to_string(),
+            expiry: config::TrustedExpiry::Forever,
+            created_at_epoch: 100,
+            expires_at_epoch: None,
+        }
+    }
+
+    /// Production path: authenticate the presented token, derive trust, run the gate.
+    fn gate_for_token(
+        cfg: &config::Config,
+        token: &str,
+        fg: &ForegroundApp,
+        now: u64,
+    ) -> ActionGate {
+        let auth = crate::mcp_server::authenticate_token(Some(token), MAIN_TOKEN, cfg, now)
+            .expect("valid capability token");
+        let trusted = effective_trust(&cfg.computer_use, &auth, now);
+        decide_action_gate_with_policy(&cfg.computer_use, Some(fg), false, trusted)
+    }
+
+    // A-02 regression: a side-chat token must not skip approval in Ask every action.
+    #[test]
+    fn capability_token_prompts_when_level_is_ask_every_action() {
+        let mut cfg = config::Config::default();
+        cfg.computer_use.level = ComputerUseLevel::AskEveryAction;
+        cfg.computer_use.trusted_chats.push(cap_session("cap-token"));
+        let notepad = ForegroundApp {
+            process_name: "notepad.exe".to_string(),
+            elevated: false,
+        };
+        assert_eq!(
+            gate_for_token(&cfg, "cap-token", &notepad, 1000),
+            ActionGate::Prompt
+        );
+    }
+
+    // Feature: beta5-audit-fixes, Property 2: Capability tokens grant trust only in Trusted chat
+    /// **Validates: Requirements 3.1, 3.3**
+    #[test]
+    fn capability_tokens_grant_trust_only_in_trusted_chat() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const APPS: [&str; 4] = ["notepad.exe", "Code.exe", "bash", "KeePass.exe"];
+        const LEVELS: [ComputerUseLevel; 4] = [
+            ComputerUseLevel::Off,
+            ComputerUseLevel::ObserveOnly,
+            ComputerUseLevel::AskEveryAction,
+            ComputerUseLevel::TrustedAllowlist,
+        ];
+        const POLICIES: [ElevatedPolicy; 3] = [
+            ElevatedPolicy::Ask,
+            ElevatedPolicy::AlwaysAllow,
+            ElevatedPolicy::AlwaysRefuse,
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let mut cfg = config::Config::default();
+            cfg.computer_use.level = rng.pick(&LEVELS);
+            cfg.computer_use.elevated_policy = rng.pick(&POLICIES);
+            cfg.computer_use.allowed_apps = rng.vec_of(3, |r| r.pick(&APPS).to_string());
+            cfg.computer_use.denied_apps = rng.vec_of(2, |r| r.pick(&APPS).to_string());
+            cfg.computer_use.trusted_chats.push(cap_session("cap-token"));
+            let process_name = if rng.coin() {
+                rng.pick(&APPS).to_string()
+            } else {
+                rng.ascii_string(12)
+            };
+            let app = ForegroundApp {
+                process_name,
+                elevated: false,
+            };
+            let gate = gate_for_token(&cfg, "cap-token", &app, 1000);
+            let allowlisted = cfg.computer_use.level == ComputerUseLevel::TrustedAllowlist
+                && app_matches_list(&app.process_name, &cfg.computer_use.allowed_apps);
+            if !allowlisted {
+                assert_ne!(gate, ActionGate::Proceed);
+            }
+        });
     }
 
     #[test]
