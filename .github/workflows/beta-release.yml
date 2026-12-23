@@ -153,6 +153,9 @@ jobs:
           cat ci-clippy.txt
           if [ "$status" -ne 0 ]; then
             grep -E '(^|: )error' ci-clippy.txt | head -n 60 > ci-clippy-errors.txt || true
+            if [ ! -s ci-clippy-errors.txt ]; then
+              tail -n 150 ci-clippy.txt > ci-clippy-errors.txt
+            fi
             bash .github/scripts/annotate.sh clippy ci-clippy-errors.txt
             exit "$status"
           fi
