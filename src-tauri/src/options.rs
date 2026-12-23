@@ -438,8 +438,8 @@ pub fn options_set_setting(
             );
         }
         "computer_elevated_policy" => {
-            let policy: ElevatedPolicy = serde_json::from_value(value)
-                .map_err(|_| "invalid elevated policy".to_string())?;
+            let policy: ElevatedPolicy =
+                serde_json::from_value(value).map_err(|_| "invalid elevated policy".to_string())?;
             windowing::change_config(&app, |config| config.computer_use.elevated_policy = policy);
             audit::record(
                 "computer_use",

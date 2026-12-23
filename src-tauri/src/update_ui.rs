@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::dialogs::Choice;
 
@@ -146,11 +148,7 @@ pub fn update_get_offer(window: WebviewWindow) -> Result<UpdateOffer, String> {
 }
 
 #[tauri::command]
-pub fn update_respond(
-    window: WebviewWindow,
-    app: AppHandle,
-    choice: String,
-) -> Result<(), String> {
+pub fn update_respond(window: WebviewWindow, app: AppHandle, choice: String) -> Result<(), String> {
     ensure_update_window(window.label())?;
     let mapped = map_response(&choice);
     finish_pending(mapped);
