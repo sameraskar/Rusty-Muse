@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.3` (`Rusty-Muse-1.2.0-beta.3-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.4` (`Rusty-Muse-1.2.0-beta.4-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -114,6 +114,17 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.4
+
+| Check | How | Expected |
+| --- | --- | --- |
+| beta.4-A (Update popup & auto-update) | Update from `1.2.0-beta.3` to `1.2.0-beta.4` via automatic updater (or install over `beta.3`) | Redesigned popup (`560x540`) shows `21px` title, `15.5px` body, scroll-only notes, large buttons, dark/light themes, keyboard focus (`Escape` = Later); update succeeds with settings preserved |
+| beta.4-B (Allowed-max bridge defaults) | Open **Rusty Options** and grant a test folder | Defaults show `Allow`, dotfiles and symlinks shown (secrets still blocked), chunked transfer on, 25 MB file cap, 5 MB chunk cap; chunked `fs_read_file` / `fs_write_file` return `total`, `next_offset`, `eof` and binary base64 works |
+| beta.4-C (Trusted chat & elevated Ask) | Set Computer use to `trusted_chat`, expiry `forever`, add one test app to user denylist, confirm elevated policy is `Ask`, create a side-chat capability token | Allowed apps work without prompts; denied app is blocked; elevated command raises approval dialog; side-chat token works independently and can be revoked |
+| beta.4-D (Tunnel 96s DNS & DoH) | Click **Enable tunnel** | Status shows **Waiting for DNS** with Connector URL copyable immediately; logs sanitized stderr + DNS/connect/TLS/HTTP cause if slow; DoH fallback runs if needed; after 96s DNS lag, tunnel stays alive as **Ready (local DNS warning)** |
+| beta.4-E (Muse connector end-to-end) | Paste Connector URL (`/mcp`) and token into `muse.ai` custom connector (keep token secure) | `initialize`, `tools/list`, and `fs_read_file` succeed |
+| beta.4-F (Kill switch confirm, bypass & cooldown) | Trigger kill switch (`Ctrl+Alt+Shift+K`, tray, or Options); cancel once; press twice quickly while open; verify after confirm | Cancel leaves everything running; confirm stops bridge, tunnel and trusted sessions, kills an AI-started test process, leaves user apps running, and enforces 30-minute trust cooldown; second press bypasses dialog immediately |
+
 ## Owner machine tests for 1.2.0-beta.3
 
 | Check | How | Expected |
@@ -152,7 +163,7 @@ the audit items they close.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.3-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.4-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

@@ -4,6 +4,57 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+## [1.2.0-beta.4] - 2026-12-23
+
+Beta update fixing built-in tunnel DNS propagation failures, adding Trusted
+chat computer use with elevated policy and kill switch confirmation/cooldown,
+shifting bridge defaults to allowed maximum, and redesigning the Update
+Available / Release Notes popup. Stable Windows `1.1.6` and `latest.json`
+remain untouched.
+
+- **Trusted chat & elevated policy**:
+  - Added `ComputerUseLevel::TrustedChat` with `30m`, `2h` and `forever`
+    expiry (until revoke, disable or kill switch).
+  - Added separate capability tokens for side chats, user-managed
+    `denied_apps` (empty by default; no invented automatic Meta Muse app
+    denylist), and `ElevatedPolicy` (`Ask` default allowing elevated PowerShell
+    after approval, `AlwaysAllow`, `AlwaysRefuse`).
+  - Added `computer_run_command` tracking AI-started PIDs so the kill switch
+    can terminate only AI-started process trees.
+- **Kill switch confirmation, bypass & cooldown**:
+  - Tray, Options and `Ctrl+Alt+Shift+K` now show an **Are you sure?**
+    confirmation dialog stating exact effects (stops bridge, tunnel and trusted
+    sessions, kills AI-started PID trees, leaves user processes and PC
+    untouched, starts 30-minute trust cooldown).
+  - Pressing `Ctrl+Alt+Shift+K` a second time while the dialog is open
+    bypasses confirmation immediately.
+- **Bridge defaults (allowed maximum)**:
+  - Defaults to `ApprovalDefault::Allow`, `show_dotfiles: true` (secret and
+    credential files remain blocked), `follow_symlinks: true` (canonical path
+    must stay strictly inside grant), `chunked_transfer: true`, 25 MB file cap
+    and 5 MB chunk cap.
+  - Added chunked `fs_read_file` / `fs_write_file` (`offset`, `limit`, `total`,
+    `next_offset`, `eof`) with binary base64 round-trip and 10 MB HTTP body
+    cap. Users can tighten back to `Ask`, hide dotfiles/symlinks, or lower
+    limits in **Rusty Options**.
+- **Built-in tunnel 96-second DNS retry & DoH fallback**:
+  - Extended health check retry window to 96 seconds (15 attempts with
+    backoff), distinguishing DNS, connect, TLS, HTTP and body errors, and
+    logging sanitized curl stderr, hostname and timing (never token or body).
+  - Added Cloudflare DoH (`1.1.1.1/dns-query`) fallback pinning the resolved
+    IP with curl `resolve` while preserving TLS SNI and `Host`.
+  - Keeps the tunnel running during DNS lag (`Waiting for DNS`, Connector URL
+    copyable immediately) and shows `Ready (local DNS warning)` instead of
+    killing the tunnel if local DNS still lags after 96 seconds.
+- **Redesigned Update Available / Release Notes popup**:
+  - New isolated local window (`label = "update"`, `capabilities/update.json`,
+    `560x540`, min `460x420`) with `15.5px` body text, `21px` title, generous
+    line height, scroll-only release notes area, large action buttons,
+    light/dark theme support, accessible contrast and keyboard focus (`Escape`
+    dismisses).
+- Docs: release notes `docs/releases/v1.2.0-beta.4.md`, updated `README.md`,
+  `SECURITY.md`, `TESTING.md` and `TESTING-LINUX.md`.
+
 ## [1.2.0-beta.3] - 2026-12-22
 
 Major beta update fixing the Cloudflare Tunnel / MCP `RemoteDisconnected` bug,

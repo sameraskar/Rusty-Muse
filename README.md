@@ -63,37 +63,50 @@ described under External links.
 
 ### Optional local file access and computer use (beta, disabled by default)
 
-On `1.2.0-beta.3` and later beta builds, **Rusty Options** offers two optional
+On `1.2.0-beta.4` and later beta builds, **Rusty Options** offers two optional
 local MCP bridges, both **off by default**:
 
 - **File access** (`off`, `read_only`, `read_write_ask`): native folder picker
-  only, scoped grants, system/secret/app-dir denylist, canonical confinement,
-  symlink/junction/reparse/traversal/UNC/ADS/NUL/dotfile rejection, 1 MB and
-  30 req/min limits, and native approval (default **Deny**) on every write with
-  post-approval TOCTOU re-verification.
+  only, scoped grants, system/secret/credential/app-dir denylist, traversal,
+  UNC, ADS and NUL rejection. Allowed-maximum defaults: approval `Allow`,
+  generic dotfiles shown (secrets always blocked), in-grant symlinks allowed
+  (canonical target verified strictly inside the grant), chunked read/write
+  (`offset`, `limit`, `total`, `next_offset`, `eof`), 25 MB file cap, 5 MB
+  chunk cap, and binary base64 round-trip. Users can tighten back to `Ask`,
+  hide dotfiles or symlinks, or lower limits in **Rusty Options**.
 - **Computer use** (`off`, `observe_only`, `ask_every_action`,
-  `trusted_allowlist`): screenshot and mouse/keyboard tools with elevated/root
-  refusal, approval defaulting to **Deny**, 30 req/min limits, and Wayland
-  explicit restriction errors. On X11, text typing supports full printable
-  ASCII punctuation and non-ASCII Unicode via `Ctrl+Shift+U` hex input.
+  `trusted_allowlist`, `trusted_chat`): screenshot, mouse, keyboard and
+  `computer_run_command` tools. **Trusted chat** supports `30m`, `2h` or
+  `forever` expiry (until revoke, disable or kill switch), separate capability
+  tokens for side chats, a user-managed app denylist (empty by default; no
+  invented automatic denylist), and **Elevated policy** (`Ask` default,
+  `Always allow`, `Always refuse`). On X11, text typing supports printable
+  ASCII punctuation and non-ASCII Unicode via `Ctrl+Shift+U` hex input; Wayland
+  returns explicit restriction errors.
 
 Zero TCP listeners bind until you explicitly turn a bridge on (and, for file
-access, grant a folder). Both stop immediately via the kill switch in the tray
-menu, **Rusty Options**, or `Ctrl+Alt+Shift+K` (registered only while active).
-Actions are recorded to an append-only audit log without file contents, typed
-text or screenshot bytes.
+access, grant a folder). Triggering the **Kill switch** from the tray menu,
+**Rusty Options**, or `Ctrl+Alt+Shift+K` (registered only while active) asks
+for confirmation listing exact effects: stops bridge, tunnel and trusted
+sessions, kills only AI-started process trees (leaving user processes and the
+PC untouched), and enforces a 30-minute trust cooldown. Pressing
+`Ctrl+Alt+Shift+K` a second time while the confirmation dialog is open bypasses
+confirmation immediately. Actions are recorded to an append-only audit log
+without file contents, typed text or screenshot bytes.
 
 The server listens on localhost only (`POST http://127.0.0.1:<port>/mcp`,
 default port `38451`) with loopback `Host` checks (accepting tunnel `Host`
-headers only with a valid 256-bit bearer token), `Origin` rejection, chunked
-encoding, `Expect: 100-continue`, keep-alive, and concurrent request threads.
-To connect remote `muse.ai` (**Settings, Connectors, Add custom connector**),
-use the optional **Built-in HTTPS Tunnel** in **Rusty Options**, which
-downloads pinned official `cloudflared 2026.12.2` only on first enable (about
-53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, health-checks
-MCP `initialize`, and stops on kill switch or quit. No Cloudflare account is
-needed, and quick-tunnel URLs change on every restart. Rusty Muse ships no
-project relay.
+headers only with a valid bearer or trusted-chat capability token), `Origin`
+rejection, chunked encoding, `Expect: 100-continue`, keep-alive, 10 MB body
+cap, and concurrent request threads. To connect remote `muse.ai` (**Settings,
+Connectors, Add custom connector**), use the optional **Built-in HTTPS
+Tunnel** in **Rusty Options**, which downloads pinned official `cloudflared
+2026.12.2` only on first enable (about 53 MB on Windows, 39 MB on Linux),
+verifies its SHA-256 checksum, retries health checks for up to 96 seconds with
+DNS-over-HTTPS fallback (keeping the tunnel alive with a **Ready (local DNS
+warning)** state if local DNS lags), and stops on kill switch or quit. No
+Cloudflare account is needed, and quick-tunnel URLs change on every restart.
+Rusty Muse ships no project relay.
 
 ### Active development
 
@@ -142,7 +155,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.3`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.4`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -150,10 +163,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.3-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.4-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.3-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.3-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.4-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
   Windows beta testers can download the Windows installer from the same page.
