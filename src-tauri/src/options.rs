@@ -10,12 +10,33 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::config::{ComputerUseLevel, FileAccessLevel, UpdateChannel};
+use crate::config::{self, ComputerUseLevel, FileAccessLevel, UpdateChannel};
 use crate::state::AppCore;
 use crate::{
-    audit, file_bridge, mcp_server, notify, platform, report, tray, tunnel, updater, windowing,
-    zoom,
+    audit, computer_use, dialogs, file_bridge, mcp_server, notify, platform, report, tray, tunnel,
+    updater, windowing, zoom,
 };
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static KILL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+static KILL_BYPASSED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KillSwitchPressAction {
+    OpenConfirmDialog,
+    EmergencyBypassNow,
+}
+
+/// Pure state transition: first press opens confirmation; second press while
+/// confirmation is open bypasses it immediately.
+pub fn kill_switch_action_on_press(dialog_already_open: bool) -> KillSwitchPressAction {
+    if dialog_already_open {
+        KillSwitchPressAction::EmergencyBypassNow
+    } else {
+        KillSwitchPressAction::OpenConfirmDialog
+    }
+}
 
 pub const OPTIONS_WINDOW_LABEL: &str = "options";
 
@@ -150,15 +171,45 @@ pub fn notify_changed(app: &AppHandle) {
     }
 }
 
-/// Shared kill switch invoked from the tray, Rusty Options, or hotkey.
-/// Disables file access and computer use immediately, persists the change,
-/// records an audit entry, and syncs UI state.
-pub fn trigger_kill_switch(app: &AppHandle) {
-    windowing::change_config(app, |config| {
-        config.file_access.level = FileAccessLevel::Off;
-        config.computer_use.level = ComputerUseLevel::Off;
-        config.tunnel_enabled = false;
+/// Requests the Kill Switch with an "Are you sure?" confirmation prompt listing
+/// exact effects. Pressing again while the dialog is open bypasses confirmation
+/// immediately so a continuing action is stopped at once.
+pub fn request_kill_switch(app: &AppHandle, source: &str) {
+    let was_open = KILL_DIALOG_OPEN.swap(true, std::sync::atomic::Ordering::SeqCst);
+    if kill_switch_action_on_press(was_open) == KillSwitchPressAction::EmergencyBypassNow {
+        KILL_BYPASSED.store(true, std::sync::atomic::Ordering::SeqCst);
+        execute_kill_switch(app, &format!("{source}_emergency_bypass"));
+        return;
+    }
+    KILL_BYPASSED.store(false, std::sync::atomic::Ordering::SeqCst);
+    let app_clone = app.clone();
+    let src = source.to_string();
+    std::thread::spawn(move || {
+        let confirmed = dialogs::ask_kill_switch_confirmation();
+        let bypassed = KILL_BYPASSED.swap(false, std::sync::atomic::Ordering::SeqCst);
+        KILL_DIALOG_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        if confirmed && !bypassed {
+            execute_kill_switch(&app_clone, &src);
+        } else if !bypassed {
+            log::info!("kill switch cancelled by user (source={src})");
+        }
     });
+}
+
+/// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
+/// chat sessions, kills ONLY AI-started process PID trees (leaving user apps
+/// untouched), and activates a 30-minute trust cooldown.
+pub fn execute_kill_switch(app: &AppHandle, source: &str) {
+    let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
+    windowing::change_config(app, |cfg| {
+        cfg.file_access.level = FileAccessLevel::Off;
+        cfg.computer_use.level = ComputerUseLevel::Off;
+        cfg.computer_use.trusted_expires_at = None;
+        cfg.computer_use.trusted_chats.clear();
+        cfg.computer_use.trust_cooldown_until = Some(cooldown_until);
+        cfg.tunnel_enabled = false;
+    });
+    let killed = computer_use::kill_ai_processes();
     tunnel::stop();
     mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
@@ -166,18 +217,29 @@ pub fn trigger_kill_switch(app: &AppHandle) {
         "bridge",
         "kill_switch",
         "killed",
-        "all",
-        "file access, computer use, and tunnel disabled",
+        source,
+        &format!(
+            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), 30m cooldown"
+        ),
     );
-    let config = app.state::<AppCore>().config_snapshot();
-    tray::sync_all(app, &config);
+    let cfg = app.state::<AppCore>().config_snapshot();
+    tray::sync_all(app, &cfg);
     notify_changed(app);
     notify::toast(
         app,
-        "Rusty Muse kill switch",
-        "File access and computer use are now disabled.",
+        "Rusty Muse Kill Switch activated",
+        &format!(
+            "Bridge, tunnel and Trusted chat stopped. {killed} AI process tree(s) terminated. 30-minute cooldown active."
+        ),
     );
-    log::warn!("kill switch triggered: file access and computer use disabled");
+    log::warn!(
+        "kill switch executed (source={source}): killed {killed} AI process tree(s), 30m trust cooldown"
+    );
+}
+
+/// Entry point kept for callers triggering from Options.
+pub fn trigger_kill_switch(app: &AppHandle) {
+    request_kill_switch(app, "options");
 }
 
 #[tauri::command]
@@ -517,5 +579,17 @@ mod tests {
         assert!(!is_options_url(
             &Url::parse(&format!("{OPTIONS_PAGE}?foo=bar")).unwrap()
         ));
+    }
+
+    #[test]
+    fn kill_switch_second_press_bypasses_confirmation() {
+        assert_eq!(
+            kill_switch_action_on_press(false),
+            KillSwitchPressAction::OpenConfirmDialog
+        );
+        assert_eq!(
+            kill_switch_action_on_press(true),
+            KillSwitchPressAction::EmergencyBypassNow
+        );
     }
 }

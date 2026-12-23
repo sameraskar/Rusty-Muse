@@ -109,7 +109,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let kill_switch = MenuItem::with_id(
         app,
         "kill-switch",
-        "Kill Switch (Stop Bridges)",
+        "Kill Switch (Confirm; 2x Emergency Stop)",
         true,
         None::<&str>,
     )?;
@@ -334,7 +334,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             }
         }
         "rusty-options" => crate::options::open(app),
-        "kill-switch" => crate::options::trigger_kill_switch(app),
+        "kill-switch" => crate::options::request_kill_switch(app, "tray"),
         "quit" => windowing::quit(app),
         _ => {}
     }

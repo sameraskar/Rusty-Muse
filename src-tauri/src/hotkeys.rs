@@ -163,7 +163,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         .map(|stored| stored.as_ref() == Some(shortcut))
         .unwrap_or(false);
     if is_kill {
-        crate::options::trigger_kill_switch(app);
+        crate::options::request_kill_switch(app, "hotkey");
     }
 }
 

@@ -1,19 +1,27 @@
-//! Local computer use policy engine, pure-Rust PNG/Base64 encoders, and MCP
-//! tool dispatch.
+//! Local computer use policy engine, pure-Rust PNG/Base64 encoders, AI process
+//! tracker, and MCP tool dispatch.
 //!
 //! Disabled by default. Levels:
 //! - `Off`: zero tools exposed or callable.
 //! - `ObserveOnly`: only `computer_screenshot` exposed.
 //! - `AskEveryAction`: every input action requires native approval (default Deny).
 //! - `TrustedAllowlist`: skips per-action approval only for foreground apps
-//!   listed in `allowed_apps`; elevated/root windows are ALWAYS refused.
+//!   listed in `allowed_apps`.
+//! - `TrustedChat`: skips per-action approval for all non-denied apps during
+//!   an active Trusted chat session (`30m`, `2h`, or `forever` until revoke,
+//!   disable, or kill switch). Elevated actions follow `elevated_policy`
+//!   (`Ask` by default). No invented automatic sensitive-app denylist is used;
+//!   only the user's `denied_apps` applies.
 
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::config::{ComputerUseConfig, ComputerUseLevel};
+use crate::config::{
+    self, ComputerUseConfig, ComputerUseLevel, ElevatedPolicy, TrustedChatSession,
+};
 use crate::{audit, dialogs};
 
 pub const MAX_TYPE_CHARS: usize = 500;
@@ -24,6 +32,125 @@ pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 pub struct ForegroundApp {
     pub process_name: String,
     pub elevated: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthContext {
+    pub trusted_active: bool,
+    pub chat_label: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedProcess {
+    pid: u32,
+    #[allow(dead_code)]
+    program: String,
+}
+
+static SPAWNED_PIDS: Mutex<Vec<TrackedProcess>> = Mutex::new(Vec::new());
+
+fn record_spawned_pid(pid: u32, program: &str) {
+    if let Ok(mut list) = SPAWNED_PIDS.lock() {
+        list.push(TrackedProcess {
+            pid,
+            program: program.to_string(),
+        });
+    }
+}
+
+/// Terminates ONLY processes (and their child PID trees) started by AI tools
+/// through Rusty Muse. User processes are never touched.
+pub fn kill_ai_processes() -> usize {
+    let entries = match SPAWNED_PIDS.lock() {
+        Ok(mut list) => std::mem::take(&mut *list),
+        Err(_) => return 0,
+    };
+    let mut killed = 0usize;
+    for entry in entries {
+        if kill_pid_tree(entry.pid) {
+            killed += 1;
+        }
+    }
+    log::warn!("kill switch terminated {killed} AI-started process tree(s)");
+    killed
+}
+
+#[cfg(windows)]
+fn kill_pid_tree(pid: u32) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(target_os = "linux")]
+fn collect_descendants(root_pid: u32, out: &mut Vec<u32>) {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    let mut children = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == root_pid {
+            continue;
+        }
+        let stat_path = entry.path().join("stat");
+        let Ok(stat) = std::fs::read_to_string(stat_path) else {
+            continue;
+        };
+        if let Some((_, after)) = stat.rsplit_once(')') {
+            let ppid = after
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u32>().ok());
+            if ppid == Some(root_pid) {
+                children.push(pid);
+            }
+        }
+    }
+    for child in children {
+        collect_descendants(child, out);
+        out.push(child);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn kill_pid_tree(pid: u32) -> bool {
+    let mut pids = Vec::new();
+    collect_descendants(pid, &mut pids);
+    pids.push(pid);
+    let mut any_ok = false;
+    for target in pids {
+        let _ = Command::new("kill")
+            .args(["-TERM", &target.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let ok = Command::new("kill")
+            .args(["-KILL", &target.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            any_ok = true;
+        }
+    }
+    any_ok
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,42 +200,97 @@ fn check_rate_limit() -> Result<(), String> {
     }
 }
 
-pub fn app_is_allowlisted(process_name: &str, allowed_apps: &[String]) -> bool {
+pub fn app_matches_list(process_name: &str, list: &[String]) -> bool {
     let target = process_name.trim().to_ascii_lowercase();
     if target.is_empty() {
         return false;
     }
-    allowed_apps
-        .iter()
-        .any(|entry| entry.trim().to_ascii_lowercase() == target)
+    let target_stem = target.strip_suffix(".exe").unwrap_or(&target);
+    list.iter().any(|entry| {
+        let lower = entry.trim().to_ascii_lowercase();
+        let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+        !lower.is_empty() && (lower == target || stem == target_stem)
+    })
 }
 
-/// Pure gating decision for any input action (mouse/keyboard).
-pub fn decide_action_gate(
-    level: ComputerUseLevel,
-    allowed_apps: &[String],
+/// Returns `true` when the kill-switch 30-minute trust cooldown is active.
+pub fn is_trust_cooldown_active(cfg: &ComputerUseConfig, now: u64) -> bool {
+    cfg.trust_cooldown_until.is_some_and(|until| now < until)
+}
+
+/// Returns `true` when general `TrustedChat` level is active, unexpired, and
+/// not suppressed by the kill-switch cooldown.
+pub fn is_general_trust_active(cfg: &ComputerUseConfig, now: u64) -> bool {
+    if cfg.level != ComputerUseLevel::TrustedChat || is_trust_cooldown_active(cfg, now) {
+        return false;
+    }
+    cfg.trusted_expires_at.is_none_or(|exp| now < exp)
+}
+
+/// Looks up a valid, unexpired `TrustedChatSession` by capability token.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn is_session_valid(session: &TrustedChatSession, cfg: &ComputerUseConfig, now: u64) -> bool {
+    if is_trust_cooldown_active(cfg, now) {
+        return false;
+    }
+    session.expires_at_epoch.is_none_or(|exp| now < exp)
+}
+
+/// Pure gating decision for any computer-use action (mouse, keyboard, command).
+pub fn decide_action_gate_with_policy(
+    cfg: &ComputerUseConfig,
     fg: Option<&ForegroundApp>,
+    action_is_elevated: bool,
+    trusted_active: bool,
 ) -> ActionGate {
-    match level {
-        ComputerUseLevel::Off => ActionGate::Refuse("computer use is disabled"),
+    match cfg.level {
+        ComputerUseLevel::Off => return ActionGate::Refuse("computer use is disabled"),
         ComputerUseLevel::ObserveOnly => {
-            ActionGate::Refuse("input actions are disabled in observe-only mode")
+            return ActionGate::Refuse("input actions are disabled in observe-only mode");
         }
-        ComputerUseLevel::AskEveryAction => {
-            if let Some(app) = fg {
-                if app.elevated {
-                    return ActionGate::Refuse("refused to control elevated or root window");
-                }
+        ComputerUseLevel::AskEveryAction
+        | ComputerUseLevel::TrustedAllowlist
+        | ComputerUseLevel::TrustedChat => {}
+    }
+
+    if let Some(app) = fg {
+        if app_matches_list(&app.process_name, &cfg.denied_apps) {
+            return ActionGate::Refuse("foreground app is in user denylist");
+        }
+    }
+
+    let elevated = action_is_elevated || fg.is_some_and(|app| app.elevated);
+    if elevated {
+        match cfg.elevated_policy {
+            ElevatedPolicy::AlwaysRefuse => {
+                return ActionGate::Refuse("elevated or root action refused by policy");
             }
-            ActionGate::Prompt
+            ElevatedPolicy::Ask => {
+                return ActionGate::Prompt;
+            }
+            ElevatedPolicy::AlwaysAllow => {}
         }
+    }
+
+    if trusted_active {
+        return ActionGate::Proceed;
+    }
+
+    match cfg.level {
         ComputerUseLevel::TrustedAllowlist => match fg {
-            Some(app) if app.elevated => {
-                ActionGate::Refuse("refused to control elevated or root window")
+            Some(app) if app_matches_list(&app.process_name, &cfg.allowed_apps) => {
+                ActionGate::Proceed
             }
-            Some(app) if app_is_allowlisted(&app.process_name, allowed_apps) => ActionGate::Proceed,
             _ => ActionGate::Prompt,
         },
+        ComputerUseLevel::TrustedChat => {
+            // General TrustedChat expired or in cooldown: fall back to asking.
+            ActionGate::Prompt
+        }
+        ComputerUseLevel::AskEveryAction => ActionGate::Prompt,
+        ComputerUseLevel::Off | ComputerUseLevel::ObserveOnly => {
+            ActionGate::Refuse("computer use is disabled")
+        }
     }
 }
 
@@ -123,7 +305,9 @@ pub fn tool_definitions(level: ComputerUseLevel) -> Vec<Value> {
     })];
     if matches!(
         level,
-        ComputerUseLevel::AskEveryAction | ComputerUseLevel::TrustedAllowlist
+        ComputerUseLevel::AskEveryAction
+            | ComputerUseLevel::TrustedAllowlist
+            | ComputerUseLevel::TrustedChat
     ) {
         tools.push(json!({
             "name": "computer_mouse_move",
@@ -189,6 +373,21 @@ pub fn tool_definitions(level: ComputerUseLevel) -> Vec<Value> {
                 "additionalProperties": false
             }
         }));
+        tools.push(json!({
+            "name": "computer_run_command",
+            "description": "Launch a process or command whose PID tree is tracked so the Kill Switch can stop AI-started processes without touching user apps. Elevated execution respects elevated_policy (Ask by default).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string" },
+                    "args": { "type": "array", "items": { "type": "string" } },
+                    "elevated": { "type": "boolean", "default": false },
+                    "cwd": { "type": "string" }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }
+        }));
     }
     tools
 }
@@ -202,6 +401,7 @@ pub fn handles_tool(name: &str) -> bool {
             | "computer_mouse_scroll"
             | "computer_type_text"
             | "computer_key_press"
+            | "computer_run_command"
     )
 }
 
@@ -209,24 +409,40 @@ fn gate_input(
     action: &str,
     summary: &str,
     cfg: &ComputerUseConfig,
+    auth: &AuthContext,
+    action_is_elevated: bool,
 ) -> Result<ForegroundApp, String> {
     let fg = backend_foreground_app().ok();
     let app_label = fg
         .as_ref()
         .map(|app| app.process_name.as_str())
         .unwrap_or("unknown");
-    match decide_action_gate(cfg.level, &cfg.allowed_apps, fg.as_ref()) {
+    let chat_tag = auth.chat_label.as_deref().unwrap_or("main");
+    let now = config::now_epoch_secs();
+    let trusted_active = auth.trusted_active || is_general_trust_active(cfg, now);
+    match decide_action_gate_with_policy(cfg, fg.as_ref(), action_is_elevated, trusted_active) {
         ActionGate::Refuse(reason) => {
-            audit::record("computer_use", action, "denied", app_label, reason);
+            audit::record(
+                "computer_use",
+                action,
+                "denied",
+                app_label,
+                &format!("chat={chat_tag} elevated={action_is_elevated} {reason}"),
+            );
             Err(reason.to_string())
         }
         ActionGate::Prompt => {
+            let elev_note = if action_is_elevated || fg.as_ref().is_some_and(|a| a.elevated) {
+                "YES (elevated / admin)"
+            } else {
+                "no"
+            };
             let detail = format!(
-                "Action: {action}\nTarget app: {app_label}\nDetails: {summary}\n\nApprove this action?"
+                "Action: {action}\nChat: {chat_tag}\nTarget app: {app_label}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
             );
             let ok = dialogs::ask_bridge_approval(
                 "Rusty Muse computer use approval",
-                "Allow local input action?",
+                "Allow local computer action?",
                 &detail,
             );
             if !ok {
@@ -235,23 +451,32 @@ fn gate_input(
                     action,
                     "denied",
                     app_label,
-                    "user denied approval dialog",
+                    &format!("chat={chat_tag} user denied approval dialog"),
                 );
                 return Err("user denied computer use action".to_string());
             }
             Ok(fg.unwrap_or(ForegroundApp {
                 process_name: "unknown".to_string(),
-                elevated: false,
+                elevated: action_is_elevated,
             }))
         }
         ActionGate::Proceed => Ok(fg.unwrap_or(ForegroundApp {
-            process_name: "allowlisted".to_string(),
-            elevated: false,
+            process_name: "trusted".to_string(),
+            elevated: action_is_elevated,
         })),
     }
 }
 
 pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<ToolOutput, String> {
+    call_tool_with_auth(name, args, cfg, &AuthContext::default())
+}
+
+pub fn call_tool_with_auth(
+    name: &str,
+    args: &Value,
+    cfg: &ComputerUseConfig,
+    auth: &AuthContext,
+) -> Result<ToolOutput, String> {
     if cfg.level == ComputerUseLevel::Off {
         audit::record("computer_use", name, "denied", "", "computer use is off");
         return Err("computer use is disabled".to_string());
@@ -294,7 +519,13 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
                 .get("y")
                 .and_then(Value::as_i64)
                 .ok_or_else(|| "missing y".to_string())? as i32;
-            let fg = gate_input("computer_mouse_move", &format!("move to ({x}, {y})"), cfg)?;
+            let fg = gate_input(
+                "computer_mouse_move",
+                &format!("move to ({x}, {y})"),
+                cfg,
+                auth,
+                false,
+            )?;
             backend_mouse_move(x, y)?;
             audit::record(
                 "computer_use",
@@ -320,6 +551,8 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
                 "computer_mouse_click",
                 &format!("{button} click (double={double}) at ({x}, {y})"),
                 cfg,
+                auth,
+                false,
             )?;
             backend_mouse_click(x, y, button, double)?;
             audit::record(
@@ -342,6 +575,8 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
                 "computer_mouse_scroll",
                 &format!("scroll delta_y={delta}"),
                 cfg,
+                auth,
+                false,
             )?;
             backend_mouse_scroll(delta)?;
             audit::record(
@@ -362,7 +597,13 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
             if count > MAX_TYPE_CHARS {
                 return Err(format!("text exceeds {MAX_TYPE_CHARS} character limit"));
             }
-            let fg = gate_input("computer_type_text", &format!("type {count} char(s)"), cfg)?;
+            let fg = gate_input(
+                "computer_type_text",
+                &format!("type {count} char(s)"),
+                cfg,
+                auth,
+                false,
+            )?;
             backend_type_text(text)?;
             // Never write typed text contents to the audit log.
             audit::record(
@@ -379,7 +620,13 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
                 .get("combo")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "missing combo".to_string())?;
-            let fg = gate_input("computer_key_press", &format!("key combo: {combo}"), cfg)?;
+            let fg = gate_input(
+                "computer_key_press",
+                &format!("key combo: {combo}"),
+                cfg,
+                auth,
+                false,
+            )?;
             backend_key_press(combo)?;
             audit::record(
                 "computer_use",
@@ -390,8 +637,127 @@ pub fn call_tool(name: &str, args: &Value, cfg: &ComputerUseConfig) -> Result<To
             );
             Ok(ToolOutput::Text(format!("pressed {combo}")))
         }
+        "computer_run_command" => {
+            let command = args
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "missing command".to_string())?;
+            let cmd_args: Vec<String> = args
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let elevated = args
+                .get("elevated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let cwd = args.get("cwd").and_then(Value::as_str);
+            let summary = format!(
+                "launch {command} ({} arg(s), elevated={elevated})",
+                cmd_args.len()
+            );
+            gate_input("computer_run_command", &summary, cfg, auth, elevated)?;
+            let pid = spawn_tracked_command(command, &cmd_args, elevated, cwd)?;
+            // Never log command arguments (could contain secrets).
+            audit::record(
+                "computer_use",
+                "computer_run_command",
+                "allowed",
+                command,
+                &format!("pid={pid:?} elevated={elevated}"),
+            );
+            Ok(ToolOutput::Text(
+                json!({ "command": command, "pid": pid, "elevated": elevated }).to_string(),
+            ))
+        }
         _ => Err(format!("unknown computer use tool: {name}")),
     }
+}
+
+fn spawn_tracked_command(
+    command: &str,
+    args: &[String],
+    elevated: bool,
+    cwd: Option<&str>,
+) -> Result<Option<u32>, String> {
+    if elevated {
+        #[cfg(windows)]
+        {
+            let esc = |s: &str| s.replace('\'', "''");
+            let arg_list = if args.is_empty() {
+                String::new()
+            } else {
+                let joined: Vec<String> = args.iter().map(|a| format!("'{}'", esc(a))).collect();
+                format!(" -ArgumentList @({})", joined.join(","))
+            };
+            let wd = cwd
+                .map(|d| format!(" -WorkingDirectory '{}'", esc(d)))
+                .unwrap_or_default();
+            let script = format!(
+                "$p = Start-Process -FilePath '{}'{} {} -Verb RunAs -PassThru; if ($p) {{ $p.Id }}",
+                esc(command),
+                arg_list,
+                wd
+            );
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", &script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("failed to launch elevated command: {e}"))?;
+            if !output.status.success() {
+                return Err("elevated launch cancelled or failed".to_string());
+            }
+            let pid = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse::<u32>()
+                .ok();
+            if let Some(p) = pid {
+                record_spawned_pid(p, command);
+            }
+            return Ok(pid);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut cmd = Command::new("pkexec");
+            cmd.arg(command).args(args);
+            if let Some(dir) = cwd {
+                cmd.current_dir(dir);
+            }
+            let child = cmd
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("failed to launch elevated command via pkexec: {e}"))?;
+            let pid = child.id();
+            record_spawned_pid(pid, command);
+            return Ok(Some(pid));
+        }
+    }
+
+    let mut cmd = Command::new(command);
+    cmd.args(args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to launch {command}: {e}"))?;
+    let pid = child.id();
+    record_spawned_pid(pid, command);
+    Ok(Some(pid))
 }
 
 #[cfg(windows)]
@@ -572,57 +938,76 @@ mod tests {
     fn levels_expose_expected_tools() {
         assert!(tool_definitions(ComputerUseLevel::Off).is_empty());
         assert_eq!(tool_definitions(ComputerUseLevel::ObserveOnly).len(), 1);
-        assert_eq!(tool_definitions(ComputerUseLevel::AskEveryAction).len(), 6);
+        assert_eq!(tool_definitions(ComputerUseLevel::AskEveryAction).len(), 7);
         assert_eq!(
             tool_definitions(ComputerUseLevel::TrustedAllowlist).len(),
-            6
+            7
         );
+        assert_eq!(tool_definitions(ComputerUseLevel::TrustedChat).len(), 7);
     }
 
     #[test]
-    fn gate_refuses_elevated_and_checks_allowlist() {
+    fn trusted_chat_denylist_elevated_policy_and_cooldown() {
         let normal = ForegroundApp {
             process_name: "Notepad.exe".to_string(),
             elevated: false,
         };
+        let blocked = ForegroundApp {
+            process_name: "KeePass.exe".to_string(),
+            elevated: false,
+        };
         let admin = ForegroundApp {
-            process_name: "Notepad.exe".to_string(),
+            process_name: "powershell.exe".to_string(),
             elevated: true,
         };
-        let allowed = vec!["notepad.exe".to_string()];
 
+        let mut cfg = ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            denied_apps: vec!["keepass".to_string()],
+            elevated_policy: ElevatedPolicy::Ask,
+            trusted_expires_at: Some(2000),
+            ..ComputerUseConfig::default()
+        };
+        assert!(is_general_trust_active(&cfg, 1500));
+        assert!(!is_general_trust_active(&cfg, 2000));
         assert!(matches!(
-            decide_action_gate(ComputerUseLevel::Off, &allowed, Some(&normal)),
-            ActionGate::Refuse(_)
-        ));
-        assert!(matches!(
-            decide_action_gate(ComputerUseLevel::ObserveOnly, &allowed, Some(&normal)),
-            ActionGate::Refuse(_)
-        ));
-        assert!(matches!(
-            decide_action_gate(ComputerUseLevel::AskEveryAction, &allowed, Some(&admin)),
-            ActionGate::Refuse(_)
-        ));
-        assert!(matches!(
-            decide_action_gate(ComputerUseLevel::AskEveryAction, &allowed, Some(&normal)),
-            ActionGate::Prompt
-        ));
-        assert!(matches!(
-            decide_action_gate(ComputerUseLevel::TrustedAllowlist, &allowed, Some(&admin)),
-            ActionGate::Refuse(_)
-        ));
-        assert!(matches!(
-            decide_action_gate(ComputerUseLevel::TrustedAllowlist, &allowed, Some(&normal)),
+            decide_action_gate_with_policy(&cfg, Some(&normal), false, true),
             ActionGate::Proceed
         ));
         assert!(matches!(
-            decide_action_gate(ComputerUseLevel::TrustedAllowlist, &[], Some(&normal)),
-            ActionGate::Prompt
+            decide_action_gate_with_policy(&cfg, Some(&blocked), false, true),
+            ActionGate::Refuse(_)
         ));
         assert!(matches!(
-            decide_action_gate(ComputerUseLevel::TrustedAllowlist, &allowed, None),
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
             ActionGate::Prompt
         ));
+
+        cfg.elevated_policy = ElevatedPolicy::AlwaysRefuse;
+        assert!(matches!(
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
+            ActionGate::Refuse(_)
+        ));
+
+        cfg.elevated_policy = ElevatedPolicy::AlwaysAllow;
+        assert!(matches!(
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
+            ActionGate::Proceed
+        ));
+
+        // 30-minute cooldown overrides both general trust and session tokens.
+        cfg.trust_cooldown_until = Some(5000);
+        assert!(!is_general_trust_active(&cfg, 1500));
+        let session = TrustedChatSession {
+            id: "s1".to_string(),
+            label: "Side chat".to_string(),
+            token: "tok".to_string(),
+            expiry: config::TrustedExpiry::Forever,
+            created_at_epoch: 100,
+            expires_at_epoch: None,
+        };
+        assert!(!is_session_valid(&session, &cfg, 1500));
+        assert!(is_session_valid(&session, &cfg, 5000));
     }
 
     #[test]

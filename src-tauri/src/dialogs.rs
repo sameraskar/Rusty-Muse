@@ -159,6 +159,61 @@ mod windows_impl {
         }
     }
 
+    /// Confirmation dialog for the Kill Switch listing exact effects.
+    /// Default button is Cancel. Pressing the hotkey/button a second time
+    /// while this dialog is open bypasses confirmation immediately.
+    pub fn ask_kill_switch_confirmation() -> bool {
+        let caption = HSTRING::from("Rusty Muse Kill Switch");
+        let heading = HSTRING::from("Are you sure you want to trigger the Kill Switch?");
+        let body = HSTRING::from(
+            "Exact effects:\n\
+             - Stops the local MCP bridge and built-in tunnel immediately\n\
+             - Revokes all Trusted chat sessions and resets bridge levels to Off\n\
+             - Terminates ONLY AI-started processes and their PID trees\n\
+             - Leaves your own apps untouched and leaves your computer as is\n\
+             - Starts a 30-minute cooldown before Trusted chat can activate again\n\n\
+             Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.",
+        );
+        let labels = [
+            HSTRING::from("Cancel"),
+            HSTRING::from("Stop Everything Now"),
+        ];
+        let buttons = [
+            TASKDIALOG_BUTTON {
+                nButtonID: BRIDGE_DENY,
+                pszButtonText: PCWSTR(labels[0].as_ptr()),
+            },
+            TASKDIALOG_BUTTON {
+                nButtonID: BRIDGE_APPROVE,
+                pszButtonText: PCWSTR(labels[1].as_ptr()),
+            },
+        ];
+        let config = TASKDIALOGCONFIG {
+            cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
+            pszWindowTitle: PCWSTR(caption.as_ptr()),
+            pszMainInstruction: PCWSTR(heading.as_ptr()),
+            pszContent: PCWSTR(body.as_ptr()),
+            cButtons: buttons.len() as u32,
+            pButtons: buttons.as_ptr(),
+            nDefaultButton: BRIDGE_DENY,
+            ..Default::default()
+        };
+        let mut pressed = 0i32;
+        match unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) } {
+            Ok(()) => pressed == BRIDGE_APPROVE,
+            Err(error) => {
+                log::warn!("kill switch dialog failed, using message box fallback: {error}");
+                let fallback = format!("{heading}\n\n{body}");
+                ask(
+                    "Rusty Muse Kill Switch",
+                    &fallback,
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                ) == IDYES
+            }
+        }
+    }
+
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
         let _ = ask(title, body, MB_OK | MB_ICONINFORMATION);
@@ -381,8 +436,8 @@ mod windows_impl {
 
 #[cfg(windows)]
 pub use windows_impl::{
-    ask_bridge_approval, ask_install_update, ask_reload, ask_retry, checking, download_complete,
-    tell,
+    ask_bridge_approval, ask_install_update, ask_kill_switch_confirmation, ask_reload, ask_retry,
+    checking, download_complete, tell,
 };
 
 #[cfg(target_os = "linux")]
@@ -576,6 +631,28 @@ mod linux_impl {
         .unwrap_or(false)
     }
 
+    /// Confirmation dialog for the Kill Switch listing exact effects.
+    pub fn ask_kill_switch_confirmation() -> bool {
+        let detail = "Exact effects:\n\
+            - Stops the local MCP bridge and built-in tunnel immediately\n\
+            - Revokes all Trusted chat sessions and resets bridge levels to Off\n\
+            - Terminates ONLY AI-started processes and their PID trees\n\
+            - Leaves your own apps untouched and leaves your computer as is\n\
+            - Starts a 30-minute cooldown before Trusted chat can activate again\n\n\
+            Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.";
+        on_main(move || {
+            let dialog = build(
+                "Rusty Muse Kill Switch",
+                "Are you sure you want to trigger the Kill Switch?",
+                detail,
+                &[("Cancel", 1), ("Stop Everything Now", 2)],
+                1,
+            );
+            run(dialog, None) == other(2)
+        })
+        .unwrap_or(false)
+    }
+
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
         let title = title.to_string();
@@ -662,6 +739,6 @@ mod linux_impl {
 
 #[cfg(target_os = "linux")]
 pub use linux_impl::{
-    ask_bridge_approval, ask_install_update, ask_manual_update, ask_retry, checking,
-    download_complete, tell,
+    ask_bridge_approval, ask_install_update, ask_kill_switch_confirmation, ask_manual_update,
+    ask_retry, checking, download_complete, tell,
 };

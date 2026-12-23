@@ -38,6 +38,8 @@ pub struct FileAccessConfig {
     pub allowed_folders: Vec<String>,
 }
 
+pub const TRUST_COOLDOWN_SECS: u64 = 30 * 60;
+
 /// Optional local computer use level. Disabled by default; never prompts on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -47,13 +49,92 @@ pub enum ComputerUseLevel {
     ObserveOnly,
     AskEveryAction,
     TrustedAllowlist,
+    TrustedChat,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Expiry duration for Trusted chat sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustedExpiry {
+    #[default]
+    #[serde(rename = "30m")]
+    Minutes30,
+    #[serde(rename = "2h")]
+    Hours2,
+    #[serde(rename = "forever")]
+    Forever,
+}
+
+impl TrustedExpiry {
+    #[allow(dead_code)]
+    pub fn duration_secs(self) -> Option<u64> {
+        match self {
+            Self::Minutes30 => Some(30 * 60),
+            Self::Hours2 => Some(2 * 60 * 60),
+            Self::Forever => None,
+        }
+    }
+}
+
+/// Policy for elevated (Administrator/root) windows and commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ElevatedPolicy {
+    #[default]
+    Ask,
+    AlwaysAllow,
+    AlwaysRefuse,
+}
+
+/// A named per-chat capability token granting Trusted chat access separately
+/// from the main MCP bearer token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedChatSession {
+    pub id: String,
+    pub label: String,
+    pub token: String,
+    pub expiry: TrustedExpiry,
+    pub created_at_epoch: u64,
+    pub expires_at_epoch: Option<u64>,
+}
+
+/// Current Unix timestamp in seconds.
+pub fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComputerUseConfig {
     pub level: ComputerUseLevel,
     pub allowed_apps: Vec<String>,
+    /// User-configured app denylist. Defaults to empty; no invented automatic
+    /// denylist is shipped because no official Meta Muse desktop app denylist
+    /// is documented.
+    pub denied_apps: Vec<String>,
+    pub elevated_policy: ElevatedPolicy,
+    pub trusted_expiry: TrustedExpiry,
+    pub trusted_expires_at: Option<u64>,
+    pub trusted_chats: Vec<TrustedChatSession>,
+    pub trust_cooldown_until: Option<u64>,
+}
+
+impl Default for ComputerUseConfig {
+    fn default() -> Self {
+        Self {
+            level: ComputerUseLevel::Off,
+            allowed_apps: Vec::new(),
+            denied_apps: Vec::new(),
+            elevated_policy: ElevatedPolicy::Ask,
+            trusted_expiry: TrustedExpiry::Minutes30,
+            trusted_expires_at: None,
+            trusted_chats: Vec::new(),
+            trust_cooldown_until: None,
+        }
+    }
 }
 
 /// Release channel for the updater (F-05).
@@ -239,6 +320,12 @@ impl Config {
         self.computer_use
             .allowed_apps
             .retain(|entry| !entry.trim().is_empty());
+        self.computer_use
+            .denied_apps
+            .retain(|entry| !entry.trim().is_empty());
+        self.computer_use
+            .trusted_chats
+            .retain(|entry| !entry.id.trim().is_empty() && !entry.token.trim().is_empty());
     }
 }
 
@@ -642,6 +729,11 @@ mod tests {
         assert!(loaded.file_access.allowed_folders.is_empty());
         assert_eq!(loaded.computer_use.level, ComputerUseLevel::Off);
         assert!(loaded.computer_use.allowed_apps.is_empty());
+        assert!(loaded.computer_use.denied_apps.is_empty());
+        assert_eq!(loaded.computer_use.elevated_policy, ElevatedPolicy::Ask);
+        assert_eq!(loaded.computer_use.trusted_expiry, TrustedExpiry::Minutes30);
+        assert!(loaded.computer_use.trusted_chats.is_empty());
+        assert_eq!(loaded.computer_use.trust_cooldown_until, None);
         assert_eq!(loaded.mcp_port, DEFAULT_MCP_PORT);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
