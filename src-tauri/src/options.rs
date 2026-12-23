@@ -416,9 +416,10 @@ pub fn options_set_setting(
         "computer_use_level" => {
             let level: ComputerUseLevel = serde_json::from_value(value)
                 .map_err(|_| "invalid computer use level".to_string())?;
+            let mut revoked = 0usize;
             windowing::change_config(&app, |config| {
                 let now = config::now_epoch_secs();
-                config::apply_computer_use_level(&mut config.computer_use, level, now);
+                revoked = config::apply_computer_use_level(&mut config.computer_use, level, now);
             });
             audit::record(
                 "computer_use",
@@ -427,6 +428,15 @@ pub fn options_set_setting(
                 &format!("{level:?}"),
                 "changed in Rusty Options",
             );
+            if revoked > 0 {
+                audit::record(
+                    "computer_use",
+                    "revoke_trusted_chats",
+                    "allowed",
+                    &format!("{revoked} token(s)"),
+                    "level left Trusted chat",
+                );
+            }
         }
         "computer_elevated_policy" => {
             let policy: ElevatedPolicy =

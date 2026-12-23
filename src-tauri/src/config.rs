@@ -150,6 +150,7 @@ pub fn apply_computer_use_level(
     new: ComputerUseLevel,
     now: u64,
 ) -> usize {
+    let previous = cfg.level;
     cfg.level = new;
     if new == ComputerUseLevel::TrustedChat {
         cfg.trusted_expires_at = cfg
@@ -158,6 +159,11 @@ pub fn apply_computer_use_level(
             .map(|secs| now.saturating_add(secs));
     } else {
         cfg.trusted_expires_at = None;
+    }
+    if previous == ComputerUseLevel::TrustedChat && new != ComputerUseLevel::TrustedChat {
+        let revoked = cfg.trusted_chats.len();
+        cfg.trusted_chats.clear();
+        return revoked;
     }
     0
 }

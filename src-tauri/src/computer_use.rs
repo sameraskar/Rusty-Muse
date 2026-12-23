@@ -19,9 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::config::{
-    self, ComputerUseConfig, ComputerUseLevel, ElevatedPolicy, TrustedChatSession,
-};
+use crate::config::{self, ComputerUseConfig, ComputerUseLevel, ElevatedPolicy};
 use crate::{audit, dialogs};
 
 pub const MAX_TYPE_CHARS: usize = 500;
@@ -227,18 +225,13 @@ pub fn is_general_trust_active(cfg: &ComputerUseConfig, now: u64) -> bool {
     cfg.trusted_expires_at.is_none_or(|exp| now < exp)
 }
 
-/// Whether an action may skip per-action approval for this request.
+/// Whether an action may skip per-action approval for this request. Trust is
+/// only ever granted at the `TrustedChat` level and never during the
+/// kill-switch cooldown, whatever token the request presented.
 pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) -> bool {
-    auth.trusted_active || is_general_trust_active(cfg, now)
-}
-
-/// Looks up a valid, unexpired `TrustedChatSession` by capability token.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn is_session_valid(session: &TrustedChatSession, cfg: &ComputerUseConfig, now: u64) -> bool {
-    if is_trust_cooldown_active(cfg, now) {
-        return false;
-    }
-    session.expires_at_epoch.is_none_or(|exp| now < exp)
+    cfg.level == ComputerUseLevel::TrustedChat
+        && !is_trust_cooldown_active(cfg, now)
+        && (auth.trusted_active || is_general_trust_active(cfg, now))
 }
 
 /// Pure gating decision for any computer-use action (mouse, keyboard, command).
@@ -934,6 +927,7 @@ pub fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TrustedChatSession;
 
     #[test]
     fn levels_expose_expected_tools() {
@@ -1007,8 +1001,18 @@ mod tests {
             created_at_epoch: 100,
             expires_at_epoch: None,
         };
-        assert!(!is_session_valid(&session, &cfg, 1500));
-        assert!(is_session_valid(&session, &cfg, 5000));
+        cfg.trusted_chats.push(session);
+        let full = config::Config {
+            computer_use: cfg,
+            ..config::Config::default()
+        };
+        assert_eq!(
+            crate::mcp_server::authenticate_token(Some("tok"), MAIN_TOKEN, &full, 1500),
+            Err("trust_cooldown_active")
+        );
+        let after = crate::mcp_server::authenticate_token(Some("tok"), MAIN_TOKEN, &full, 5000)
+            .expect("unexpired forever session after cooldown");
+        assert!(after.trusted_active);
     }
 
     const MAIN_TOKEN: &str = "main-bearer-token-for-tests";

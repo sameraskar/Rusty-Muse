@@ -956,8 +956,11 @@ pub fn authenticate_token(
             if session.expires_at_epoch.is_some_and(|exp| now >= exp) {
                 return Err("trusted_chat_expired");
             }
+            // The token still authorizes the file tools at any level, but it
+            // only skips computer use approval in Trusted chat.
+            let trusted_active = config.computer_use.level == ComputerUseLevel::TrustedChat;
             return Ok(computer_use::AuthContext {
-                trusted_active: true,
+                trusted_active,
                 chat_label: Some(session.label.clone()),
             });
         }
@@ -1211,6 +1214,12 @@ mod tests {
                 created_at_epoch: 1000,
                 expires_at_epoch: Some(2800),
             });
+        // At level Off the token still authenticates (file tools) but grants no trust.
+        let off = authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500)
+            .expect("cap token authenticates at level Off");
+        assert!(!off.trusted_active);
+
+        cfg.computer_use.level = ComputerUseLevel::TrustedChat;
         let ok = authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500)
             .expect("valid cap token");
         assert!(ok.trusted_active);
