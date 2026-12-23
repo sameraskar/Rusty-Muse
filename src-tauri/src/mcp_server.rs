@@ -1358,6 +1358,55 @@ mod tests {
         let _ = handle.join();
     }
 
+    // A-17: ambiguous framing is a request smuggling vector, so both a body that
+    // carries Transfer-Encoding and Content-Length and one with two different
+    // Content-Length values must be refused before any JSON-RPC runs.
+    #[test]
+    fn tcp_ambiguous_body_framing_is_refused() {
+        let (port, stop, handle) = spawn_test_server(Config::default());
+
+        let te_and_cl = send_raw(
+            port,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\nConnection: close\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(te_and_cl.starts_with("HTTP/1.1 400"), "resp={te_and_cl}");
+
+        let two_lengths = send_raw(
+            port,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 3\r\nConnection: close\r\n\r\n{{}} "
+            )
+            .as_bytes(),
+        );
+        assert!(two_lengths.starts_with("HTTP/1.1 400"), "resp={two_lengths}");
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
+    }
+
+    // A-18: JSON-RPC batches are not supported and must say so explicitly.
+    #[test]
+    fn tcp_batch_request_is_refused_with_invalid_request() {
+        let (port, stop, handle) = spawn_test_server(Config::default());
+        let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#;
+        let resp = send_raw(
+            port,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{batch}",
+                batch.len()
+            )
+            .as_bytes(),
+        );
+        assert!(resp.starts_with("HTTP/1.1 400"), "resp={resp}");
+        assert!(resp.contains("-32600"), "resp={resp}");
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
+    }
+
     #[test]
     fn tcp_methods_and_security_rejections_return_explicit_http_codes() {
         let (port, stop, handle) = spawn_test_server(Config::default());

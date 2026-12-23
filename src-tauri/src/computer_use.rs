@@ -1128,6 +1128,20 @@ fn backend_key_press(combo: &str) -> Result<(), String> {
     crate::computer_linux::key_press(combo)
 }
 
+/// Largest screenshot payload, counted as uncompressed RGBA plus PNG filter bytes.
+// Task 12.6 wires this into the screenshot backends; until then only tests use it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SCREENSHOT_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// Smallest integer downscale factor that keeps a `width` x `height` capture
+/// within `max_bytes`. Stub: beta.4 never downscales, so this returns 1 until
+/// task 12.6 implements it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn screenshot_scale(width: u32, height: u32, max_bytes: usize) -> u32 {
+    let _ = (width, height, max_bytes);
+    1
+}
+
 /// Pure-Rust uncompressed DEFLATE-stored PNG encoder (zero external crates).
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
@@ -1782,5 +1796,32 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    /// Uncompressed RGBA bytes plus one filter byte per row.
+    fn screenshot_payload(width: u32, height: u32) -> usize {
+        width as usize * height as usize * 4 + height as usize
+    }
+
+    // Feature: beta5-audit-fixes, Property 14: Screenshot payload stays under the cap
+    // **Validates: Requirements 11.3**
+    #[test]
+    fn property_screenshot_payload_stays_under_the_cap() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let width = rng.int_in(1, 16_384) as u32;
+            let height = rng.int_in(1, 16_384) as u32;
+            let factor = screenshot_scale(width, height, SCREENSHOT_MAX_BYTES);
+            assert!(factor >= 1, "factor {factor} for {width}x{height}");
+            let scaled_w = width.div_ceil(factor);
+            let scaled_h = height.div_ceil(factor);
+            assert!(
+                screenshot_payload(scaled_w, scaled_h) <= SCREENSHOT_MAX_BYTES,
+                "{width}x{height} scaled 1/{factor} is {scaled_w}x{scaled_h}"
+            );
+            if screenshot_payload(width, height) <= SCREENSHOT_MAX_BYTES {
+                assert_eq!(factor, 1, "{width}x{height} already fits");
+            }
+        });
     }
 }

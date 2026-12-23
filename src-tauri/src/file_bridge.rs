@@ -1280,4 +1280,92 @@ mod tests {
         });
         let _ = fs::remove_dir_all(&base);
     }
+
+    // A-14: key stores, PuTTY keys, credential helpers and the Firefox profile.
+    #[test]
+    fn extra_secret_names_and_firefox_profile_are_blocked() {
+        for name in [
+            "store.jks",
+            "release.keystore",
+            "id.ppk",
+            ".git-credentials",
+            ".pgpass",
+            ".envrc",
+            ".docker",
+        ] {
+            assert!(is_denied_secret_component(name), "{name} must be blocked");
+            assert!(is_component_hidden(name, true), "{name} must stay hidden");
+        }
+        assert!(is_denied_grant_path(Path::new("/home/a/.mozilla/firefox"), &[]).is_some());
+    }
+
+    // A-19: a zero limit is a caller error, not an empty successful read.
+    #[test]
+    fn read_with_zero_limit_is_refused() {
+        let dir = temp_dir("limit-zero");
+        let root = fs::canonicalize(&dir).expect("canonicalize");
+        fs::write(root.join("small.txt"), "hello").expect("write small file");
+        let grant = clean_display_path(&root);
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            allowed_folders: vec![grant.clone()],
+            ..FileAccessConfig::default()
+        };
+        reset_rate_limit();
+        let result = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "small.txt", "offset": 0, "limit": 0}),
+            &cfg,
+        );
+        assert!(result.is_err(), "limit 0 must be refused, got {result:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every name on the secret denylist, the A-14 additions included.
+    const SECRET_NAMES: [&str; 24] = [
+        ".env",
+        ".env.local",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
+        "id_rsa",
+        "id_ed25519",
+        ".netrc",
+        ".npmrc",
+        "credentials.json",
+        "secrets.yaml",
+        "a.pem",
+        "a.key",
+        "a.p12",
+        "a.pfx",
+        "db.kdbx",
+        "store.jks",
+        "release.keystore",
+        "id.ppk",
+        ".git-credentials",
+        ".pgpass",
+        ".envrc",
+        ".docker",
+    ];
+
+    // Feature: beta5-audit-fixes, Property 13: Secret names stay blocked with trailing dots or spaces
+    // **Validates: Requirements 10.1**
+    #[test]
+    fn property_secret_names_stay_blocked_with_trailing_dots_or_spaces() {
+        use crate::test_support::ITERATIONS;
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let base = rng.pick(&SECRET_NAMES);
+            let mut cased = String::new();
+            for c in base.chars() {
+                let upper = rng.coin();
+                cased.push(if upper { c.to_ascii_uppercase() } else { c });
+            }
+            let suffix_len = rng.int_in(0, 4) as usize;
+            let suffix: String = (0..suffix_len).map(|_| rng.pick(&['.', ' '])).collect();
+            let name = format!("{cased}{suffix}");
+            rng.note("name", &name);
+            assert!(is_denied_secret_component(&name), "{name:?} must be blocked");
+        });
+    }
 }

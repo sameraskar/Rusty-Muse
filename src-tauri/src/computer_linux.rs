@@ -214,16 +214,22 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
                 pid: None,
             });
         };
-        let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
-            .map(|s| s.trim().to_ascii_lowercase())
-            .unwrap_or_else(|_| "unknown".to_string());
         let elevated = proc_is_root(pid);
+        let pid = u32::try_from(pid).ok();
+        let process_name = pid.map_or_else(|| "unknown".to_string(), process_identity);
         Ok(ForegroundApp {
-            process_name: comm,
+            process_name,
             elevated,
-            pid: u32::try_from(pid).ok(),
+            pid,
         })
     }
+}
+
+/// Lowercased name of process `pid`, or "unknown" when it cannot be read.
+pub(crate) fn process_identity(pid: u32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|_| "unknown".to_string())
 }
 
 fn with_xtest<T>(
@@ -535,5 +541,19 @@ mod tests {
         assert_eq!(unicode_hex_digits('€'), vec!['2', '0', 'a', 'c']);
         assert_eq!(unicode_hex_digits('م'), vec!['6', '4', '5']);
         assert_eq!(unicode_hex_digits('😀'), vec!['1', 'f', '6', '0', '0']);
+    }
+
+    // A-15: /proc/<pid>/comm is cut at 15 bytes, so a long executable name
+    // must come from /proc/<pid>/exe. Test binaries are "muse_wrapper-<hash>".
+    #[test]
+    fn process_identity_uses_the_full_executable_name() {
+        let exe = std::env::current_exe().expect("current exe");
+        let expected = exe
+            .file_name()
+            .expect("exe file name")
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        assert!(expected.len() > 15, "test binary name should exceed comm length");
+        assert_eq!(process_identity(std::process::id()), expected);
     }
 }

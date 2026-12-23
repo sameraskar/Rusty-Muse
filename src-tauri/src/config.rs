@@ -477,6 +477,20 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    // A-16: config.json holds bearer and capability tokens, so only the owner
+    // may read it.
+    #[cfg(unix)]
+    #[test]
+    fn saved_config_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_config_path("a16-mode");
+        save(&path, &Config::default()).expect("save");
+        let meta = fs::metadata(&path).expect("stat config");
+        let mode = meta.permissions().mode();
+        assert_eq!(mode & 0o077, 0, "config.json mode is {mode:o}");
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
     fn entry_names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .expect("list the folder")
