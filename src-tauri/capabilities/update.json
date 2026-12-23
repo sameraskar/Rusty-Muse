@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "update",
+  "description": "Scoped strictly to the local update available / release notes popup. The remote muse.ai main window never receives these permissions.",
+  "windows": ["update"],
+  "permissions": [
+    "allow-update-get-offer",
+    "allow-update-respond"
+  ]
+}

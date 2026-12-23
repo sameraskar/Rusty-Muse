@@ -10,7 +10,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::config::{self, ComputerUseLevel, FileAccessLevel, UpdateChannel};
+use crate::config::{
+    self, ApprovalDefault, ComputerUseLevel, ElevatedPolicy, FileAccessLevel, TrustedChatSession,
+    TrustedExpiry, UpdateChannel,
+};
 use crate::state::AppCore;
 use crate::{
     audit, computer_use, dialogs, file_bridge, mcp_server, notify, platform, report, tray, tunnel,
@@ -76,8 +79,20 @@ pub struct OptionsSnapshot {
     pub mcp_endpoint: String,
     pub mcp_token: Option<String>,
     pub file_access_level: FileAccessLevel,
+    pub file_approval_default: ApprovalDefault,
+    pub file_show_dotfiles: bool,
+    pub file_follow_symlinks: bool,
+    pub file_chunked_transfer: bool,
+    pub file_max_file_mb: usize,
+    pub file_max_chunk_mb: usize,
     pub allowed_folders: Vec<String>,
     pub computer_use_level: ComputerUseLevel,
+    pub computer_elevated_policy: ElevatedPolicy,
+    pub computer_trusted_expiry: TrustedExpiry,
+    pub computer_trusted_expires_at: Option<u64>,
+    pub computer_trust_cooldown_until: Option<u64>,
+    pub computer_denied_apps: Vec<String>,
+    pub trusted_chats: Vec<TrustedChatSession>,
     pub allowed_apps: Vec<String>,
     pub tunnel: tunnel::TunnelSnapshot,
 }
@@ -117,8 +132,20 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         mcp_endpoint: format!("http://127.0.0.1:{}/mcp", config.mcp_port),
         mcp_token,
         file_access_level: config.file_access.level,
+        file_approval_default: config.file_access.approval_default,
+        file_show_dotfiles: config.file_access.show_dotfiles,
+        file_follow_symlinks: config.file_access.follow_symlinks,
+        file_chunked_transfer: config.file_access.chunked_transfer,
+        file_max_file_mb: config.file_access.max_file_bytes / (1024 * 1024),
+        file_max_chunk_mb: config.file_access.max_chunk_bytes / (1024 * 1024),
         allowed_folders: config.file_access.allowed_folders,
         computer_use_level: config.computer_use.level,
+        computer_elevated_policy: config.computer_use.elevated_policy,
+        computer_trusted_expiry: config.computer_use.trusted_expiry,
+        computer_trusted_expires_at: config.computer_use.trusted_expires_at,
+        computer_trust_cooldown_until: config.computer_use.trust_cooldown_until,
+        computer_denied_apps: config.computer_use.denied_apps,
+        trusted_chats: config.computer_use.trusted_chats,
         allowed_apps: config.computer_use.allowed_apps,
         tunnel: tunnel::snapshot(app),
     }
@@ -338,15 +365,106 @@ pub fn options_set_setting(
                 "changed in Rusty Options",
             );
         }
+        "file_approval_default" => {
+            let mode: ApprovalDefault = serde_json::from_value(value)
+                .map_err(|_| "invalid approval default".to_string())?;
+            windowing::change_config(&app, |config| config.file_access.approval_default = mode);
+            audit::record(
+                "file_access",
+                "set_approval_default",
+                "allowed",
+                &format!("{mode:?}"),
+                "changed in Rusty Options",
+            );
+        }
+        "file_show_dotfiles" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.file_access.show_dotfiles = enabled);
+        }
+        "file_follow_symlinks" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.file_access.follow_symlinks = enabled);
+        }
+        "file_chunked_transfer" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.file_access.chunked_transfer = enabled);
+        }
+        "file_max_file_mb" => {
+            let mb = value
+                .as_u64()
+                .ok_or_else(|| "expected integer MB".to_string())?
+                .clamp(1, 25) as usize;
+            windowing::change_config(&app, |config| {
+                config.file_access.max_file_bytes = mb * 1024 * 1024;
+            });
+        }
+        "file_max_chunk_mb" => {
+            let mb = value
+                .as_u64()
+                .ok_or_else(|| "expected integer MB".to_string())?
+                .clamp(1, 5) as usize;
+            windowing::change_config(&app, |config| {
+                config.file_access.max_chunk_bytes = mb * 1024 * 1024;
+            });
+        }
         "computer_use_level" => {
             let level: ComputerUseLevel = serde_json::from_value(value)
                 .map_err(|_| "invalid computer use level".to_string())?;
-            windowing::change_config(&app, |config| config.computer_use.level = level);
+            windowing::change_config(&app, |config| {
+                config.computer_use.level = level;
+                if level == ComputerUseLevel::TrustedChat {
+                    let now = config::now_epoch_secs();
+                    config.computer_use.trusted_expires_at = config
+                        .computer_use
+                        .trusted_expiry
+                        .duration_secs()
+                        .map(|secs| now.saturating_add(secs));
+                } else {
+                    config.computer_use.trusted_expires_at = None;
+                }
+            });
             audit::record(
                 "computer_use",
                 "set_level",
                 "allowed",
                 &format!("{level:?}"),
+                "changed in Rusty Options",
+            );
+        }
+        "computer_elevated_policy" => {
+            let policy: ElevatedPolicy = serde_json::from_value(value)
+                .map_err(|_| "invalid elevated policy".to_string())?;
+            windowing::change_config(&app, |config| config.computer_use.elevated_policy = policy);
+            audit::record(
+                "computer_use",
+                "set_elevated_policy",
+                "allowed",
+                &format!("{policy:?}"),
+                "changed in Rusty Options",
+            );
+        }
+        "computer_trusted_expiry" => {
+            let expiry: TrustedExpiry =
+                serde_json::from_value(value).map_err(|_| "invalid trusted expiry".to_string())?;
+            windowing::change_config(&app, |config| {
+                config.computer_use.trusted_expiry = expiry;
+                if config.computer_use.level == ComputerUseLevel::TrustedChat {
+                    let now = config::now_epoch_secs();
+                    config.computer_use.trusted_expires_at =
+                        expiry.duration_secs().map(|secs| now.saturating_add(secs));
+                }
+            });
+            audit::record(
+                "computer_use",
+                "set_trusted_expiry",
+                "allowed",
+                &format!("{expiry:?}"),
                 "changed in Rusty Options",
             );
         }
@@ -556,6 +674,95 @@ pub fn options_tunnel_action(
         }
         _ => return Err(format!("unknown tunnel action: {action}")),
     }
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_create_trusted_chat(
+    window: WebviewWindow,
+    app: AppHandle,
+    label: String,
+    expiry: TrustedExpiry,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let clean_label = label.trim();
+    if clean_label.is_empty() {
+        return Err("Enter a label for the trusted chat.".to_string());
+    }
+    let now = config::now_epoch_secs();
+    let cfg = app.state::<AppCore>().config_snapshot();
+    if computer_use::is_trust_cooldown_active(&cfg.computer_use, now) {
+        return Err(
+            "Kill switch 30-minute trust cooldown is active; wait before creating a Trusted chat."
+                .to_string(),
+        );
+    }
+    let id = mcp_server::random_hex(8)?;
+    let token = mcp_server::random_hex(32)?;
+    let expires_at_epoch = expiry.duration_secs().map(|secs| now.saturating_add(secs));
+    let session = TrustedChatSession {
+        id,
+        label: clean_label.to_string(),
+        token,
+        expiry,
+        created_at_epoch: now,
+        expires_at_epoch,
+    };
+    windowing::change_config(&app, |config| {
+        config.computer_use.trusted_chats.push(session);
+    });
+    audit::record(
+        "computer_use",
+        "create_trusted_chat",
+        "allowed",
+        clean_label,
+        &format!("expiry={expiry:?}"),
+    );
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_revoke_trusted_chat(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    windowing::change_config(&app, |config| {
+        config.computer_use.trusted_chats.retain(|s| s.id != id);
+    });
+    audit::record(
+        "computer_use",
+        "revoke_trusted_chat",
+        "allowed",
+        &id,
+        "revoked in Rusty Options",
+    );
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_set_denied_apps(
+    window: WebviewWindow,
+    app: AppHandle,
+    apps: Vec<String>,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let cleaned: Vec<String> = apps
+        .into_iter()
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    windowing::change_config(&app, |config| {
+        config.computer_use.denied_apps = cleaned.clone();
+    });
+    audit::record(
+        "computer_use",
+        "set_denied_apps",
+        "allowed",
+        &format!("{} app(s)", cleaned.len()),
+        "user denylist updated",
+    );
     Ok(snapshot(&app))
 }
 

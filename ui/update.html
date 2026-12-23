@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rusty Muse Update</title>
+    <style>
+      :root {
+        --bg: #0f141b;
+        --surface: #171f2a;
+        --border: #2a3748;
+        --text: #eef2f6;
+        --muted: #b0bccb;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --btn-sec-bg: #243142;
+        --btn-sec-hover: #304156;
+        --code-bg: #0c1117;
+        --badge-bg: #1e3a5f;
+        --badge-text: #bfdbfe;
+        --focus: #93c5fd;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f6f8fb;
+          --surface: #ffffff;
+          --border: #d0d7e2;
+          --text: #111827;
+          --muted: #4b5563;
+          --accent: #2563eb;
+          --accent-hover: #1d4ed8;
+          --btn-sec-bg: #e5e7eb;
+          --btn-sec-hover: #d1d5db;
+          --code-bg: #eff3f8;
+          --badge-bg: #dbeafe;
+          --badge-text: #1e40af;
+          --focus: #1d4ed8;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 15.5px;
+        line-height: 1.65;
+      }
+
+      .shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        padding: 20px 22px 18px 22px;
+        gap: 14px;
+      }
+
+      header {
+        flex-shrink: 0;
+      }
+
+      .title-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 21px;
+        line-height: 1.3;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .channel-badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        background: var(--badge-bg);
+        color: var(--badge-text);
+        flex-shrink: 0;
+      }
+
+      .version-meta {
+        margin: 6px 0 0 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      .notes-card {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 18px 20px;
+      }
+
+      .notes-card:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .notes-card h2 {
+        margin: 18px 0 8px 0;
+        font-size: 17px;
+        line-height: 1.35;
+        font-weight: 700;
+      }
+
+      .notes-card h2:first-child {
+        margin-top: 0;
+      }
+
+      .notes-card h3 {
+        margin: 16px 0 6px 0;
+        font-size: 16px;
+        line-height: 1.35;
+        font-weight: 600;
+      }
+
+      .notes-card p {
+        margin: 0 0 12px 0;
+        font-size: 15.5px;
+      }
+
+      .notes-card ul,
+      .notes-card ol {
+        margin: 0 0 14px 0;
+        padding-left: 22px;
+      }
+
+      .notes-card li {
+        margin: 0 0 8px 0;
+        font-size: 15.5px;
+      }
+
+      .notes-card code {
+        background: var(--code-bg);
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 14px;
+      }
+
+      footer {
+        flex-shrink: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      button {
+        min-height: 44px;
+        padding: 10px 18px;
+        border: none;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease;
+      }
+
+      button:focus-visible {
+        outline: 3px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      button.primary {
+        background: var(--accent);
+        color: #ffffff;
+        flex: 1;
+        min-width: 140px;
+      }
+
+      button.primary:hover {
+        background: var(--accent-hover);
+      }
+
+      button.secondary {
+        background: var(--btn-sec-bg);
+        color: var(--text);
+        min-width: 100px;
+      }
+
+      button.secondary:hover {
+        background: var(--btn-sec-hover);
+      }
+
+      button.link-btn {
+        background: transparent;
+        color: var(--muted);
+        padding: 10px 12px;
+      }
+
+      button.link-btn:hover {
+        color: var(--text);
+      }
+
+      .error-msg {
+        color: #ef4444;
+        font-size: 15px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <div class="title-row">
+          <h1 id="title">Update available</h1>
+          <span id="channel" class="channel-badge">beta</span>
+        </div>
+        <p id="version-meta" class="version-meta">Checking release details...</p>
+      </header>
+
+      <section id="notes" class="notes-card" tabindex="0" aria-label="Release notes">
+        <p>Loading release notes...</p>
+      </section>
+
+      <footer>
+        <button id="btn-install" class="primary" type="button">Install now</button>
+        <button id="btn-later" class="secondary" type="button">Later</button>
+        <button id="btn-notes" class="link-btn" type="button">Open on GitHub</button>
+      </footer>
+    </main>
+    <script src="update.js"></script>
+  </body>
+</html>

@@ -42,9 +42,30 @@
     }
 
     document.getElementById("file-access-level").value = state.file_access_level;
+    document.getElementById("file-approval-default").value = state.file_approval_default || "allow";
+    document.getElementById("file-show-dotfiles").checked = state.file_show_dotfiles !== false;
+    document.getElementById("file-follow-symlinks").checked = state.file_follow_symlinks !== false;
+    document.getElementById("file-chunked-transfer").checked = state.file_chunked_transfer !== false;
+    document.getElementById("file-max-file-mb").value = state.file_max_file_mb || 25;
+    document.getElementById("file-max-chunk-mb").value = state.file_max_chunk_mb || 5;
     document.getElementById("computer-use-level").value = state.computer_use_level;
+    document.getElementById("computer-elevated-policy").value = state.computer_elevated_policy || "ask";
+    document.getElementById("computer-trusted-expiry").value = state.computer_trusted_expiry || "30m";
     document.getElementById("allowed-apps").value = (state.allowed_apps || []).join("\n");
+    document.getElementById("denied-apps").value = (state.computer_denied_apps || []).join("\n");
 
+    const cooldownEl = document.getElementById("cooldown-banner");
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (state.computer_trust_cooldown_until && state.computer_trust_cooldown_until > nowSec) {
+      const mins = Math.ceil((state.computer_trust_cooldown_until - nowSec) / 60);
+      cooldownEl.style.display = "block";
+      cooldownEl.textContent = "Kill switch trust cooldown active (" + mins + " min remaining).";
+    } else {
+      cooldownEl.style.display = "none";
+      cooldownEl.textContent = "";
+    }
+
+    renderTrustedChats(state.trusted_chats || []);
     renderTunnel(state.tunnel, state.mcp_token);
 
     const list = document.getElementById("folder-list");
@@ -189,11 +210,66 @@
         setStatus(String(err), true);
       });
   });
+  function renderTrustedChats(sessions) {
+    const list = document.getElementById("trusted-chat-list");
+    while (list.firstChild) {
+      list.removeChild(list.firstChild);
+    }
+    sessions.forEach(function (session) {
+      const li = document.createElement("li");
+      const meta = document.createElement("span");
+      const exp = session.expires_at_epoch
+        ? "expires " + new Date(session.expires_at_epoch * 1000).toLocaleTimeString()
+        : "forever";
+      meta.textContent = session.label + " (" + exp + ")";
+      const btns = document.createElement("div");
+      btns.className = "actions";
+      btns.style.marginTop = "0";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "secondary";
+      copyBtn.textContent = "Copy token";
+      copyBtn.addEventListener("click", function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(session.token).then(
+            function () {
+              setStatus("Trusted chat token copied.");
+            },
+            function () {
+              setStatus("Could not copy trusted chat token.", true);
+            }
+          );
+        }
+      });
+      const revBtn = document.createElement("button");
+      revBtn.type = "button";
+      revBtn.className = "secondary";
+      revBtn.textContent = "Revoke";
+      revBtn.addEventListener("click", function () {
+        invoke("options_revoke_trusted_chat", { id: session.id })
+          .then(function (next) {
+            renderState(next);
+            setStatus("Trusted chat revoked.");
+            return loadAudit();
+          })
+          .catch(function (err) {
+            setStatus(String(err), true);
+          });
+      });
+      btns.appendChild(copyBtn);
+      btns.appendChild(revBtn);
+      li.appendChild(meta);
+      li.appendChild(btns);
+      list.appendChild(li);
+    });
+  }
+
   let tunnelPollTimer = null;
   const TUNNEL_TRANSITIONAL = {
     downloading: true,
     verifying: true,
     starting: true,
+    waiting_dns: true,
     health_checking: true,
   };
 
@@ -202,8 +278,10 @@
       case "downloading": return "Downloading";
       case "verifying": return "Verifying SHA-256";
       case "starting": return "Starting tunnel";
+      case "waiting_dns": return "Waiting for DNS";
       case "health_checking": return "Health checking";
       case "ready": return "Ready";
+      case "ready_dns_warning": return "Ready (local DNS warning)";
       case "error": return "Error";
       default: return "Disabled";
     }
@@ -239,7 +317,11 @@
     }
 
     const toggleBtn = document.getElementById("tunnel-toggle");
-    const isActive = tunnel.enabled || TUNNEL_TRANSITIONAL[tunnel.state] || tunnel.state === "ready";
+    const isActive =
+      tunnel.enabled ||
+      TUNNEL_TRANSITIONAL[tunnel.state] ||
+      tunnel.state === "ready" ||
+      tunnel.state === "ready_dns_warning";
     toggleBtn.textContent = isActive ? "Stop tunnel" : "Enable tunnel";
     toggleBtn.dataset.action = isActive ? "disable" : "enable";
 
@@ -248,8 +330,9 @@
     document.getElementById("tunnel-remove").style.display =
       tunnel.binary_installed ? "inline-block" : "none";
 
+    // Keep Connector URL copyable immediately once parsed (even during DNS wait or warning).
     const readyPanel = document.getElementById("tunnel-ready-panel");
-    if (tunnel.health_ok && tunnel.connector_url && mcpToken) {
+    if (tunnel.connector_url && mcpToken) {
       readyPanel.style.display = "block";
       document.getElementById("tunnel-connector-url").value = tunnel.connector_url;
       document.getElementById("tunnel-bearer-token").value = mcpToken;
@@ -323,8 +406,69 @@
     copyInputValue("mcp-token", "Bearer token");
   });
 
+  document.getElementById("file-approval-default").addEventListener("change", function (e) {
+    updateSetting("file_approval_default", e.target.value, "Write approval default updated.");
+  });
+  document.getElementById("file-show-dotfiles").addEventListener("change", function (e) {
+    updateSetting("file_show_dotfiles", e.target.checked, "Dotfiles setting updated.");
+  });
+  document.getElementById("file-follow-symlinks").addEventListener("change", function (e) {
+    updateSetting("file_follow_symlinks", e.target.checked, "Symlink policy updated.");
+  });
+  document.getElementById("file-chunked-transfer").addEventListener("change", function (e) {
+    updateSetting("file_chunked_transfer", e.target.checked, "Chunked transfer setting updated.");
+  });
+  document.getElementById("file-max-file-mb").addEventListener("change", function (e) {
+    const mb = parseInt(e.target.value, 10);
+    if (!Number.isFinite(mb)) return;
+    updateSetting("file_max_file_mb", mb, "Max file size updated.");
+  });
+  document.getElementById("file-max-chunk-mb").addEventListener("change", function (e) {
+    const mb = parseInt(e.target.value, 10);
+    if (!Number.isFinite(mb)) return;
+    updateSetting("file_max_chunk_mb", mb, "Max chunk size updated.");
+  });
+
   document.getElementById("computer-use-level").addEventListener("change", function (e) {
     updateSetting("computer_use_level", e.target.value, "Computer use level updated.");
+  });
+  document.getElementById("computer-trusted-expiry").addEventListener("change", function (e) {
+    updateSetting("computer_trusted_expiry", e.target.value, "Trusted chat expiry updated.");
+  });
+  document.getElementById("computer-elevated-policy").addEventListener("change", function (e) {
+    updateSetting("computer_elevated_policy", e.target.value, "Elevated policy updated.");
+  });
+  document.getElementById("save-denied-apps").addEventListener("click", function () {
+    const apps = document
+      .getElementById("denied-apps")
+      .value.split(/\r?\n/)
+      .map(function (s) {
+        return s.trim();
+      })
+      .filter(Boolean);
+    invoke("options_set_denied_apps", { apps: apps })
+      .then(function (next) {
+        renderState(next);
+        setStatus("User app denylist saved.");
+        return loadAudit();
+      })
+      .catch(function (err) {
+        setStatus(String(err), true);
+      });
+  });
+  document.getElementById("create-trusted-chat").addEventListener("click", function () {
+    const label = document.getElementById("trusted-chat-label").value.trim();
+    const expiry = document.getElementById("trusted-chat-expiry").value;
+    invoke("options_create_trusted_chat", { label: label, expiry: expiry })
+      .then(function (next) {
+        document.getElementById("trusted-chat-label").value = "";
+        renderState(next);
+        setStatus("Trusted chat capability token created.");
+        return loadAudit();
+      })
+      .catch(function (err) {
+        setStatus(String(err), true);
+      });
   });
   document.getElementById("save-allowed-apps").addEventListener("click", function () {
     const apps = document
@@ -349,7 +493,7 @@
     invoke("options_kill_switch")
       .then(function (next) {
         renderState(next);
-        setStatus("Kill switch activated: file access and computer use disabled.");
+        setStatus("Kill switch prompt opened (press Ctrl+Alt+Shift+K again to bypass confirmation).");
         return loadAudit();
       })
       .catch(function (err) {

@@ -12,6 +12,9 @@
     "allow-options-set-allowed-apps",
     "allow-options-get-audit",
     "allow-options-kill-switch",
-    "allow-options-tunnel-action"
+    "allow-options-tunnel-action",
+    "allow-options-create-trusted-chat",
+    "allow-options-revoke-trusted-chat",
+    "allow-options-set-denied-apps"
   ]
 }

@@ -26,6 +26,7 @@ mod screenshot;
 mod state;
 mod tray;
 mod tunnel;
+mod update_ui;
 mod updater;
 mod webview_hooks;
 #[cfg(windows)]
@@ -72,6 +73,11 @@ fn main() {
             options::options_get_audit,
             options::options_kill_switch,
             options::options_tunnel_action,
+            options::options_create_trusted_chat,
+            options::options_revoke_trusted_chat,
+            options::options_set_denied_apps,
+            update_ui::update_get_offer,
+            update_ui::update_respond,
         ])
         .setup(|app| {
             #[cfg(windows)]

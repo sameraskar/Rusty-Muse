@@ -299,8 +299,35 @@
         <select id="file-access-level">
           <option value="off">Off (no listener, no access)</option>
           <option value="read_only">Read-only (granted folders only)</option>
-          <option value="read_write_ask">Read + Write (native approval per write)</option>
+          <option value="read_write_ask">Read + Write (granted folders only)</option>
         </select>
+      </div>
+      <div class="row">
+        <label for="file-approval-default">Write approval default (allowed maximum by default)</label>
+        <select id="file-approval-default">
+          <option value="allow">Allow (direct write inside grant)</option>
+          <option value="ask">Ask (native approval per write, default Deny)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="file-show-dotfiles">Show generic dotfiles (credential files like .env / .ssh always blocked)</label>
+        <input id="file-show-dotfiles" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="file-follow-symlinks">Allow symlinks resolving inside the granted folder</label>
+        <input id="file-follow-symlinks" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="file-chunked-transfer">Chunked large file read/write (offset, limit, total, next_offset, eof)</label>
+        <input id="file-chunked-transfer" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="file-max-file-mb">Max file size (MB, 1 to 25; default 25 MB)</label>
+        <input id="file-max-file-mb" type="number" min="1" max="25" />
+      </div>
+      <div class="row">
+        <label for="file-max-chunk-mb">Max chunk size (MB, 1 to 5; default 5 MB)</label>
+        <input id="file-max-chunk-mb" type="number" min="1" max="5" />
       </div>
       <div class="row">
         <label for="mcp-port">Local MCP port (127.0.0.1 only)</label>
@@ -386,26 +413,62 @@
           <option value="observe_only">Observe only (screenshot)</option>
           <option value="ask_every_action">Ask every action (native approval)</option>
           <option value="trusted_allowlist">Trusted session (app allowlist)</option>
+          <option value="trusted_chat">Trusted chat (all non-denied apps)</option>
         </select>
       </div>
-      <label for="allowed-apps" class="muted">Allowed app executable/process names (one per line, used only in Trusted session):</label>
+      <div class="row">
+        <label for="computer-trusted-expiry">Trusted chat expiry</label>
+        <select id="computer-trusted-expiry">
+          <option value="30m">30 minutes</option>
+          <option value="2h">2 hours</option>
+          <option value="forever">Forever (until revoke, disable, or kill switch)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="computer-elevated-policy">Elevated (admin/root) actions policy</label>
+        <select id="computer-elevated-policy">
+          <option value="ask">Ask (default; allows elevated PowerShell after approval)</option>
+          <option value="always_allow">Always allow</option>
+          <option value="always_refuse">Always refuse</option>
+        </select>
+      </div>
+      <div id="cooldown-banner" class="note" style="display: none"></div>
+      <label for="allowed-apps" class="muted">Allowed app names (one per line, used only in Trusted session allowlist):</label>
       <textarea id="allowed-apps" placeholder="notepad.exe&#10;code"></textarea>
       <div class="actions">
         <button id="save-allowed-apps" class="secondary" type="button">Save app allowlist</button>
       </div>
+      <label for="denied-apps" class="muted" style="display: block; margin-top: 10px">User app denylist (one per line, empty by default; no invented automatic denylist):</label>
+      <textarea id="denied-apps" placeholder="keepass.exe&#10;1password"></textarea>
+      <div class="actions">
+        <button id="save-denied-apps" class="secondary" type="button">Save app denylist</button>
+      </div>
+      <div style="margin-top: 12px">
+        <h3 style="margin: 0 0 6px 0; font-size: 13px">Named Trusted chat capability tokens (separate from main bearer token)</h3>
+        <div class="actions" style="margin-top: 0">
+          <input id="trusted-chat-label" type="text" placeholder="Side chat name" style="flex: 1; min-width: 160px" />
+          <select id="trusted-chat-expiry">
+            <option value="30m">30 min</option>
+            <option value="2h">2 hours</option>
+            <option value="forever">Forever</option>
+          </select>
+          <button id="create-trusted-chat" type="button">Create token</button>
+        </div>
+        <ul id="trusted-chat-list" class="folder-list"></ul>
+      </div>
       <p class="muted">
-        Elevated or root windows are always refused. On Wayland, direct screen capture and input injection are blocked by the compositor unless desktop portals are used; X11 and Windows support local controls.
+        Actions are audited without typed text, command arguments, or screenshot bytes. On Wayland, direct screen capture and input injection return explicit restriction errors; X11 and Windows support local controls.
       </p>
     </section>
 
     <section>
       <h2>Safety and audit log</h2>
       <div class="actions">
-        <button id="kill-switch" class="danger" type="button">Kill Switch (Disable and Stop All Bridges)</button>
+        <button id="kill-switch" class="danger" type="button">Kill Switch (Confirm; 2x Emergency Stop)</button>
         <button id="refresh-audit" class="secondary" type="button">Refresh audit log</button>
       </div>
       <p class="muted">
-        While the local MCP server is active, global hotkey <code>Ctrl+Alt+Shift+K</code> also triggers the kill switch (X11 and Windows).
+        Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while the dialog is open for an emergency bypass). Effects: stops bridge, tunnel, and all Trusted chat sessions; kills ONLY AI-started processes/PID trees; leaves your own apps untouched and your PC as is; starts a 30-minute trust cooldown.
       </p>
       <pre id="audit-log" class="audit">No audit entries yet.</pre>
     </section>

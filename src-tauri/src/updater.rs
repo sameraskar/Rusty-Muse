@@ -534,7 +534,26 @@ fn offer(app: &AppHandle, update: Update) {
     {
         let appimage_present = std::env::var_os("APPIMAGE").is_some();
         if linux_update_mode(appimage_present) == LinuxUpdateMode::ManualDebNotice {
-            if dialogs::ask_manual_update(&version, &notes) {
+            let channel = app
+                .state::<AppCore>()
+                .config_snapshot()
+                .effective_update_channel();
+            let offer_data = crate::update_ui::UpdateOffer {
+                version: version.clone(),
+                current_version: app.package_info().version.to_string(),
+                channel: format!("{channel:?}").to_lowercase(),
+                notes: notes.clone(),
+                manual_only: true,
+                release_url: release_notes_url(&version),
+            };
+            let choice = crate::update_ui::ask_update(app, offer_data).unwrap_or_else(|| {
+                if dialogs::ask_manual_update(&version, &notes) {
+                    Choice::Install
+                } else {
+                    Choice::Later
+                }
+            });
+            if matches!(choice, Choice::Install | Choice::Notes) {
                 let url = release_notes_url(&version);
                 log::info!("opening release download page for .deb update {version}");
                 if let Err(error) =
@@ -558,7 +577,21 @@ fn offer(app: &AppHandle, update: Update) {
         }
     }
 
-    match dialogs::ask_install_update(&version, &notes) {
+    let channel = app
+        .state::<AppCore>()
+        .config_snapshot()
+        .effective_update_channel();
+    let offer_data = crate::update_ui::UpdateOffer {
+        version: version.clone(),
+        current_version: app.package_info().version.to_string(),
+        channel: format!("{channel:?}").to_lowercase(),
+        notes: notes.clone(),
+        manual_only: false,
+        release_url: release_notes_url(&version),
+    };
+    let decision = crate::update_ui::ask_update(app, offer_data)
+        .unwrap_or_else(|| dialogs::ask_install_update(&version, &notes));
+    match decision {
         Choice::Install => {
             log::info!("installing update {version}");
             let downloaded = AtomicU64::new(0);

@@ -10,6 +10,11 @@ fn main() {
             "options_get_audit",
             "options_kill_switch",
             "options_tunnel_action",
+            "options_create_trusted_chat",
+            "options_revoke_trusted_chat",
+            "options_set_denied_apps",
+            "update_get_offer",
+            "update_respond",
         ]),
     ))
     .expect("failed to run tauri build");

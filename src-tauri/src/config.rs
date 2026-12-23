@@ -104,7 +104,6 @@ pub enum TrustedExpiry {
 }
 
 impl TrustedExpiry {
-    #[allow(dead_code)]
     pub fn duration_secs(self) -> Option<u64> {
         match self {
             Self::Minutes30 => Some(30 * 60),

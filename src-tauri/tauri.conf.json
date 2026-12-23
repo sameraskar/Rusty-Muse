@@ -11,7 +11,7 @@
     "windows": [],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'",
-      "capabilities": ["default", "options"]
+      "capabilities": ["default", "options", "update"]
     }
   },
   "bundle": {
