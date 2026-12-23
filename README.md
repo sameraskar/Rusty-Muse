@@ -512,9 +512,11 @@ that the Connector URL and bearer token have changed, and offers:
 - **Later** (also Escape or closing the window): leaves the tunnel off.
 
 The popup shows only once: the marker is cleared whatever you answer, and a
-start without the marker never shows it. If you did not start the tunnel from
-the popup, the tunnel setting is turned off, so it does not start silently at
-the next launch; turn it on again in **Rusty Options** when you want it.
+start without the marker never shows it. The tunnel setting is off while the
+popup is open, so a crash cannot start the tunnel silently at the next launch.
+When the popup closes, the setting stays on only if a tunnel is running at that
+moment, whether you started it from the popup or from **Rusty Options**;
+otherwise it is off until you turn it on again in **Rusty Options**.
 
 The installer signature is verified against a public key compiled into the app
 (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`), so a modified installer

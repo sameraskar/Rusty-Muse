@@ -62,8 +62,8 @@ is useful, but read it first and remove anything personal.
 - **Updates stop the bridge.** Choosing **Install now** stops the tunnel,
   `cloudflared` and the MCP server before the installer download starts. The
   tunnel stays stopped on the next start until you answer the reconnect
-  popup; **Later**, **Open Options** or closing it turn the tunnel setting
-  off.
+  popup. The tunnel setting is off while the popup is open, and when it
+  closes the setting stays on only if a tunnel is running at that moment.
 - **Optional local MCP bridges (disabled by default)**: file access and
   computer use are both `off` by default, never prompt on their own, and bind
   zero TCP listeners until explicitly enabled (and, for file access, at least

@@ -34,7 +34,7 @@ const POPUP_TITLE: &str = "Rusty Muse tunnel reconnect needed";
 
 /// Version whose install stopped the tunnel, for `reconnect_get_state`.
 static VERSION: Mutex<Option<String>> = Mutex::new(None);
-/// True once **Start tunnel now** succeeded, so closing keeps the tunnel on.
+/// True once **Start tunnel now** succeeded. Logged when the popup closes.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// What startup does about the reconnect popup.
@@ -115,16 +115,21 @@ pub fn is_ready_phase(phase: &str) -> bool {
     phase == "ready" || phase == "ready_dns_warning"
 }
 
-/// The config change made when the popup is prepared: takes the marker and
-/// returns it.
+/// The config change made when the popup is prepared: takes the marker,
+/// returns it and turns the tunnel setting off in the same change, so a crash
+/// while the popup is open cannot start the tunnel silently at the next launch.
 pub fn prepare_config(cfg: &mut Config) -> Option<String> {
+    cfg.tunnel_enabled = false;
     cfg.tunnel_reconnect_pending.take()
 }
 
-/// The `tunnel_enabled` value saved when the popup closes.
+/// The `tunnel_enabled` value saved when the popup closes: on exactly when a
+/// current tunnel worker is running, whether it was started from the popup or
+/// from Options. `started` only records whether the popup started it and is
+/// used for the log line.
 pub fn finish_tunnel_enabled(started: bool, worker_active: bool) -> bool {
-    let _ = worker_active;
-    started
+    let _ = started;
+    worker_active
 }
 
 /// Reads the reconnect marker and, when one is saved, holds the tunnel and
@@ -153,17 +158,21 @@ pub fn show_on_startup(app: &AppHandle) {
     }
 }
 
-/// Releases the hold and saves what the answer means. Unless the tunnel was
-/// started from the popup, the tunnel setting is turned off so it does not
-/// start silently at the next launch.
+/// Releases the hold and saves what the answer means. The tunnel setting stays
+/// on only when a tunnel is actually running as the popup closes, so it does
+/// not start silently at the next launch otherwise.
 fn finish(app: &AppHandle, answer: ReconnectAnswer) {
     crate::tunnel::set_reconnect_hold(false);
     let started = STARTED.load(Ordering::SeqCst);
     let worker_active = crate::tunnel::current_worker_active();
+    let enabled = finish_tunnel_enabled(started, worker_active);
+    log::info!(
+        "reconnect popup closed: started_from_popup={started} tunnel_running={worker_active}"
+    );
     windowing::change_config(app, |config| {
         let marker = config.tunnel_reconnect_pending.take();
         config.tunnel_reconnect_pending = marker_after(answer, marker);
-        config.tunnel_enabled = finish_tunnel_enabled(started, worker_active);
+        config.tunnel_enabled = enabled;
     });
 }
 
