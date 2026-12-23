@@ -460,6 +460,26 @@ pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) ->
         && (auth.trusted_active || is_general_trust_active(cfg, now))
 }
 
+/// Check run right before input is injected, after any approval dialog closed.
+/// Beta.5 behaviour: only the own PID and an open modal are refused.
+// Task 2.2 wires this into the input tools and tightens it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn pre_inject_check(
+    fg: Option<&ForegroundApp>,
+    own_pid: u32,
+    modal_open: bool,
+) -> Result<(), &'static str> {
+    if fg.and_then(|app| app.pid) == Some(own_pid) {
+        return Err("input aimed at Rusty Muse itself is refused");
+    }
+    if modal_open {
+        return Err(
+            "input refused while a Rusty Muse approval or kill switch dialog is open",
+        );
+    }
+    Ok(())
+}
+
 /// Pure gating decision for any computer-use action (mouse, keyboard, command).
 pub fn decide_action_gate_with_policy(
     cfg: &ComputerUseConfig,
@@ -1434,6 +1454,61 @@ mod tests {
                 modal_open,
             );
             assert!(matches!(gate, ActionGate::Refuse(_)), "got {gate:?}");
+        });
+    }
+
+    // N-04 regression: an unknown foreground app gets no input.
+    /// **Validates: Requirements 4.1**
+    #[test]
+    fn pre_inject_check_refuses_unknown_foreground() {
+        assert!(pre_inject_check(None, own(), false).is_err());
+    }
+
+    // N-04 regression: a foreground app whose owner PID is unknown gets no input.
+    /// **Validates: Requirements 4.1**
+    #[test]
+    fn pre_inject_check_refuses_unknown_pid() {
+        let app = app_with_pid(None);
+        assert!(pre_inject_check(Some(&app), own(), false).is_err());
+    }
+
+    // Feature: beta6-reaudit-fixes, Property 2: Input is refused unless the foreground is a known foreign process
+    /// **Validates: Requirements 4.1, 4.2, 4.3**
+    #[test]
+    fn property_pre_inject_check_needs_known_foreign_foreground() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const APPS: [&str; 4] = ["notepad.exe", "Code.exe", "bash", "muse.exe"];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let own_pid = rng.int_in(1, u64::from(u32::MAX)) as u32;
+            let other_pid = own_pid.wrapping_add(1 + rng.int_in(0, 1000) as u32);
+            let process_name = if rng.coin() {
+                rng.pick(&APPS).to_string()
+            } else {
+                rng.any_string(12)
+            };
+            let elevated = rng.coin();
+            let pid_choice = match rng.int_in(0, 3) {
+                0 => None,
+                1 => Some(None),
+                2 => Some(Some(own_pid)),
+                _ => Some(Some(other_pid)),
+            };
+            let fg = pid_choice.map(|pid| ForegroundApp {
+                process_name,
+                elevated,
+                pid,
+            });
+            let modal_open = rng.coin();
+            rng.note("fg", &fg);
+            rng.note("own_pid", &own_pid);
+            let known_foreign = fg
+                .as_ref()
+                .and_then(|app| app.pid)
+                .is_some_and(|pid| pid != own_pid);
+            let expected_ok = known_foreign && !modal_open;
+            let result = pre_inject_check(fg.as_ref(), own_pid, modal_open);
+            assert_eq!(result.is_ok(), expected_ok, "got {result:?}");
         });
     }
 
