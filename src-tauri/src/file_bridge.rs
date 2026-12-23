@@ -880,6 +880,7 @@ fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{for_each_case, Rng, SEEDS};
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("muse-fb-test-{label}-{}", std::process::id()));
@@ -1110,5 +1111,163 @@ mod tests {
         assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");
         assert_eq!(base64_decode("Zm9vYmFy").unwrap(), b"foobar");
         assert!(base64_decode("abc").is_err());
+    }
+
+    /// Clears the shared rate limiter so filesystem tests that write many times
+    /// never hit the 60 per minute cap.
+    fn reset_rate_limit() {
+        *FILE_RATE.lock().expect("file rate limiter lock") = None;
+    }
+
+    fn write_cfg(grant: &str) -> FileAccessConfig {
+        FileAccessConfig {
+            level: FileAccessLevel::ReadWriteAsk,
+            allowed_folders: vec![grant.to_string()],
+            ..FileAccessConfig::default()
+        }
+    }
+
+    fn entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("list the folder")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    fn plant_link(pointee: &Path, at: &Path) {
+        std::os::unix::fs::symlink(pointee, at).expect("plant symlink");
+    }
+
+    #[cfg(not(unix))]
+    fn plant_link(_pointee: &Path, _at: &Path) {
+        unreachable!("symlinks are only planted on unix");
+    }
+
+    /// Safe ASCII plus Latin-1 and multi-byte letters every CI filesystem accepts.
+    const NAME_CHARS: &str = "abcxyzA019-_\u{e9}\u{fc}\u{df}\u{f1}\u{3a9}\u{20ac}\u{65e5}\u{672c}";
+
+    fn random_file_name(rng: &mut Rng) -> String {
+        let chars: Vec<char> = NAME_CHARS.chars().collect();
+        let len = rng.int_in(1, 12) as usize;
+        let stem: String = (0..len).map(|_| rng.pick(&chars)).collect();
+        let ext = rng.pick(&[".txt", ".json", ".md", ".dat", ""]);
+        format!("f_{stem}{ext}")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_never_follows_a_planted_tmp_symlink_out_of_the_grant() {
+        let dir = temp_dir("a01-plant");
+        let outside = temp_dir("a01-plant-out");
+        let root = fs::canonicalize(&dir).expect("canonicalize");
+        let grant = clean_display_path(&root);
+        let victim = outside.join("victim.txt");
+        fs::write(&victim, "safe").expect("write victim");
+        std::os::unix::fs::symlink(&victim, root.join("a.txt.tmp")).expect("plant symlink");
+        let cfg = write_cfg(&grant);
+        assert_eq!(cfg.approval_default, ApprovalDefault::Allow);
+
+        reset_rate_limit();
+        call_tool(
+            "fs_write_file",
+            &json!({"root": grant, "path": "a.txt", "content": "PWNED"}),
+            &cfg,
+        )
+        .expect("write a.txt");
+
+        assert_eq!(fs::read_to_string(&victim).expect("read victim"), "safe");
+        let meta = fs::symlink_metadata(root.join("a.txt")).expect("a.txt exists");
+        assert!(meta.file_type().is_file(), "a.txt must be a regular file");
+        assert_eq!(fs::read_to_string(root.join("a.txt")).expect("read a.txt"), "PWNED");
+        assert_eq!(
+            fs::read_link(root.join("a.txt.tmp")).expect("planted symlink is untouched"),
+            victim
+        );
+        assert_eq!(
+            entry_names(&root),
+            vec!["a.txt".to_string(), "a.txt.tmp".to_string()],
+            "no temp file may be left behind"
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    // Feature: beta5-audit-fixes, Property 1: Atomic write never touches a pre-existing entry
+    // **Validates: Requirements 2.1, 2.2, 2.3, 2.4**
+    // Every case creates and removes real folders, so this runs 32 cases per
+    // seed instead of test_support::ITERATIONS to keep CI fast.
+    #[test]
+    fn property_atomic_write_never_touches_a_pre_existing_entry() {
+        const FS_ITERATIONS: usize = 32;
+        let base = temp_dir("prop1");
+        let mut case_no = 0usize;
+        for_each_case(&SEEDS, FS_ITERATIONS, |rng| {
+            case_no += 1;
+            let case_dir = base.join(format!("case-{case_no}"));
+            let grant_dir = case_dir.join("grant");
+            let outside_dir = case_dir.join("outside");
+            fs::create_dir_all(&grant_dir).expect("grant dir");
+            fs::create_dir_all(&outside_dir).expect("outside dir");
+            let root = fs::canonicalize(&grant_dir).expect("canonicalize");
+            let grant = clean_display_path(&root);
+            let cfg = write_cfg(&grant);
+
+            let name = random_file_name(rng);
+            let siblings = [
+                format!("{name}.tmp"),
+                format!("{name}.tmp.tmp"),
+                format!(".{name}.rmtmp"),
+                format!("{name}~"),
+                format!("{name}.bak"),
+            ];
+            let sibling = rng.pick(&siblings);
+            let sibling_path = root.join(&sibling);
+            let sibling_content = rng.ascii_string(32);
+            let pointee = outside_dir.join("victim.txt");
+            let linked = cfg!(unix) && rng.coin();
+            if linked {
+                fs::write(&pointee, &sibling_content).expect("write pointee");
+                plant_link(&pointee, &sibling_path);
+            } else {
+                fs::write(&sibling_path, &sibling_content).expect("plant file");
+            }
+            if rng.coin() {
+                fs::write(root.join(&name), "old content").expect("existing target");
+            }
+            let content = rng.ascii_string(64);
+
+            reset_rate_limit();
+            call_tool(
+                "fs_write_file",
+                &json!({"root": grant, "path": name, "content": content}),
+                &cfg,
+            )
+            .expect("write through the bridge");
+
+            assert_eq!(fs::read_to_string(root.join(&name)).expect("read target"), content);
+            if linked {
+                assert_eq!(
+                    fs::read_link(&sibling_path).expect("sibling is still a symlink"),
+                    pointee
+                );
+                assert_eq!(fs::read_to_string(&pointee).expect("read pointee"), sibling_content);
+            } else {
+                let meta = fs::symlink_metadata(&sibling_path).expect("sibling still exists");
+                assert!(meta.is_file(), "sibling must stay a regular file");
+                assert_eq!(
+                    fs::read_to_string(&sibling_path).expect("read sibling"),
+                    sibling_content
+                );
+            }
+            let mut expected = vec![name, sibling];
+            expected.sort();
+            assert_eq!(entry_names(&root), expected, "no temp file may be left behind");
+            let _ = fs::remove_dir_all(&case_dir);
+        });
+        let _ = fs::remove_dir_all(&base);
     }
 }

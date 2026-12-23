@@ -458,6 +458,63 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    fn entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("list the folder")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_never_follows_a_planted_temp_symlink() {
+        let path = temp_config_path("a01-plant");
+        let dir = path.parent().expect("parent").to_path_buf();
+        let outside = temp_config_path("a01-plant-outside");
+        let victim = outside.parent().expect("parent").join("victim.txt");
+        fs::write(&victim, "safe").expect("write victim");
+        std::os::unix::fs::symlink(&victim, dir.join("config.json.tmp")).expect("plant");
+
+        save(&path, &Config::default()).expect("save");
+
+        assert_eq!(fs::read_to_string(&victim).expect("read victim"), "safe");
+        let meta = fs::symlink_metadata(&path).expect("config.json exists");
+        assert!(meta.file_type().is_file(), "config.json must be a regular file");
+        let text = fs::read_to_string(&path).expect("read config");
+        serde_json::from_str::<serde_json::Value>(&text).expect("config.json is valid JSON");
+        assert_eq!(
+            fs::read_link(dir.join("config.json.tmp")).expect("planted symlink is untouched"),
+            victim
+        );
+        assert_eq!(
+            entry_names(&dir),
+            vec!["config.json".to_string(), "config.json.tmp".to_string()],
+            "no temp file may be left behind"
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(outside.parent().expect("parent"));
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_no_temp_file() {
+        let path = temp_config_path("rename-fail");
+        let dir = path.parent().expect("parent").to_path_buf();
+        fs::create_dir_all(path.join("occupied")).expect("directory at the target");
+
+        assert!(save(&path, &Config::default()).is_err());
+
+        assert_eq!(
+            entry_names(&dir),
+            vec!["config.json".to_string()],
+            "a temp file was left behind"
+        );
+        assert!(path.is_dir(), "the directory at the target stays");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn defaults_match_the_documented_values() {
         let config = Config::default();
