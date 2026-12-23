@@ -9,7 +9,8 @@
 //!   listed in `allowed_apps`.
 //! - `TrustedChat`: skips per-action approval for all non-denied apps during
 //!   an active Trusted chat session (`30m`, `2h`, or `forever` until revoke,
-//!   disable, or kill switch). Elevated actions follow `elevated_policy`
+//!   kill switch, or the level leaving Trusted chat, which revokes every
+//!   side-chat token). Elevated actions follow `elevated_policy`
 //!   (`Ask` by default). No invented automatic sensitive-app denylist is used;
 //!   only the user's `denied_apps` applies.
 

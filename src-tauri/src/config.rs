@@ -477,8 +477,8 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    // A-16: config.json holds bearer and capability tokens, so only the owner
-    // may read it.
+    // A-16: config.json holds the Trusted chat capability tokens, so only the
+    // owner may read it.
     #[cfg(unix)]
     #[test]
     fn saved_config_is_readable_by_its_owner_only() {

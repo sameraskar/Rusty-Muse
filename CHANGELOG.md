@@ -4,6 +4,113 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+## [1.2.0-beta.5] - 2026-12-23
+
+Beta update fixing every finding of the deep audit of `1.2.0-beta.4`, adding
+a tunnel reconnect popup after updates, and preparing the stable release
+workflow for a Windows and Linux `1.2.0`. Stable Windows `1.1.6` and
+`latest.json` remain untouched.
+
+- **Security fixes**:
+  - A-01: `fs_write_file` and `config.json` saves create their temporary file
+    exclusively under a random name in the verified parent folder. A file or
+    symlink already at that name is never opened, followed or truncated, so a
+    planted `a.txt.tmp` symlink can no longer overwrite a file outside the
+    grant. A failed write removes its temporary file.
+  - A-02: side-chat capability tokens skip approval only while the computer
+    use level is `trusted_chat`. At any other level a request made with one
+    asks again. Changing the level away from `trusted_chat` deletes every
+    side-chat token and writes one audit line with the number revoked.
+    **Rusty Options** says the tokens also authorize the file tools.
+  - A-03: mouse, keyboard and typing actions aimed at a Rusty Muse window
+    are refused and audited at every level and elevated policy, and every
+    such action is refused while an approval dialog or the kill switch
+    confirmation is open. `computer_screenshot` is refused while Rusty
+    Options, the update popup, the reconnect popup, an approval dialog or the
+    kill switch confirmation is open. **Rusty Options** masks the bearer token
+    and side-chat tokens: **Show** reveals one for 30 seconds or until the
+    window loses focus, and **Copy** works without revealing it.
+  - A-04, A-12, A-13: the `computer_run_command` approval shows the command,
+    every argument (each cut at 200 characters, 2000 in total) and the
+    working directory; the audit log still leaves the arguments out. A
+    command named `pkexec`, `sudo`, `su`, `doas`, `runas` or `gsudo`, or with
+    arguments asking for `-Verb RunAs`, is treated as elevated whatever the
+    `elevated` argument says. The denylist matches the command basename. The
+    elevated PowerShell wrapper keeps every argument one literal, including
+    arguments with typographic single quotes (`U+2018` to `U+201B`).
+  - A-05, A-06: the kill switch terminates only the processes Rusty Muse
+    started for the AI that are still running, and their child processes. A
+    process is signalled only while Rusty Muse holds its handle or its
+    recorded start time still matches, so a reused PID is never hit.
+    Elevated AI processes that may survive are counted in the notification
+    and the audit line. The kill switch voids every open approval: an
+    **Allow** given after it ran is refused and audited, for computer use and
+    file writes. An approval dialog left unanswered for 120 seconds closes as
+    Deny and is audited. The confirmation dialog states these effects.
+  - A-14: the secret denylist also blocks `.jks`, `.keystore`, `.ppk`,
+    `.git-credentials`, `.pgpass`, `.envrc` and `.docker`, and trailing dots
+    and spaces are stripped before the check. The grant denylist blocks
+    `~/.mozilla/firefox` on Linux.
+  - A-15: the Linux foreground app name comes from `/proc/<pid>/exe`, so
+    names longer than 15 characters match the allow and deny lists; `comm`
+    is used only when `exe` is unreadable.
+  - A-16: `config.json`, which holds the side-chat tokens, is saved with
+    mode `0600` on Linux.
+  - A-17 to A-19: the MCP server answers `400` and closes the connection when
+    a request has both `Transfer-Encoding` and `Content-Length` or two
+    different `Content-Length` values, answers a JSON-RPC batch with `-32600
+    Invalid Request` and status `400`, and `fs_read_file` rejects `limit` 0.
+- **Reliability**:
+  - A-08, A-09, A-10: text handling is safe for non-ASCII characters. A
+    download named `Zoë.pdf` no longer crashes the app (this crash also
+    exists in stable `1.1.6`), long curl error text with multi-byte
+    characters no longer crashes the tunnel worker, and a non-ASCII
+    `Authorization` header is answered as unauthorized instead of crashing
+    the connection.
+  - A-07: every `cloudflared` child, download and `.part` file is tagged with
+    its tunnel generation, and an old worker cleans up only its own. Disable
+    then Enable during a health check no longer kills the new tunnel.
+  - A tunnel worker that ends by panic or error clears its active flag and
+    shows an error, so **Enable tunnel** works again without a restart.
+  - `computer_screenshot` returns at most 8 MB of PNG data. Larger captures
+    are downscaled and the result says by which factor.
+- **Update and tunnel**:
+  - Choosing **Install now** stops the tunnel, `cloudflared` and the MCP
+    server before the download starts.
+  - If the tunnel was running, the first start of the new version keeps it
+    stopped and shows a **Tunnel reconnect needed** popup once. It explains
+    that the Connector URL and bearer token have changed and offers **Start
+    tunnel now** (progress, then the new Connector URL and a masked token
+    with **Show** and **Copy**), **Open Options** and **Later**. The popup is
+    its own local window with its own capability file, light and dark
+    themes, keyboard focus and `Escape` for **Later**.
+  - At startup Rusty Muse ends any `cloudflared` left running from its own
+    `tunnel/` folder and leaves every other `cloudflared` alone.
+  - `cloudflared` ends with Rusty Muse: on Windows it runs in a kill-on-close
+    job object, on Linux it gets a parent-death signal.
+  - **Rusty Options** says that an enabled tunnel starts again at every
+    launch.
+  - The update popup focuses **Later** first, so Enter on an unread popup
+    does not install, and announces loading and error text to screen readers.
+- **Release and CI**:
+  - The stable release workflow now builds the Windows installer
+    (`Muse_<version>_x64-setup.exe`) and the Linux `.deb` and AppImage,
+    writes `latest.json` with `windows-x86_64` and `linux-x86_64` entries,
+    and replaces `beta-latest.json` on the `beta-channel` prerelease so beta
+    users are offered the stable release. It still never runs for a beta
+    tag.
+  - Workflows use the Node 24 majors of the checkout, setup-node, upload and
+    download actions, and pin Rust `1.100.1`.
+  - Every build fails if `package-lock.json` exists or a tracked file
+    contains an em dash character.
+- **Docs**: README, SECURITY, TESTING and TESTING-LINUX now list every network
+  request Rusty Muse makes on its own, describe the update and reconnect
+  popups and every `config.json` key, state the kill switch and Trusted chat
+  behaviour as implemented, say the Connector URL and bearer token change on
+  every tunnel or app restart, give the version path and rollback rule, and
+  add the beta.5 owner and Linux checks. Release notes
+  `docs/releases/v1.2.0-beta.5.md`.
+
 ## [1.2.0-beta.4] - 2026-12-23
 
 Beta update fixing built-in tunnel DNS propagation failures, adding Trusted
