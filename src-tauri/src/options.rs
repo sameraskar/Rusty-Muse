@@ -218,9 +218,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
         "kill_switch",
         "killed",
         source,
-        &format!(
-            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), 30m cooldown"
-        ),
+        &format!("stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), 30m cooldown"),
     );
     let cfg = app.state::<AppCore>().config_snapshot();
     tray::sync_all(app, &cfg);
