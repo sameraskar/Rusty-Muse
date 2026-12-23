@@ -428,7 +428,9 @@ pub fn implies_elevation(command: &str, args: &[String]) -> bool {
         .map(str::to_lowercase)
         .collect();
     words.iter().any(|word| word == "-verb:runas")
-        || words.windows(2).any(|pair| pair[0] == "-verb" && pair[1] == "runas")
+        || words
+            .windows(2)
+            .any(|pair| pair[0] == "-verb" && pair[1] == "runas")
 }
 
 /// Returns `true` when the command's executable is on the denied apps list.
