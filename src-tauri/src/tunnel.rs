@@ -1324,7 +1324,10 @@ mod tests {
         let three_byte = sanitize_curl_stderr(&"€".repeat(200));
         assert!(three_byte.ends_with("..."));
         assert!(three_byte.chars().count() <= 163);
-        assert_eq!(sanitize_curl_stderr("curl: (6)\r\nno host"), "curl: (6) no host");
+        assert_eq!(
+            sanitize_curl_stderr("curl: (6)\r\nno host"),
+            "curl: (6) no host"
+        );
     }
 
     #[test]
@@ -1335,7 +1338,10 @@ mod tests {
         for_each_case(&SEEDS, ITERATIONS, |rng| {
             let raw = rng.any_string(240);
             let line = sanitize_curl_stderr(&raw);
-            assert!(line.chars().count() <= 163, "{line:?} is longer than the cap");
+            assert!(
+                line.chars().count() <= 163,
+                "{line:?} is longer than the cap"
+            );
             assert!(!line.chars().any(char::is_control));
         });
     }

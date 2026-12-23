@@ -1464,10 +1464,16 @@ mod tests {
             let first_seven: String = header.trim().chars().take(7).collect();
             let has_prefix = first_seven.eq_ignore_ascii_case("bearer ");
             if found.is_some() {
-                assert!(has_prefix, "token found in {header:?} without a bearer prefix");
+                assert!(
+                    has_prefix,
+                    "token found in {header:?} without a bearer prefix"
+                );
             }
             if has_prefix {
-                assert!(found.is_some(), "bearer prefix in {header:?} was not recognised");
+                assert!(
+                    found.is_some(),
+                    "bearer prefix in {header:?} was not recognised"
+                );
             }
         });
     }
