@@ -230,6 +230,7 @@ pub fn request_kill_switch(app: &AppHandle, source: &str) {
 /// chat sessions, kills ONLY AI-started process PID trees (leaving user apps
 /// untouched), and activates a 30-minute trust cooldown.
 pub fn execute_kill_switch(app: &AppHandle, source: &str) {
+    computer_use::bump_kill_epoch();
     let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
     windowing::change_config(app, |cfg| {
         cfg.file_access.level = FileAccessLevel::Off;

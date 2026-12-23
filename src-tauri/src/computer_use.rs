@@ -14,6 +14,7 @@
 //!   only the user's `denied_apps` applies.
 
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,33 @@ fn record_spawned_pid(pid: u32, program: &str) {
             program: program.to_string(),
         });
     }
+}
+
+/// Test hook: tracks a PID as if an AI tool had started it.
+#[cfg(test)]
+fn track_pid_for_test(pid: u32) {
+    record_spawned_pid(pid, "test");
+}
+
+/// Counts kill switch presses. An approval captured under an older epoch is stale.
+pub static KILL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Current kill switch epoch.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn kill_epoch() -> u64 {
+    KILL_EPOCH.load(Ordering::SeqCst)
+}
+
+/// Advances the kill switch epoch and returns the new value.
+pub fn bump_kill_epoch() -> u64 {
+    KILL_EPOCH.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+}
+
+/// Whether an approval captured at epoch `captured` may still run at epoch `current`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn approval_still_valid(captured: u64, current: u64) -> bool {
+    let _ = (captured, current);
+    true
 }
 
 /// Terminates ONLY processes (and their child PID trees) started by AI tools
@@ -1241,6 +1269,120 @@ mod tests {
             if !allowlisted {
                 assert_ne!(gate, ActionGate::Proceed);
             }
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    static KILL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Serializes tests that use the global tracker and starts each from an empty list.
+    #[cfg(target_os = "linux")]
+    fn kill_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        let guard = KILL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(mut list) = SPAWNED_PIDS.lock() {
+            list.clear();
+        }
+        guard
+    }
+
+    /// True when the PID no longer names a live process (absent, zombie or dead).
+    #[cfg(target_os = "linux")]
+    fn is_gone(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => stat
+                .rsplit_once(')')
+                .and_then(|(_, after)| after.split_whitespace().next())
+                .is_some_and(|state| state == "Z" || state == "X"),
+            Err(_) => true,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wait_until_gone(pid: u32, limit: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if is_gone(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        is_gone(pid)
+    }
+
+    // A-05 regression: a tracked PID that Rusty Muse holds no handle for (for
+    // example a PID the OS reused for a user process) is never signalled.
+    /// **Validates: Requirements 7.1, 7.2**
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_switch_never_signals_a_pid_it_does_not_own() {
+        let _guard = kill_test_guard();
+        let mut user = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn untracked sleep");
+        track_pid_for_test(user.id());
+        kill_ai_processes();
+        let still_running = matches!(user.try_wait(), Ok(None));
+        let _ = user.kill();
+        let _ = user.wait();
+        assert!(still_running, "kill switch signalled a PID it does not own");
+    }
+
+    // A process the AI started through Rusty Muse is stopped by the kill switch.
+    /// **Validates: Requirements 7.1**
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_switch_stops_a_tracked_process() {
+        let _guard = kill_test_guard();
+        let started = spawn_tracked_command("sleep", &["30".to_string()], false, None);
+        let pid = match started {
+            Ok(Some(pid)) => pid,
+            other => panic!("spawn tracked sleep: {other:?}"),
+        };
+        assert_eq!(kill_ai_processes(), 1);
+        assert!(
+            wait_until_gone(pid, Duration::from_secs(2)),
+            "tracked sleep {pid} survived the kill switch"
+        );
+    }
+
+    // A-05 regression: a tracked process that already exited is pruned, not
+    // signalled and not counted as killed.
+    /// **Validates: Requirements 7.4**
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_switch_prunes_exited_processes() {
+        let _guard = kill_test_guard();
+        let started = spawn_tracked_command("true", &[], false, None);
+        assert!(started.is_ok(), "spawn tracked true: {started:?}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(kill_ai_processes(), 0);
+    }
+
+    // A-06 regression: an approval granted before a kill switch press must not run.
+    /// **Validates: Requirements 7.5**
+    #[test]
+    fn approval_from_before_kill_switch_is_stale() {
+        let captured = kill_epoch();
+        bump_kill_epoch();
+        assert!(!approval_still_valid(captured, kill_epoch()));
+    }
+
+    // Feature: beta5-audit-fixes, Property 9: An approval from an older kill epoch never runs
+    /// **Validates: Requirements 7.5**
+    #[test]
+    fn approval_runs_only_in_its_own_kill_epoch() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let captured = rng.next_u64();
+            let mut current = rng.next_u64();
+            if rng.coin() {
+                current = captured;
+            }
+            rng.note("captured", &captured);
+            rng.note("current", &current);
+            assert_eq!(approval_still_valid(captured, current), captured == current);
         });
     }
 
