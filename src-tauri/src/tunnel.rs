@@ -108,21 +108,21 @@ impl Default for RuntimeState {
 }
 
 static STATE: Mutex<Option<RuntimeState>> = Mutex::new(None);
-static DL_CHILD: Mutex<Option<Child>> = Mutex::new(None);
-static TUNNEL_CHILD: Mutex<Option<Child>> = Mutex::new(None);
+static DL_CHILD: GenSlot<Child> = GenSlot::new();
+static TUNNEL_CHILD: GenSlot<Child> = GenSlot::new();
 static CANCEL_FLAG: AtomicBool = AtomicBool::new(false);
-static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Generation of the worker that currently owns the tunnel, 0 when none.
+/// A value different from `GENERATION` belongs to a stale worker (A-07).
+static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 static DL_BYTES: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Child slot tagged with the worker generation that filled it (A-07).
-/// Task 9.2 wires it in for `DL_CHILD` and `TUNNEL_CHILD`.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Child slot tagged with the worker generation that filled it (A-07), so a
+/// stale worker can never take, kill or poll a newer worker's child.
 pub(crate) struct GenSlot<T> {
     inner: Mutex<Option<(u64, T)>>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl<T> GenSlot<T> {
     pub(crate) const fn new() -> Self {
         Self {
@@ -148,17 +148,33 @@ impl<T> GenSlot<T> {
 
     /// Takes the value only if it belongs to generation `gen`.
     pub(crate) fn take_if_gen(&self, gen: u64) -> Option<T> {
-        // Beta.4 behaviour: the generation is not checked yet (task 9.2).
-        let _ = gen;
-        self.take_any()
+        let mut guard = self.inner.lock().ok()?;
+        if guard.as_ref().is_some_and(|(stored, _)| *stored == gen) {
+            guard.take().map(|(_, value)| value)
+        } else {
+            None
+        }
+    }
+
+    /// Runs `f` on the value only if it belongs to generation `gen`.
+    pub(crate) fn with_gen<R>(&self, gen: u64, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let mut guard = self.inner.lock().ok()?;
+        match guard.as_mut() {
+            Some((stored, value)) if *stored == gen => Some(f(value)),
+            _ => None,
+        }
     }
 }
 
 /// Name of the partial download file for worker generation `gen`.
 pub(crate) fn part_file_name(gen: u64) -> String {
-    // Beta.4 behaviour: one shared name for every generation (task 9.2).
-    let _ = gen;
-    format!("{}.part", ARTIFACT.filename)
+    format!("{}.{gen}.part", ARTIFACT.filename)
+}
+
+/// True when a worker of the current generation owns the tunnel.
+fn current_worker_active() -> bool {
+    let active = ACTIVE_GEN.load(Ordering::SeqCst);
+    active != 0 && active == GENERATION.load(Ordering::SeqCst)
 }
 
 fn set_state(phase: &str, detail: &str, public_url: Option<String>, health_ok: bool) {
@@ -269,22 +285,22 @@ fn configure_hidden(cmd: &mut Command) {
     }
 }
 
-fn kill_child_slot(slot: &Mutex<Option<Child>>) {
-    let taken = slot.lock().ok().and_then(|mut g| g.take());
-    if let Some(mut child) = taken {
+fn kill_child(child: Option<Child>) {
+    if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
     }
 }
 
 /// Stops any active download or `cloudflared` subprocess immediately.
+/// `ACTIVE_GEN` is left alone: bumping `GENERATION` makes the running worker
+/// stale, and its `WorkerGuard` clears its own generation when it exits.
 pub fn stop() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
     CANCEL_FLAG.store(true, Ordering::SeqCst);
-    kill_child_slot(&DL_CHILD);
-    kill_child_slot(&TUNNEL_CHILD);
+    kill_child(DL_CHILD.take_any());
+    kill_child(TUNNEL_CHILD.take_any());
     DL_BYTES.store(0, Ordering::Relaxed);
-    WORKER_ACTIVE.store(false, Ordering::SeqCst);
     set_state(
         "disabled",
         "Tunnel stopped (zero tunnel active).",
@@ -296,9 +312,15 @@ pub fn stop() {
 /// Cancels an active download (or stops the tunnel if already starting/running).
 pub fn cancel(app: &AppHandle) {
     stop();
-    let gen = GENERATION.load(Ordering::SeqCst);
-    let part = tunnel_dir(app).join(part_file_name(gen));
-    let _ = fs::remove_file(part);
+    if let Ok(entries) = fs::read_dir(tunnel_dir(app)) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("cloudflared-") && name.ends_with(".part") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     audit::record(
         "tunnel",
         "cancel",
@@ -336,7 +358,7 @@ pub fn remove_binary(app: &AppHandle) -> Result<(), String> {
 /// Starts the tunnel automatically on bridge start ONLY if the user previously
 /// enabled it and the verified binary is already installed.
 pub fn start_if_ready(app: &AppHandle) {
-    if WORKER_ACTIVE.load(Ordering::SeqCst) {
+    if current_worker_active() {
         return;
     }
     let config = app.state::<AppCore>().config_snapshot();
@@ -360,11 +382,23 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
             "Enable File access (with at least one folder) or Computer use first.".to_string(),
         );
     }
-    if WORKER_ACTIVE.swap(true, Ordering::SeqCst) {
+    if current_worker_active() {
         return Ok(());
     }
 
+    // Any worker recorded in ACTIVE_GEN is stale now. Claim the slot for the
+    // new generation unless a concurrent enable already claimed a newer one.
     let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut active = ACTIVE_GEN.load(Ordering::SeqCst);
+    loop {
+        if active > gen {
+            return Ok(());
+        }
+        match ACTIVE_GEN.compare_exchange(active, gen, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(now) => active = now,
+        }
+    }
     CANCEL_FLAG.store(false, Ordering::SeqCst);
     DL_BYTES.store(0, Ordering::Relaxed);
     let port = app.state::<AppCore>().config_snapshot().mcp_port;
@@ -392,7 +426,7 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
             }
         });
     if let Err(error) = spawned {
-        WORKER_ACTIVE.store(false, Ordering::SeqCst);
+        let _ = ACTIVE_GEN.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
         return Err(format!("could not spawn tunnel worker: {error}"));
     }
     Ok(())
@@ -400,8 +434,9 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
 
 /// Owns the worker-active flag for one tunnel generation. Its `Drop` also runs
 /// while a panic unwinds, so a worker that panics can never leave the flag set
-/// and block every later Enable tunnel (A-10, Req 5.5). A guard from a stale
-/// generation leaves the flag and state alone, since a newer worker owns them.
+/// and block every later Enable tunnel (A-10, Req 5.5). It clears `ACTIVE_GEN`
+/// only while that still holds its own generation (A-07). A guard from a stale
+/// generation leaves the state alone, since a newer worker owns it.
 struct WorkerGuard {
     gen: u64,
 }
@@ -414,10 +449,11 @@ impl WorkerGuard {
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        if GENERATION.load(Ordering::SeqCst) != self.gen {
+        let own = self.gen;
+        let _ = ACTIVE_GEN.compare_exchange(own, 0, Ordering::SeqCst, Ordering::SeqCst);
+        if GENERATION.load(Ordering::SeqCst) != own {
             return;
         }
-        WORKER_ACTIVE.store(false, Ordering::SeqCst);
         if thread::panicking() {
             log::error!("tunnel worker panicked");
             set_state(
@@ -480,14 +516,12 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
     );
 
     let child = spawn_download_cmd(&part)?;
-    if let Ok(mut guard) = DL_CHILD.lock() {
-        *guard = Some(child);
-    }
+    DL_CHILD.put(gen, child);
 
     let mut last_pct: u8 = 255;
     loop {
         if is_stale(gen) {
-            kill_child_slot(&DL_CHILD);
+            kill_child(DL_CHILD.take_if_gen(gen));
             let _ = fs::remove_file(&part);
             return Ok(());
         }
@@ -498,24 +532,19 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
             last_pct = pct;
             options::notify_changed(app);
         }
-        let finished = {
-            let Ok(mut guard) = DL_CHILD.lock() else {
-                return Err("download lock poisoned".to_string());
-            };
-            match guard.as_mut() {
-                Some(c) => match c.try_wait() {
-                    Ok(Some(status)) => {
-                        let _ = guard.take();
-                        Some(status)
-                    }
-                    Ok(None) => None,
-                    Err(e) => {
-                        let _ = guard.take();
-                        return Err(format!("download wait error: {e}"));
-                    }
-                },
-                None => return Ok(()),
+        // Only this generation's child is polled; an empty slot or one
+        // holding another generation means `stop` took ours.
+        let finished = match DL_CHILD.with_gen(gen, |c| c.try_wait()) {
+            Some(Ok(Some(status))) => {
+                let _ = DL_CHILD.take_if_gen(gen);
+                Some(status)
             }
+            Some(Ok(None)) => None,
+            Some(Err(e)) => {
+                kill_child(DL_CHILD.take_if_gen(gen));
+                return Err(format!("download wait error: {e}"));
+            }
+            None => return Ok(()),
         };
         if let Some(status) = finished {
             if !status.success() {
@@ -811,9 +840,7 @@ fn start_and_monitor(
         .map_err(|e| format!("could not launch cloudflared: {e}"))?;
     let stderr = child.stderr.take();
     let stdout = child.stdout.take();
-    if let Ok(mut guard) = TUNNEL_CHILD.lock() {
-        *guard = Some(child);
-    }
+    TUNNEL_CHILD.put(gen, child);
 
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     if let Some(err_stream) = stderr {
@@ -837,7 +864,7 @@ fn start_and_monitor(
     let mut found_url: Option<String> = None;
     while Instant::now() < deadline {
         if is_stale(gen) {
-            kill_child_slot(&TUNNEL_CHILD);
+            kill_child(TUNNEL_CHILD.take_if_gen(gen));
             return Ok(());
         }
         match rx.recv_timeout(Duration::from_millis(500)) {
@@ -848,11 +875,7 @@ fn start_and_monitor(
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                let exited = TUNNEL_CHILD
-                    .lock()
-                    .ok()
-                    .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
-                if let Some(status) = exited {
+                if let Some(status) = tunnel_child_exit(gen) {
                     return Err(format!("cloudflared exited early (status {status})"));
                 }
             }
@@ -861,7 +884,7 @@ fn start_and_monitor(
     }
 
     let Some(public_url) = found_url else {
-        kill_child_slot(&TUNNEL_CHILD);
+        kill_child(TUNNEL_CHILD.take_if_gen(gen));
         return Err("timed out waiting for trycloudflare.com URL".to_string());
     };
     let connector_url = format!("{public_url}/mcp");
@@ -887,13 +910,7 @@ fn start_and_monitor(
         &host,
         HEALTH_BACKOFF_SECS,
         || is_stale(gen),
-        || {
-            TUNNEL_CHILD
-                .lock()
-                .ok()
-                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()))
-                .is_none()
-        },
+        || tunnel_child_exit(gen).is_none(),
         || health_check_tunnel(&connector_url, &host, token, None),
         || query_doh_ipv4(&host),
         |ip| health_check_tunnel(&connector_url, &host, token, Some(ip)),
@@ -931,11 +948,11 @@ fn start_and_monitor(
 
     match outcome {
         HealthLoopOutcome::Cancelled => {
-            kill_child_slot(&TUNNEL_CHILD);
+            kill_child(TUNNEL_CHILD.take_if_gen(gen));
             return Ok(());
         }
         HealthLoopOutcome::Failed { reason } => {
-            kill_child_slot(&TUNNEL_CHILD);
+            kill_child(TUNNEL_CHILD.take_if_gen(gen));
             return Err(reason);
         }
         HealthLoopOutcome::Ready { via_doh } => {
@@ -973,18 +990,23 @@ fn start_and_monitor(
     // Keep monitoring child lifetime until stopped or killed.
     loop {
         if is_stale(gen) {
-            kill_child_slot(&TUNNEL_CHILD);
+            kill_child(TUNNEL_CHILD.take_if_gen(gen));
             return Ok(());
         }
-        let exited = TUNNEL_CHILD
-            .lock()
-            .ok()
-            .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
-        if let Some(status) = exited {
+        if let Some(status) = tunnel_child_exit(gen) {
             return Err(format!("cloudflared exited unexpectedly (status {status})"));
         }
         thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// Exit status of generation `gen`'s `cloudflared` if it has exited. `None`
+/// while it runs, and also when the slot holds no child of this generation,
+/// so a stale worker never polls a newer worker's process.
+fn tunnel_child_exit(gen: u64) -> Option<std::process::ExitStatus> {
+    TUNNEL_CHILD
+        .with_gen(gen, |c| c.try_wait().ok().flatten())
+        .flatten()
 }
 
 /// Queries Cloudflare DoH for an IPv4 A record as a health-check-only fallback
@@ -1410,17 +1432,17 @@ mod tests {
 
     #[test]
     fn worker_guard_clears_flag_and_reports_error_when_worker_panics() {
-        // A-10, Req 5.5: a panicking worker used to leave WORKER_ACTIVE set,
+        // A-10, Req 5.5: a panicking worker used to leave its active flag set,
         // so every later Enable tunnel returned Ok without starting anything.
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        WORKER_ACTIVE.store(true, Ordering::SeqCst);
+        ACTIVE_GEN.store(gen, Ordering::SeqCst);
         set_state("starting", "test", None, false);
         let outcome = std::panic::catch_unwind(|| {
             let _guard = WorkerGuard::new(gen);
             panic!("boom");
         });
         assert!(outcome.is_err());
-        assert!(!WORKER_ACTIVE.load(Ordering::SeqCst));
+        assert_ne!(ACTIVE_GEN.load(Ordering::SeqCst), gen);
         let state = read_state();
         assert_eq!(state.phase, "error");
         assert!(state.detail.contains("Enable tunnel"));
