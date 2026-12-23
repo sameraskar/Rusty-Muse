@@ -161,6 +161,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     start_threshold_watch(app.clone());
+    // A crash or an installer can leave our cloudflared running; end it before
+    // the bridge (and maybe a new tunnel) starts (A-11, Req 6.8).
+    crate::tunnel::cleanup_stale(&crate::tunnel::tunnel_dir(app));
     crate::mcp_server::reconcile(app);
     Ok(())
 }

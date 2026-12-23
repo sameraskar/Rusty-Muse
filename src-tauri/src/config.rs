@@ -274,6 +274,10 @@ pub struct Config {
     /// Optional built-in Cloudflare quick tunnel (disabled by default).
     #[serde(default)]
     pub tunnel_enabled: bool,
+    /// Version whose install stopped an active tunnel. Shows the reconnect
+    /// popup once at the next launch, then clears (A-11, Req 6.2).
+    #[serde(default)]
+    pub tunnel_reconnect_pending: Option<String>,
 }
 
 fn default_mcp_port() -> u16 {
@@ -325,6 +329,7 @@ impl Default for Config {
             file_access: FileAccessConfig::default(),
             computer_use: ComputerUseConfig::default(),
             tunnel_enabled: false,
+            tunnel_reconnect_pending: None,
         }
     }
 }
@@ -552,6 +557,7 @@ mod tests {
         assert_eq!(config.window.x, None);
         assert!(!config.window.maximized);
         assert!(!config.tunnel_enabled);
+        assert_eq!(config.tunnel_reconnect_pending, None);
     }
 
     #[test]

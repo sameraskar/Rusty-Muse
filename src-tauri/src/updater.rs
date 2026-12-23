@@ -237,8 +237,6 @@ pub fn automatic_prompt(kind: LookKind) -> AutomaticPrompt {
 }
 
 /// One step of the Install path, in the order it runs.
-// Tasks 11.5 to 11.8 wire this into `offer`; until then only tests use it.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallStep {
     StopTunnel,
@@ -248,11 +246,17 @@ pub enum InstallStep {
 }
 
 /// The ordered steps Install takes, given whether the tunnel was active.
-// Stub with the beta.4 behaviour; tasks 11.5 to 11.8 implement and wire it in.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The tunnel and the MCP bridge stop before anything is downloaded, so the
+/// installer never meets a running `cloudflared` (A-11, Req 6.1). The
+/// reconnect marker is saved only when there was a tunnel to reconnect
+/// (Req 6.2).
 pub fn install_plan(tunnel_was_active: bool) -> Vec<InstallStep> {
-    let _ = tunnel_was_active;
-    vec![InstallStep::DownloadAndInstall]
+    let mut plan = vec![InstallStep::StopTunnel, InstallStep::StopMcp];
+    if tunnel_was_active {
+        plan.push(InstallStep::SaveReconnectMarker);
+    }
+    plan.push(InstallStep::DownloadAndInstall);
+    plan
 }
 
 pub fn start(app: AppHandle) {
@@ -613,34 +617,41 @@ fn offer(app: &AppHandle, update: Update) {
     match decision {
         Choice::Install => {
             log::info!("installing update {version}");
-            let downloaded = AtomicU64::new(0);
-            let last_bucket = AtomicU8::new(0);
-            let result = tauri::async_runtime::block_on(update.download_and_install(
-                |chunk, total| {
-                    let seen = downloaded.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
-                    if let Some(total) = total.filter(|total| *total > 0) {
-                        let pct = ((seen.saturating_mul(100)) / total).min(100) as u8;
-                        let bucket = pct / 25;
-                        let prev = last_bucket.load(Ordering::Relaxed);
-                        if bucket > prev
-                            && last_bucket
-                                .compare_exchange(prev, bucket, Ordering::SeqCst, Ordering::Relaxed)
-                                .is_ok()
-                        {
-                            log::info!("update download progress: {}%", bucket * 25);
+            let was_active = crate::tunnel::is_active();
+            for step in install_plan(was_active) {
+                match step {
+                    InstallStep::StopTunnel => crate::tunnel::stop(),
+                    InstallStep::StopMcp => {
+                        crate::mcp_server::stop();
+                        crate::hotkeys::sync_kill_switch_hotkey(app, false);
+                    }
+                    InstallStep::SaveReconnectMarker => {
+                        windowing::change_config(app, |config| {
+                            config.tunnel_reconnect_pending = Some(version.clone());
+                        });
+                    }
+                    InstallStep::DownloadAndInstall => {
+                        if let Err(error) = download_and_install(&update) {
+                            log::warn!("could not install update {version}: {error}");
+                            // Nothing was replaced, so put the bridge back the way the
+                            // settings say and drop the marker for a reconnect that
+                            // will not be needed.
+                            if was_active {
+                                windowing::change_config(app, |config| {
+                                    config.tunnel_reconnect_pending = None;
+                                });
+                            }
+                            crate::mcp_server::reconcile(app);
+                            log::info!("MCP bridge restored after the failed update");
+                            let message = format!(
+                                "The update could not be installed. {}",
+                                plain(&error.to_string())
+                            );
+                            dialogs::tell("Rusty Muse updates", &message);
+                            return;
                         }
                     }
-                },
-                || log::info!("update downloaded, the installer takes over"),
-            ));
-            if let Err(error) = result {
-                log::warn!("could not install update {version}: {error}");
-                let message = format!(
-                    "The update could not be installed. {}",
-                    plain(&error.to_string())
-                );
-                dialogs::tell("Rusty Muse updates", &message);
-                return;
+                }
             }
             log::info!("update {version} installed");
             #[cfg(target_os = "linux")]
@@ -668,6 +679,31 @@ fn offer(app: &AppHandle, update: Update) {
             }
         }
     }
+}
+
+/// Downloads the update and hands it to the installer, logging progress in
+/// quarters.
+fn download_and_install(update: &Update) -> Result<(), tauri_plugin_updater::Error> {
+    let downloaded = AtomicU64::new(0);
+    let last_bucket = AtomicU8::new(0);
+    tauri::async_runtime::block_on(update.download_and_install(
+        |chunk, total| {
+            let seen = downloaded.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+            if let Some(total) = total.filter(|total| *total > 0) {
+                let pct = ((seen.saturating_mul(100)) / total).min(100) as u8;
+                let bucket = pct / 25;
+                let prev = last_bucket.load(Ordering::Relaxed);
+                if bucket > prev
+                    && last_bucket
+                        .compare_exchange(prev, bucket, Ordering::SeqCst, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    log::info!("update download progress: {}%", bucket * 25);
+                }
+            }
+        },
+        || log::info!("update downloaded, the installer takes over"),
+    ))
 }
 
 fn put_off(app: &AppHandle, version: &str) -> bool {

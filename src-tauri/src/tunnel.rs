@@ -177,6 +177,13 @@ fn current_worker_active() -> bool {
     active != 0 && active == GENERATION.load(Ordering::SeqCst)
 }
 
+/// True while the tunnel is starting, running or downloading, that is when
+/// an update install would cut a live Connector URL (A-11, Req 6.2).
+pub fn is_active() -> bool {
+    let phase = read_state().phase;
+    current_worker_active() || (phase != "disabled" && phase != "error")
+}
+
 fn set_state(phase: &str, detail: &str, public_url: Option<String>, health_ok: bool) {
     let connector_url = public_url.as_ref().map(|u| format!("{u}/mcp"));
     if let Ok(mut guard) = STATE.lock() {
@@ -209,12 +216,249 @@ pub fn tunnel_dir(app: &AppHandle) -> PathBuf {
 }
 
 /// PIDs from `procs` whose executable lies inside `dir`, in input order.
-// Stub that selects nothing (beta.4 behaviour); tasks 11.5 to 11.8 implement
-// it and wire it into the startup cleanup.
-#[cfg_attr(not(test), allow(dead_code))]
+/// `Path::starts_with` compares whole components, so a sibling folder whose
+/// name merely begins with the same text (`tunnel-evil`) never matches.
 pub fn select_stale(procs: &[(u32, PathBuf)], dir: &Path) -> Vec<u32> {
-    let _ = (procs, dir);
-    Vec::new()
+    procs
+        .iter()
+        .filter(|(_, path)| path.starts_with(dir))
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
+/// Ends `cloudflared` processes left behind by an earlier run of Rusty Muse
+/// (A-11, Req 6.8). Only executables inside our own tunnel folder are
+/// touched; any other `cloudflared` on the machine is left alone. Never
+/// fails startup: every problem is logged and skipped.
+pub fn cleanup_stale(dir: &Path) {
+    let Ok(dir) = fs::canonicalize(dir) else {
+        return;
+    };
+    let own = std::process::id();
+    let procs: Vec<(u32, PathBuf)> = list_cloudflared_processes()
+        .into_iter()
+        .filter(|(pid, _)| *pid != own)
+        .map(|(pid, path)| (pid, fs::canonicalize(&path).unwrap_or(path)))
+        .collect();
+    let stale = select_stale(&procs, &dir);
+    if stale.is_empty() {
+        return;
+    }
+    let ended = stale.iter().filter(|pid| end_process(**pid)).count();
+    log::info!(
+        "ended {ended} of {} stale cloudflared process(es) from an earlier run",
+        stale.len()
+    );
+}
+
+/// Running processes whose image name starts with `cloudflared`, with the
+/// full path of their executable.
+#[cfg(windows)]
+fn list_cloudflared_processes() -> Vec<(u32, PathBuf)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let mut found = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed; the entry is sized
+    // as the API requires and only read after a successful call.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            log::warn!("could not list processes for the stale cloudflared check");
+            return found;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.to_ascii_lowercase().starts_with("cloudflared") {
+                let pid = entry.th32ProcessID;
+                if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let mut buf = [0u16; 1024];
+                    let mut size = buf.len() as u32;
+                    if QueryFullProcessImageNameW(
+                        process,
+                        PROCESS_NAME_WIN32,
+                        windows::core::PWSTR(buf.as_mut_ptr()),
+                        &mut size,
+                    )
+                    .is_ok()
+                    {
+                        let path = String::from_utf16_lossy(&buf[..size as usize]);
+                        found.push((pid, PathBuf::from(path)));
+                    }
+                    let _ = CloseHandle(process);
+                }
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
+/// Running processes whose executable name starts with `cloudflared`, with
+/// the path `/proc/<pid>/exe` points at.
+#[cfg(not(windows))]
+fn list_cloudflared_processes() -> Vec<(u32, PathBuf)> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let exe = fs::read_link(entry.path().join("exe")).ok()?;
+            let name = exe.file_name()?.to_string_lossy().to_ascii_lowercase();
+            name.starts_with("cloudflared").then_some((pid, exe))
+        })
+        .collect()
+}
+
+/// Terminates one stale process. True when it was ended.
+#[cfg(windows)]
+fn end_process(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    // SAFETY: the handle is checked before use and closed afterwards.
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+            log::warn!("could not open stale cloudflared process {pid}");
+            return false;
+        };
+        let ok = TerminateProcess(process, 1).is_ok();
+        let _ = CloseHandle(process);
+        if !ok {
+            log::warn!("could not end stale cloudflared process {pid}");
+        }
+        ok
+    }
+}
+
+/// Sends SIGTERM, then SIGKILL after 500 ms if the process is still there.
+#[cfg(not(windows))]
+fn end_process(pid: u32) -> bool {
+    let signal = |name: &str| {
+        Command::new("kill")
+            .args([name, &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !signal("-TERM") {
+        log::warn!("could not signal stale cloudflared process {pid}");
+        return false;
+    }
+    thread::sleep(Duration::from_millis(500));
+    if Path::new(&format!("/proc/{pid}")).exists() && !signal("-KILL") {
+        log::warn!("stale cloudflared process {pid} did not end");
+        return false;
+    }
+    true
+}
+
+/// Places a freshly spawned `cloudflared` in a job object that Windows closes
+/// when Rusty Muse exits for any reason, which ends the child with it
+/// (A-11, Req 6.9). Failures are logged and the tunnel runs without it.
+#[cfg(windows)]
+fn assign_to_app_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    // The raw handle value, kept for the whole process lifetime and never
+    // closed: closing it is what kills the children, and that happens when
+    // the process exits.
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        // SAFETY: the job handle is checked; the limit structure is a plain
+        // value passed with its exact size.
+        unsafe {
+            let job = match CreateJobObjectW(None, windows::core::PCWSTR::null()) {
+                Ok(job) => job,
+                Err(error) => {
+                    log::warn!("could not create the cloudflared job object: {error}");
+                    return None;
+                }
+            };
+            let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+                BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            if let Err(error) = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) {
+                log::warn!("could not set the cloudflared job object limits: {error}");
+                return None;
+            }
+            Some(job.0 as usize)
+        }
+    });
+    let Some(job) = *job else {
+        return;
+    };
+    // SAFETY: both handles are live: the job is never closed and the child
+    // handle is owned by `child`, which outlives this call.
+    let assigned = unsafe {
+        AssignProcessToJobObject(
+            HANDLE(job as *mut core::ffi::c_void),
+            HANDLE(child.as_raw_handle()),
+        )
+    };
+    if let Err(error) = assigned {
+        log::warn!("could not tie cloudflared to the app lifetime: {error}");
+    }
+}
+
+/// Asks the kernel to send SIGTERM to `cloudflared` when Rusty Muse exits
+/// for any reason (A-11, Req 6.9).
+#[cfg(target_os = "linux")]
+fn set_parent_death_signal(cmd: &mut Command) {
+    use std::os::raw::{c_int, c_ulong};
+    use std::os::unix::process::CommandExt;
+
+    extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const PR_SET_PDEATHSIG: c_int = 1;
+    const SIGTERM: c_ulong = 15;
+
+    // SAFETY: the closure runs in the forked child before exec and only
+    // calls `prctl`, which is async-signal-safe and touches no shared state.
+    unsafe {
+        cmd.pre_exec(|| {
+            prctl(PR_SET_PDEATHSIG, SIGTERM);
+            Ok(())
+        });
+    }
 }
 
 pub fn binary_path(app: &AppHandle) -> PathBuf {
@@ -844,9 +1088,14 @@ fn start_and_monitor(
     .stderr(Stdio::piped());
     configure_hidden(&mut cmd);
 
+    #[cfg(target_os = "linux")]
+    set_parent_death_signal(&mut cmd);
+
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not launch cloudflared: {e}"))?;
+    #[cfg(windows)]
+    assign_to_app_job(&child);
     let stderr = child.stderr.take();
     let stdout = child.stdout.take();
     TUNNEL_CHILD.put(gen, child);
