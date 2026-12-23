@@ -6,6 +6,7 @@
 /.kiro/
 /AUDIT-beta4-deep.md
 /REAUDIT-beta5.md
+/REAUDIT-beta6.md
 
 # Rust and Tauri build output
 /target/
