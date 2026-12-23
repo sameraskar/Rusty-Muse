@@ -786,6 +786,7 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                     target.display(),
                     data.len()
                 );
+                let epoch = crate::computer_use::kill_epoch();
                 let approved = dialogs::ask_bridge_approval(
                     "Rusty Muse file write approval",
                     "Allow local file write?",
@@ -800,6 +801,17 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                         "user denied approval dialog",
                     );
                     return Err("user denied file write".to_string());
+                }
+                let current = crate::computer_use::kill_epoch();
+                if !crate::computer_use::approval_still_valid(epoch, current) {
+                    audit::record(
+                        "file_access",
+                        "fs_write_file",
+                        "denied",
+                        rel,
+                        "kill switch ran while approval was pending",
+                    );
+                    return Err("approval voided by the kill switch".to_string());
                 }
             }
             let verified = match reverify_write_target_with_opts(

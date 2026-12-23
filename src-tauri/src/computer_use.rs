@@ -13,7 +13,7 @@
 //!   (`Ask` by default). No invented automatic sensitive-app denylist is used;
 //!   only the user's `denied_apps` applies.
 
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,35 +41,132 @@ pub struct AuthContext {
     pub chat_label: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct TrackedProcess {
+/// A process Rusty Muse started for the AI.
+#[derive(Debug)]
+struct Tracked {
+    /// Handle to our direct child. Holding it pins the PID: Windows cannot
+    /// reuse the number while the handle is open, and Linux cannot reuse it
+    /// before the child is reaped.
+    child: Option<Child>,
     pid: u32,
-    #[allow(dead_code)]
-    program: String,
+    elevated: bool,
+    /// Start time of a handle-less entry, so a reused PID is never signalled.
+    started: Option<u64>,
 }
 
-static SPAWNED_PIDS: Mutex<Vec<TrackedProcess>> = Mutex::new(Vec::new());
+static SPAWNED: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
 
-fn record_spawned_pid(pid: u32, program: &str) {
-    if let Ok(mut list) = SPAWNED_PIDS.lock() {
-        list.push(TrackedProcess {
-            pid,
-            program: program.to_string(),
-        });
+/// How long the kill switch waits for each signalled process to exit.
+const KILL_WAIT: Duration = Duration::from_millis(500);
+
+/// What one kill switch press did to the processes Rusty Muse started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KillReport {
+    /// Process trees that were stopped.
+    pub killed: usize,
+    /// Elevated processes that could not be stopped or safely identified.
+    pub elevated_survivors: usize,
+}
+
+fn track(entry: Tracked) {
+    if let Ok(mut list) = SPAWNED.lock() {
+        prune(&mut list);
+        list.push(entry);
     }
 }
 
-/// Test hook: tracks a PID as if an AI tool had started it.
-#[cfg(test)]
+/// Test hook: tracks a PID with no handle and no start time, as if the OS had
+/// reused the number of a process the AI started.
+#[cfg(all(test, target_os = "linux"))]
 fn track_pid_for_test(pid: u32) {
-    record_spawned_pid(pid, "test");
+    track(Tracked {
+        child: None,
+        pid,
+        elevated: false,
+        started: None,
+    });
+}
+
+/// Drops entries whose process is gone. `try_wait` also reaps exited
+/// children, so no zombie is left behind on Linux.
+fn prune(list: &mut Vec<Tracked>) {
+    list.retain_mut(|entry| match entry.child.as_mut() {
+        Some(child) => matches!(child.try_wait(), Ok(None)),
+        None => match entry.started {
+            Some(started) => process_start_time(entry.pid) == Some(started),
+            None => process_start_time(entry.pid).is_some(),
+        },
+    });
+}
+
+#[cfg(windows)]
+fn process_start_time(pid: u32) -> Option<u64> {
+    crate::computer_windows::process_start_time(pid)
+}
+
+/// Start time of a live process (field 22 of `/proc/<pid>/stat`, clock ticks
+/// since boot), or `None` when it is gone or a zombie.
+#[cfg(target_os = "linux")]
+fn process_start_time(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, after) = stat.rsplit_once(')')?;
+    let mut fields = after.split_whitespace();
+    let state = fields.next()?;
+    if state == "Z" || state == "X" {
+        return None;
+    }
+    // `fields` now starts at field 4, so field 22 is 18 places further on.
+    fields.nth(18)?.parse().ok()
+}
+
+/// Waits up to `limit` for a signalled child to exit, reaping it if it does.
+fn reap_within(child: &mut Child, limit: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if start.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Stops a child Rusty Muse holds a handle for, with its descendants. The
+/// held handle keeps the PID from being reused while the tree is signalled.
+fn stop_owned_child(mut child: Child) -> bool {
+    kill_pid_tree(child.id());
+    let _ = child.kill();
+    reap_within(&mut child, KILL_WAIT)
+}
+
+/// Tries to stop an elevated process Rusty Muse has no handle for, and
+/// returns true when it may still be running. It is signalled only while its
+/// start time still matches the recorded one; with no recorded start time it
+/// is never signalled.
+fn elevated_survives(pid: u32, started: Option<u64>) -> bool {
+    let Some(started) = started else {
+        return true;
+    };
+    if process_start_time(pid) != Some(started) {
+        return false;
+    }
+    kill_pid_tree(pid);
+    let start = Instant::now();
+    while start.elapsed() < KILL_WAIT {
+        if process_start_time(pid) != Some(started) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    process_start_time(pid) == Some(started)
 }
 
 /// Counts kill switch presses. An approval captured under an older epoch is stale.
 pub static KILL_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Current kill switch epoch.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn kill_epoch() -> u64 {
     KILL_EPOCH.load(Ordering::SeqCst)
 }
@@ -80,27 +177,39 @@ pub fn bump_kill_epoch() -> u64 {
 }
 
 /// Whether an approval captured at epoch `captured` may still run at epoch `current`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn approval_still_valid(captured: u64, current: u64) -> bool {
-    let _ = (captured, current);
-    true
+    captured == current
 }
 
-/// Terminates ONLY processes (and their child PID trees) started by AI tools
-/// through Rusty Muse. User processes are never touched.
-pub fn kill_ai_processes() -> usize {
-    let entries = match SPAWNED_PIDS.lock() {
+/// Terminates ONLY processes (and their child process trees) started by AI
+/// tools through Rusty Muse that are still running. A PID is signalled only
+/// while Rusty Muse holds its handle or its start time still matches, so user
+/// processes are never touched.
+pub fn kill_ai_processes() -> KillReport {
+    let mut entries = match SPAWNED.lock() {
         Ok(mut list) => std::mem::take(&mut *list),
-        Err(_) => return 0,
+        Err(_) => return KillReport::default(),
     };
-    let mut killed = 0usize;
+    prune(&mut entries);
+    let mut report = KillReport::default();
     for entry in entries {
-        if kill_pid_tree(entry.pid) {
-            killed += 1;
+        let stopped = match entry.child {
+            Some(child) => stop_owned_child(child),
+            None if entry.elevated => !elevated_survives(entry.pid, entry.started),
+            None => continue,
+        };
+        if stopped {
+            report.killed += 1;
+        } else if entry.elevated {
+            report.elevated_survivors += 1;
         }
     }
-    log::warn!("kill switch terminated {killed} AI-started process tree(s)");
-    killed
+    log::warn!(
+        "kill switch terminated {} AI-started process tree(s); {} elevated may survive",
+        report.killed,
+        report.elevated_survivors
+    );
+    report
 }
 
 #[cfg(windows)]
@@ -487,6 +596,7 @@ fn gate_input(
             let detail = format!(
                 "Action: {action}\nChat: {chat_tag}\nTarget app: {app_label}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
             );
+            let epoch = kill_epoch();
             let ok = dialogs::ask_bridge_approval(
                 "Rusty Muse computer use approval",
                 "Allow local computer action?",
@@ -501,6 +611,16 @@ fn gate_input(
                     &format!("chat={chat_tag} user denied approval dialog"),
                 );
                 return Err("user denied computer use action".to_string());
+            }
+            if !approval_still_valid(epoch, kill_epoch()) {
+                audit::record(
+                    "computer_use",
+                    action,
+                    "denied",
+                    app_label,
+                    &format!("chat={chat_tag} kill switch ran while approval was pending"),
+                );
+                return Err("approval voided by the kill switch".to_string());
             }
             Ok(fg.unwrap_or(ForegroundApp {
                 process_name: "unknown".to_string(),
@@ -779,7 +899,14 @@ fn spawn_tracked_command(
                 .parse::<u32>()
                 .ok();
             if let Some(p) = pid {
-                record_spawned_pid(p, command);
+                // Start-Process returns only a PID, so the start time is what
+                // tells this process apart from a later one with the same PID.
+                track(Tracked {
+                    child: None,
+                    pid: p,
+                    elevated: true,
+                    started: process_start_time(p),
+                });
             }
             return Ok(pid);
         }
@@ -797,7 +924,13 @@ fn spawn_tracked_command(
                 .spawn()
                 .map_err(|e| format!("failed to launch elevated command via pkexec: {e}"))?;
             let pid = child.id();
-            record_spawned_pid(pid, command);
+            // pkexec is our direct child but setuid root, so stopping it may fail.
+            track(Tracked {
+                child: Some(child),
+                pid,
+                elevated: true,
+                started: None,
+            });
             return Ok(Some(pid));
         }
     }
@@ -814,7 +947,12 @@ fn spawn_tracked_command(
         .spawn()
         .map_err(|e| format!("failed to launch {command}: {e}"))?;
     let pid = child.id();
-    record_spawned_pid(pid, command);
+    track(Tracked {
+        child: Some(child),
+        pid,
+        elevated: false,
+        started: None,
+    });
     Ok(Some(pid))
 }
 
@@ -1279,7 +1417,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn kill_test_guard() -> std::sync::MutexGuard<'static, ()> {
         let guard = KILL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(mut list) = SPAWNED_PIDS.lock() {
+        if let Ok(mut list) = SPAWNED.lock() {
             list.clear();
         }
         guard
@@ -1339,7 +1477,7 @@ mod tests {
             Ok(Some(pid)) => pid,
             other => panic!("spawn tracked sleep: {other:?}"),
         };
-        assert_eq!(kill_ai_processes(), 1);
+        assert_eq!(kill_ai_processes().killed, 1);
         assert!(
             wait_until_gone(pid, Duration::from_secs(2)),
             "tracked sleep {pid} survived the kill switch"
@@ -1356,7 +1494,7 @@ mod tests {
         let started = spawn_tracked_command("true", &[], false, None);
         assert!(started.is_ok(), "spawn tracked true: {started:?}");
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(kill_ai_processes(), 0);
+        assert_eq!(kill_ai_processes().killed, 0);
     }
 
     // A-06 regression: an approval granted before a kill switch press must not run.

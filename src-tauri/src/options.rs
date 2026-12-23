@@ -226,6 +226,18 @@ pub fn request_kill_switch(app: &AppHandle, source: &str) {
     });
 }
 
+/// Toast text after the Kill Switch, naming any elevated survivors.
+pub fn kill_switch_toast(killed: usize, survivors: usize) -> String {
+    let mut text = String::from("MCP bridge, tunnel and Trusted chat stopped. ");
+    text.push_str(&format!("{killed} AI process tree(s) stopped. "));
+    if survivors > 0 {
+        text.push_str(&format!("{survivors} elevated process(es) "));
+        text.push_str("may still be running; close them yourself. ");
+    }
+    text.push_str("30-minute cooldown active.");
+    text
+}
+
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
 /// chat sessions, kills ONLY AI-started process PID trees (leaving user apps
 /// untouched), and activates a 30-minute trust cooldown.
@@ -240,7 +252,9 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
         cfg.computer_use.trust_cooldown_until = Some(cooldown_until);
         cfg.tunnel_enabled = false;
     });
-    let killed = computer_use::kill_ai_processes();
+    let report = computer_use::kill_ai_processes();
+    let killed = report.killed;
+    let survivors = report.elevated_survivors;
     tunnel::stop();
     mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
@@ -249,7 +263,9 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
         "kill_switch",
         "killed",
         source,
-        &format!("stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), 30m cooldown"),
+        &format!(
+            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), {survivors} elevated may survive, 30m cooldown"
+        ),
     );
     let cfg = app.state::<AppCore>().config_snapshot();
     tray::sync_all(app, &cfg);
@@ -257,12 +273,10 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     notify::toast(
         app,
         "Rusty Muse Kill Switch activated",
-        &format!(
-            "Bridge, tunnel and Trusted chat stopped. {killed} AI process tree(s) terminated. 30-minute cooldown active."
-        ),
+        &kill_switch_toast(killed, survivors),
     );
     log::warn!(
-        "kill switch executed (source={source}): killed {killed} AI process tree(s), 30m trust cooldown"
+        "kill switch executed (source={source}): killed {killed} AI process tree(s), {survivors} elevated may survive, 30m trust cooldown"
     );
 }
 
@@ -801,5 +815,19 @@ mod tests {
             kill_switch_action_on_press(true),
             KillSwitchPressAction::EmergencyBypassNow
         );
+    }
+
+    // A-05: the toast must not claim success when elevated processes survive.
+    /// **Validates: Requirements 7.3, 7.6**
+    #[test]
+    fn kill_switch_toast_reports_elevated_survivors() {
+        let clean = kill_switch_toast(2, 0);
+        assert!(clean.contains("2 AI process tree(s) stopped"));
+        assert!(!clean.contains("elevated"));
+        let partial = kill_switch_toast(1, 3);
+        assert!(partial.contains("1 AI process tree(s) stopped"));
+        assert!(partial.contains(
+            "3 elevated process(es) may still be running; close them yourself"
+        ));
     }
 }

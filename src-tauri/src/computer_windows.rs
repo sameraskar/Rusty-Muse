@@ -2,7 +2,7 @@
 //! and SendInput mouse/keyboard controls).
 #![cfg(windows)]
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -162,6 +162,33 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
             elevated,
             pid: Some(pid),
         })
+    }
+}
+
+/// Creation time of a live process as a FILETIME tick count, or `None` when
+/// the process has exited or cannot be opened. A PID with a different
+/// creation time is a different process (the OS reused the number).
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    const STILL_ACTIVE: u32 = 259;
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return None;
+        };
+        let mut code = 0u32;
+        let running = GetExitCodeProcess(process, &mut code).is_ok() && code == STILL_ACTIVE;
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let timed = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        let _ = CloseHandle(process);
+        if running && timed.is_ok() {
+            let high = u64::from(created.dwHighDateTime);
+            let low = u64::from(created.dwLowDateTime);
+            Some((high << 32) | low)
+        } else {
+            None
+        }
     }
 }
 

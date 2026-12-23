@@ -7,6 +7,20 @@
 //! beta because the updater is not wired for Linux yet, but the code exists so
 //! the two platforms share one interface.
 
+/// An approval dialog left unanswered this long answers Deny by itself.
+const APPROVAL_TIMEOUT_SECS: u64 = 120;
+
+/// The exact effects of the Kill Switch, shown before it runs on both platforms.
+const KILL_SWITCH_EFFECTS: &str = "Exact effects:\n\
+    - Stops the MCP bridge and the tunnel\n\
+    - Revokes Trusted chat tokens and sets file access and computer use to Off\n\
+    - Terminates the processes Rusty Muse started for the AI (and their child processes) that are still running\n\
+    - Processes it started with administrator or root rights may survive; the notification afterwards says how many\n\
+    - Never touches other processes\n\
+    - Cancels any approval that is still open\n\
+    - Starts a 30-minute cooldown before Trusted chat can be used again\n\n\
+    Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.";
+
 /// The answer to the update prompt. Closing the dialog counts as Later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
@@ -41,7 +55,7 @@ mod windows_impl {
         MB_YESNOCANCEL, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
     };
 
-    use super::{Choice, DownloadAnswer};
+    use super::{Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS};
 
     const UPDATE_NOW: i32 = 1000;
     const LATER: i32 = 1001;
@@ -139,26 +153,62 @@ mod windows_impl {
                 pszButtonText: PCWSTR(labels[1].as_ptr()),
             },
         ];
+        let timed_out = AtomicBool::new(false);
         let config = TASKDIALOGCONFIG {
             cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION
+                | TDF_POSITION_RELATIVE_TO_WINDOW
+                | TDF_CALLBACK_TIMER,
             pszWindowTitle: PCWSTR(caption.as_ptr()),
             pszMainInstruction: PCWSTR(main_heading.as_ptr()),
             pszContent: PCWSTR(text.as_ptr()),
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
             nDefaultButton: BRIDGE_DENY,
+            pfCallback: Some(approval_callback),
+            lpCallbackData: &timed_out as *const AtomicBool as isize,
             ..Default::default()
         };
         let mut pressed = 0i32;
         match unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) } {
-            Ok(()) => pressed == BRIDGE_APPROVE,
+            Ok(()) => {
+                if timed_out.load(Ordering::SeqCst) {
+                    log::info!("approval timed out after {APPROVAL_TIMEOUT_SECS} s; denied");
+                }
+                pressed == BRIDGE_APPROVE
+            }
             Err(error) => {
                 log::warn!("bridge approval dialog failed, using message box fallback: {error}");
                 let fallback = format!("{heading}\n\n{detail}");
                 ask(title, &fallback, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
             }
         }
+    }
+
+    /// Clicks Deny once the approval dialog has been open for the timeout.
+    /// `TDN_TIMER` passes the milliseconds since the dialog was created.
+    unsafe extern "system" fn approval_callback(
+        hwnd: HWND,
+        msg: TASKDIALOG_NOTIFICATIONS,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+        data: isize,
+    ) -> HRESULT {
+        if msg == TDN_TIMER && wparam.0 as u64 >= APPROVAL_TIMEOUT_SECS * 1000 {
+            if data != 0 {
+                let timed_out = unsafe { &*(data as *const AtomicBool) };
+                timed_out.store(true, Ordering::SeqCst);
+            }
+            unsafe {
+                let _ = SendMessageW(
+                    hwnd,
+                    TDM_CLICK_BUTTON.0 as u32,
+                    Some(WPARAM(BRIDGE_DENY as usize)),
+                    Some(LPARAM(0)),
+                );
+            }
+        }
+        HRESULT(0)
     }
 
     /// Confirmation dialog for the Kill Switch listing exact effects.
@@ -169,15 +219,7 @@ mod windows_impl {
         let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from("Rusty Muse Kill Switch");
         let heading = HSTRING::from("Are you sure you want to trigger the Kill Switch?");
-        let body = HSTRING::from(
-            "Exact effects:\n\
-             - Stops the local MCP bridge and built-in tunnel immediately\n\
-             - Revokes all Trusted chat sessions and resets bridge levels to Off\n\
-             - Terminates ONLY AI-started processes and their PID trees\n\
-             - Leaves your own apps untouched and leaves your computer as is\n\
-             - Starts a 30-minute cooldown before Trusted chat can activate again\n\n\
-             Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.",
-        );
+        let body = HSTRING::from(KILL_SWITCH_EFFECTS);
         let labels = [
             HSTRING::from("Cancel"),
             HSTRING::from("Stop Everything Now"),
@@ -454,7 +496,7 @@ mod linux_impl {
 
     use gtk::prelude::*;
 
-    use super::{Choice, DownloadAnswer};
+    use super::{Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS};
 
     /// Runs the work on the GTK main loop and waits for its answer. A dialog
     /// created on a worker thread would not be safe to touch GTK, and the
@@ -632,7 +674,24 @@ mod linux_impl {
         let detail = detail.to_string();
         on_main(move || {
             let dialog = build(&title, &heading, &detail, &[("Deny", 1), ("Approve", 2)], 1);
-            run(dialog, None) == other(2)
+            let timed_out = Arc::new(AtomicBool::new(false));
+            let limit = Duration::from_secs(APPROVAL_TIMEOUT_SECS);
+            let timer = {
+                let dialog = dialog.clone();
+                let timed_out = timed_out.clone();
+                gtk::glib::timeout_add_local_once(limit, move || {
+                    timed_out.store(true, Ordering::SeqCst);
+                    dialog.response(other(1));
+                })
+            };
+            let approved = run(dialog, None) == other(2);
+            if timed_out.load(Ordering::SeqCst) {
+                log::info!("approval timed out after {APPROVAL_TIMEOUT_SECS} s; denied");
+            } else {
+                // The timer has not fired, so it is still registered.
+                timer.remove();
+            }
+            approved
         })
         .unwrap_or(false)
     }
@@ -641,18 +700,11 @@ mod linux_impl {
     pub fn ask_kill_switch_confirmation() -> bool {
         // Blocks AI input and screenshots while the dialog is open.
         let _modal = crate::own_ui::dialog_guard();
-        let detail = "Exact effects:\n\
-            - Stops the local MCP bridge and built-in tunnel immediately\n\
-            - Revokes all Trusted chat sessions and resets bridge levels to Off\n\
-            - Terminates ONLY AI-started processes and their PID trees\n\
-            - Leaves your own apps untouched and leaves your computer as is\n\
-            - Starts a 30-minute cooldown before Trusted chat can activate again\n\n\
-            Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.";
         on_main(move || {
             let dialog = build(
                 "Rusty Muse Kill Switch",
                 "Are you sure you want to trigger the Kill Switch?",
-                detail,
+                KILL_SWITCH_EFFECTS,
                 &[("Cancel", 1), ("Stop Everything Now", 2)],
                 1,
             );
@@ -750,3 +802,18 @@ pub use linux_impl::{
     ask_bridge_approval, ask_install_update, ask_kill_switch_confirmation, ask_manual_update,
     ask_retry, checking, download_complete, tell,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::KILL_SWITCH_EFFECTS;
+
+    // A-05: the confirmation must not promise that elevated processes stop.
+    /// **Validates: Requirements 7.6**
+    #[test]
+    fn kill_switch_text_states_its_limits() {
+        assert!(KILL_SWITCH_EFFECTS.contains("administrator or root rights may survive"));
+        assert!(KILL_SWITCH_EFFECTS.contains("Never touches other processes"));
+        assert!(KILL_SWITCH_EFFECTS.contains("Cancels any approval that is still open"));
+        assert!(KILL_SWITCH_EFFECTS.contains("Ctrl+Alt+Shift+K a second time"));
+    }
+}
