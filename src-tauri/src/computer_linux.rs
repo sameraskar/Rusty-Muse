@@ -211,6 +211,7 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
             return Ok(ForegroundApp {
                 process_name: "unknown".to_string(),
                 elevated: true,
+                pid: None,
             });
         };
         let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
@@ -220,6 +221,7 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
         Ok(ForegroundApp {
             process_name: comm,
             elevated,
+            pid: None,
         })
     }
 }

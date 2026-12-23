@@ -18,6 +18,7 @@ mod mcp_server;
 mod navigation;
 mod notify;
 mod options;
+mod own_ui;
 mod permissions;
 mod platform;
 mod report;

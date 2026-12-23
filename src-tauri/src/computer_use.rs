@@ -30,6 +30,8 @@ pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 pub struct ForegroundApp {
     pub process_name: String,
     pub elevated: bool,
+    /// Process ID of the foreground window's owner, when the backend knows it.
+    pub pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -240,7 +242,11 @@ pub fn decide_action_gate_with_policy(
     fg: Option<&ForegroundApp>,
     action_is_elevated: bool,
     trusted_active: bool,
+    own_pid: u32,
+    modal_open: bool,
 ) -> ActionGate {
+    // Own-window refusal is wired in by the A-03 fix; beta.4 ignores both.
+    let _ = (own_pid, modal_open);
     match cfg.level {
         ComputerUseLevel::Off => return ActionGate::Refuse("computer use is disabled"),
         ComputerUseLevel::ObserveOnly => {
@@ -418,7 +424,14 @@ fn gate_input(
     let chat_tag = auth.chat_label.as_deref().unwrap_or("main");
     let now = config::now_epoch_secs();
     let trusted_active = effective_trust(cfg, auth, now);
-    match decide_action_gate_with_policy(cfg, fg.as_ref(), action_is_elevated, trusted_active) {
+    match decide_action_gate_with_policy(
+        cfg,
+        fg.as_ref(),
+        action_is_elevated,
+        trusted_active,
+        std::process::id(),
+        crate::own_ui::modal_open(),
+    ) {
         ActionGate::Refuse(reason) => {
             audit::record(
                 "computer_use",
@@ -456,11 +469,13 @@ fn gate_input(
             Ok(fg.unwrap_or(ForegroundApp {
                 process_name: "unknown".to_string(),
                 elevated: action_is_elevated,
+                pid: None,
             }))
         }
         ActionGate::Proceed => Ok(fg.unwrap_or(ForegroundApp {
             process_name: "trusted".to_string(),
             elevated: action_is_elevated,
+            pid: None,
         })),
     }
 }
@@ -946,14 +961,17 @@ mod tests {
         let normal = ForegroundApp {
             process_name: "Notepad.exe".to_string(),
             elevated: false,
+            pid: None,
         };
         let blocked = ForegroundApp {
             process_name: "KeePass.exe".to_string(),
             elevated: false,
+            pid: None,
         };
         let admin = ForegroundApp {
             process_name: "powershell.exe".to_string(),
             elevated: true,
+            pid: None,
         };
 
         let mut cfg = ComputerUseConfig {
@@ -966,27 +984,27 @@ mod tests {
         assert!(is_general_trust_active(&cfg, 1500));
         assert!(!is_general_trust_active(&cfg, 2000));
         assert!(matches!(
-            decide_action_gate_with_policy(&cfg, Some(&normal), false, true),
+            decide_action_gate_with_policy(&cfg, Some(&normal), false, true, own(), false),
             ActionGate::Proceed
         ));
         assert!(matches!(
-            decide_action_gate_with_policy(&cfg, Some(&blocked), false, true),
+            decide_action_gate_with_policy(&cfg, Some(&blocked), false, true, own(), false),
             ActionGate::Refuse(_)
         ));
         assert!(matches!(
-            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true, own(), false),
             ActionGate::Prompt
         ));
 
         cfg.elevated_policy = ElevatedPolicy::AlwaysRefuse;
         assert!(matches!(
-            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true, own(), false),
             ActionGate::Refuse(_)
         ));
 
         cfg.elevated_policy = ElevatedPolicy::AlwaysAllow;
         assert!(matches!(
-            decide_action_gate_with_policy(&cfg, Some(&admin), true, true),
+            decide_action_gate_with_policy(&cfg, Some(&admin), true, true, own(), false),
             ActionGate::Proceed
         ));
 
@@ -1017,6 +1035,105 @@ mod tests {
 
     const MAIN_TOKEN: &str = "main-bearer-token-for-tests";
 
+    /// PID of this test process, which plays Rusty Muse in gate tests.
+    fn own() -> u32 {
+        std::process::id()
+    }
+
+    fn app_with_pid(pid: Option<u32>) -> ForegroundApp {
+        ForegroundApp {
+            process_name: "notepad.exe".to_string(),
+            elevated: false,
+            pid,
+        }
+    }
+
+    fn trusted_chat_always_allow() -> ComputerUseConfig {
+        ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            elevated_policy: ElevatedPolicy::AlwaysAllow,
+            ..ComputerUseConfig::default()
+        }
+    }
+
+    // A-03 regression: input aimed at Rusty Muse's own window is refused.
+    /// **Validates: Requirements 4.2, 4.6**
+    #[test]
+    fn input_aimed_at_own_window_is_refused() {
+        let cfg = trusted_chat_always_allow();
+        let app = app_with_pid(Some(own()));
+        let gate = decide_action_gate_with_policy(&cfg, Some(&app), false, true, own(), false);
+        assert!(matches!(gate, ActionGate::Refuse(_)), "got {gate:?}");
+    }
+
+    // A-03 regression: no AI input reaches any app while an approval dialog is open.
+    /// **Validates: Requirements 4.3**
+    #[test]
+    fn input_while_modal_dialog_is_open_is_refused() {
+        let cfg = trusted_chat_always_allow();
+        let app = app_with_pid(Some(own().wrapping_add(1)));
+        let gate = decide_action_gate_with_policy(&cfg, Some(&app), false, true, own(), true);
+        assert!(matches!(gate, ActionGate::Refuse(_)), "got {gate:?}");
+    }
+
+    // Feature: beta5-audit-fixes, Property 4: Input aimed at Rusty Muse is always refused
+    /// **Validates: Requirements 4.2, 4.3, 4.6**
+    #[test]
+    fn input_aimed_at_rusty_muse_is_always_refused() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const APPS: [&str; 5] = ["notepad.exe", "Code.exe", "bash", "muse.exe", "KeePass"];
+        const LEVELS: [ComputerUseLevel; 5] = [
+            ComputerUseLevel::Off,
+            ComputerUseLevel::ObserveOnly,
+            ComputerUseLevel::AskEveryAction,
+            ComputerUseLevel::TrustedAllowlist,
+            ComputerUseLevel::TrustedChat,
+        ];
+        const POLICIES: [ElevatedPolicy; 3] = [
+            ElevatedPolicy::Ask,
+            ElevatedPolicy::AlwaysAllow,
+            ElevatedPolicy::AlwaysRefuse,
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let cfg = ComputerUseConfig {
+                level: rng.pick(&LEVELS),
+                elevated_policy: rng.pick(&POLICIES),
+                allowed_apps: rng.vec_of(3, |r| r.pick(&APPS).to_string()),
+                denied_apps: rng.vec_of(2, |r| r.pick(&APPS).to_string()),
+                ..ComputerUseConfig::default()
+            };
+            let process_name = if rng.coin() {
+                rng.pick(&APPS).to_string()
+            } else {
+                rng.any_string(12)
+            };
+            let aimed_at_self = rng.coin();
+            let (pid, modal_open) = if aimed_at_self {
+                (Some(own()), rng.coin())
+            } else {
+                let other = own().wrapping_add(1 + rng.int_in(0, 1000) as u32);
+                (rng.pick(&[None, Some(other)]), true)
+            };
+            let app = ForegroundApp {
+                process_name,
+                elevated: rng.coin(),
+                pid,
+            };
+            let action_is_elevated = rng.coin();
+            let trusted = rng.coin();
+            let gate = decide_action_gate_with_policy(
+                &cfg,
+                Some(&app),
+                action_is_elevated,
+                trusted,
+                own(),
+                modal_open,
+            );
+            assert!(matches!(gate, ActionGate::Refuse(_)), "got {gate:?}");
+        });
+    }
+
     fn cap_session(token: &str) -> TrustedChatSession {
         TrustedChatSession {
             id: "c1".to_string(),
@@ -1038,7 +1155,7 @@ mod tests {
         let auth = crate::mcp_server::authenticate_token(Some(token), MAIN_TOKEN, cfg, now)
             .expect("valid capability token");
         let trusted = effective_trust(&cfg.computer_use, &auth, now);
-        decide_action_gate_with_policy(&cfg.computer_use, Some(fg), false, trusted)
+        decide_action_gate_with_policy(&cfg.computer_use, Some(fg), false, trusted, own(), false)
     }
 
     // A-02 regression: a side-chat token must not skip approval in Ask every action.
@@ -1052,6 +1169,7 @@ mod tests {
         let notepad = ForegroundApp {
             process_name: "notepad.exe".to_string(),
             elevated: false,
+            pid: None,
         };
         assert_eq!(
             gate_for_token(&cfg, "cap-token", &notepad, 1000),
@@ -1094,6 +1212,7 @@ mod tests {
             let app = ForegroundApp {
                 process_name,
                 elevated: false,
+                pid: None,
             };
             let gate = gate_for_token(&cfg, "cap-token", &app, 1000);
             let allowlisted = cfg.computer_use.level == ComputerUseLevel::TrustedAllowlist

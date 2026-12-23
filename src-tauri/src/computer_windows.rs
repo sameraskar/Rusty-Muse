@@ -106,12 +106,14 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
             return Ok(ForegroundApp {
                 process_name: "unknown".to_string(),
                 elevated: true,
+                pid: None,
             });
         }
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return Ok(ForegroundApp {
                 process_name: "protected".to_string(),
                 elevated: true,
+                pid: None,
             });
         };
         let mut buf = [0u16; 512];
@@ -158,6 +160,7 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
         Ok(ForegroundApp {
             process_name,
             elevated,
+            pid: None,
         })
     }
 }
