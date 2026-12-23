@@ -115,6 +115,52 @@ static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static DL_BYTES: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Child slot tagged with the worker generation that filled it (A-07).
+/// Task 9.2 wires it in for `DL_CHILD` and `TUNNEL_CHILD`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct GenSlot<T> {
+    inner: Mutex<Option<(u64, T)>>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl<T> GenSlot<T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    /// Stores `value` for generation `gen`, replacing whatever was there.
+    pub(crate) fn put(&self, gen: u64, value: T) {
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = Some((gen, value));
+        }
+    }
+
+    /// Takes the value whatever its generation (used by `stop`).
+    pub(crate) fn take_any(&self) -> Option<T> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .map(|(_, value)| value)
+    }
+
+    /// Takes the value only if it belongs to generation `gen`.
+    pub(crate) fn take_if_gen(&self, gen: u64) -> Option<T> {
+        // Beta.4 behaviour: the generation is not checked yet (task 9.2).
+        let _ = gen;
+        self.take_any()
+    }
+}
+
+/// Name of the partial download file for worker generation `gen`.
+pub(crate) fn part_file_name(gen: u64) -> String {
+    // Beta.4 behaviour: one shared name for every generation (task 9.2).
+    let _ = gen;
+    format!("{}.part", ARTIFACT.filename)
+}
+
 fn set_state(phase: &str, detail: &str, public_url: Option<String>, health_ok: bool) {
     let connector_url = public_url.as_ref().map(|u| format!("{u}/mcp"));
     if let Ok(mut guard) = STATE.lock() {
@@ -250,7 +296,8 @@ pub fn stop() {
 /// Cancels an active download (or stops the tunnel if already starting/running).
 pub fn cancel(app: &AppHandle) {
     stop();
-    let part = tunnel_dir(app).join(format!("{}.part", ARTIFACT.filename));
+    let gen = GENERATION.load(Ordering::SeqCst);
+    let part = tunnel_dir(app).join(part_file_name(gen));
     let _ = fs::remove_file(part);
     audit::record(
         "tunnel",
@@ -416,7 +463,7 @@ fn binary_is_installed_verified(bin: &Path) -> bool {
 
 fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create tunnel folder: {e}"))?;
-    let part = dir.join(format!("{}.part", ARTIFACT.filename));
+    let part = dir.join(part_file_name(gen));
     let _ = fs::remove_file(&part);
 
     set_state(
@@ -1393,5 +1440,39 @@ mod tests {
             );
             assert!(!line.chars().any(char::is_control));
         });
+    }
+
+    #[test]
+    fn stale_worker_cannot_take_a_newer_generations_child() {
+        // Feature: beta5-audit-fixes, Property 12: A stale worker cannot take a newer generation's child
+        // **Validates: Requirements 9.1, 9.2, 9.3**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let slot_gen = rng.int_in(1, 1_000_000);
+            let request_gen = if rng.coin() {
+                slot_gen
+            } else {
+                rng.int_in(1, 1_000_000)
+            };
+            let value = rng.int_in(0, u64::from(u32::MAX)) as u32;
+            let slot = GenSlot::<u32>::new();
+            slot.put(slot_gen, value);
+            let taken = slot.take_if_gen(request_gen);
+            if slot_gen == request_gen {
+                assert_eq!(taken, Some(value));
+                assert_eq!(slot.take_any(), None);
+            } else {
+                assert_eq!(taken, None, "gen {request_gen} took gen {slot_gen}'s child");
+                assert_eq!(slot.take_any(), Some(value));
+            }
+        });
+    }
+
+    #[test]
+    fn different_generations_use_different_part_files() {
+        // A-07: a stale worker deleted or overwrote the newer worker's
+        // download because both used the same `.part` name.
+        assert_ne!(part_file_name(1), part_file_name(2));
+        assert!(part_file_name(7).ends_with(".part"));
     }
 }
