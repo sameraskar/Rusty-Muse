@@ -357,11 +357,55 @@ pub fn approval_summary(
     cwd: Option<&str>,
     elevated: bool,
 ) -> String {
-    let _ = cwd;
-    format!(
-        "launch {command} ({} arg(s), elevated={elevated})",
+    const ARG_MAX_CHARS: usize = 200;
+    const TOTAL_MAX_CHARS: usize = 2000;
+    const HEADER_FIELD_MAX_CHARS: usize = 500;
+
+    let command = crate::util::truncate_chars(command, HEADER_FIELD_MAX_CHARS);
+    let cwd = match cwd {
+        Some(dir) => crate::util::truncate_chars(dir, HEADER_FIELD_MAX_CHARS),
+        None => "(inherited)".to_string(),
+    };
+    let elevated = if elevated { "yes" } else { "no" };
+    let mut summary = format!(
+        "Command: {command}\nWorking directory: {cwd}\nElevated: {elevated}\nArguments ({}):",
         args.len()
-    )
+    );
+    let mut length = summary.chars().count();
+    let mut listed = 0usize;
+    for arg in args {
+        let shown = crate::util::truncate_chars(arg, ARG_MAX_CHARS);
+        let line = format!("\n\"{shown}\"");
+        let line_length = line.chars().count();
+        if length + line_length > TOTAL_MAX_CHARS {
+            break;
+        }
+        summary.push_str(&line);
+        length += line_length;
+        listed += 1;
+    }
+    if args.is_empty() {
+        summary.push_str(" (none)");
+    }
+    let omitted = args.len() - listed;
+    if omitted > 0 {
+        summary.push_str(&format!("\n... ({omitted} more argument(s))"));
+    }
+    summary
+}
+
+/// Lowercase executable name of `command`, without folders or a trailing `.exe`.
+fn basename_lower(command: &str) -> String {
+    let leaf = command
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    match leaf.strip_suffix(".exe") {
+        Some(stem) => stem.to_string(),
+        None => leaf,
+    }
 }
 
 /// Audit detail for `computer_run_command`. Never contains argument text.
@@ -372,20 +416,40 @@ pub fn audit_summary(command: &str, args: &[String], elevated: bool) -> String {
 
 /// Returns `true` when the command elevates by itself (sudo, runas and the like).
 pub fn implies_elevation(command: &str, args: &[String]) -> bool {
-    let _ = (command, args);
-    false
+    const ELEVATORS: [&str; 6] = ["pkexec", "sudo", "su", "doas", "runas", "gsudo"];
+    if ELEVATORS.contains(&basename_lower(command).as_str()) {
+        return true;
+    }
+    // Words across all arguments, so `-Verb RunAs` is caught whether it arrives
+    // as two arguments or inside one `-Command` string.
+    let words: Vec<String> = args
+        .iter()
+        .flat_map(|arg| arg.split_whitespace())
+        .map(str::to_lowercase)
+        .collect();
+    words.iter().any(|word| word == "-verb:runas")
+        || words.windows(2).any(|pair| pair[0] == "-verb" && pair[1] == "runas")
 }
 
 /// Returns `true` when the command's executable is on the denied apps list.
 pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
-    let _ = (command, denied);
-    false
+    app_matches_list(&basename_lower(command), denied)
 }
 
-/// Quotes `s` as one PowerShell single-quoted literal.
+/// Quotes `s` as one PowerShell single-quoted literal. PowerShell treats the
+/// ASCII apostrophe and the four Unicode single quotes alike, so each is doubled.
 #[cfg(any(windows, test))]
 pub fn ps_single_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut quoted = String::with_capacity(s.len() + 2);
+    quoted.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// Returns `true` when the kill-switch 30-minute trust cooldown is active.
