@@ -826,8 +826,8 @@ mod tests {
         assert!(!clean.contains("elevated"));
         let partial = kill_switch_toast(1, 3);
         assert!(partial.contains("1 AI process tree(s) stopped"));
-        assert!(partial.contains(
-            "3 elevated process(es) may still be running; close them yourself"
-        ));
+        assert!(
+            partial.contains("3 elevated process(es) may still be running; close them yourself")
+        );
     }
 }
