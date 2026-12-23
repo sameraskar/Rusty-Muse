@@ -41,14 +41,51 @@ jobs:
       - name: Generate the icon set
         run: npx tauri icon src-tauri/icon-source.png
 
+      # The next three steps fail exactly as the plain cargo commands would, but
+      # first publish the useful output as annotations, which are public.
       - name: Format check
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+        shell: bash
+        run: |
+          status=0
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check > ci-fmt.txt 2>&1 || status=$?
+          cat ci-fmt.txt
+          if [ "$status" -ne 0 ]; then
+            head -c 60000 ci-fmt.txt > ci-fmt-head.txt
+            bash .github/scripts/annotate.sh rustfmt ci-fmt-head.txt
+            exit "$status"
+          fi
 
       - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          status=0
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --message-format=short -- -D warnings > ci-clippy.txt 2>&1 || status=$?
+          cat ci-clippy.txt
+          if [ "$status" -ne 0 ]; then
+            grep -E '(^|: )error' ci-clippy.txt | head -n 60 > ci-clippy-errors.txt || true
+            bash .github/scripts/annotate.sh clippy ci-clippy-errors.txt
+            exit "$status"
+          fi
 
       - name: Unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        shell: bash
+        run: |
+          status=0
+          cargo test --manifest-path src-tauri/Cargo.toml --locked > ci-test.txt 2>&1 || status=$?
+          cat ci-test.txt
+          if [ "$status" -ne 0 ]; then
+            grep -E '^test result:' ci-test.txt > ci-test-result.txt || true
+            bash .github/scripts/annotate.sh "cargo test result" ci-test-result.txt
+            awk '/^failures:\r?$/ {on=1} /^test result:/ {on=0} on' ci-test.txt > ci-test-failures.txt
+            if [ ! -s ci-test-failures.txt ]; then
+              grep -E '(^|: )error' ci-test.txt | head -n 60 > ci-test-failures.txt || true
+            fi
+            if [ ! -s ci-test-failures.txt ]; then
+              tail -n 150 ci-test.txt > ci-test-failures.txt
+            fi
+            bash .github/scripts/annotate.sh "cargo test failures" ci-test-failures.txt
+            exit "$status"
+          fi
 
       - name: Build the NSIS installer
         shell: bash
@@ -110,14 +147,51 @@ jobs:
       - name: Generate the icon set
         run: npx tauri icon src-tauri/icon-source.png
 
+      # The next three steps fail exactly as the plain cargo commands would, but
+      # first publish the useful output as annotations, which are public.
       - name: Format check
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+        shell: bash
+        run: |
+          status=0
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check > ci-fmt.txt 2>&1 || status=$?
+          cat ci-fmt.txt
+          if [ "$status" -ne 0 ]; then
+            head -c 60000 ci-fmt.txt > ci-fmt-head.txt
+            bash .github/scripts/annotate.sh rustfmt ci-fmt-head.txt
+            exit "$status"
+          fi
 
       - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          status=0
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --message-format=short -- -D warnings > ci-clippy.txt 2>&1 || status=$?
+          cat ci-clippy.txt
+          if [ "$status" -ne 0 ]; then
+            grep -E '(^|: )error' ci-clippy.txt | head -n 60 > ci-clippy-errors.txt || true
+            bash .github/scripts/annotate.sh clippy ci-clippy-errors.txt
+            exit "$status"
+          fi
 
       - name: Unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        shell: bash
+        run: |
+          status=0
+          cargo test --manifest-path src-tauri/Cargo.toml --locked > ci-test.txt 2>&1 || status=$?
+          cat ci-test.txt
+          if [ "$status" -ne 0 ]; then
+            grep -E '^test result:' ci-test.txt > ci-test-result.txt || true
+            bash .github/scripts/annotate.sh "cargo test result" ci-test-result.txt
+            awk '/^failures:\r?$/ {on=1} /^test result:/ {on=0} on' ci-test.txt > ci-test-failures.txt
+            if [ ! -s ci-test-failures.txt ]; then
+              grep -E '(^|: )error' ci-test.txt | head -n 60 > ci-test-failures.txt || true
+            fi
+            if [ ! -s ci-test-failures.txt ]; then
+              tail -n 150 ci-test.txt > ci-test-failures.txt
+            fi
+            bash .github/scripts/annotate.sh "cargo test failures" ci-test-failures.txt
+            exit "$status"
+          fi
 
       - name: Build the deb and AppImage packages
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles deb,appimage -- --locked
