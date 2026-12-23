@@ -14,6 +14,42 @@
     statusEl.style.color = isError ? "#f87171" : "#7cc4ff";
   }
 
+  // Token fields stay masked. Show reveals one for 30 seconds or until the
+  // window loses focus, whichever comes first. Copy never unmasks.
+  const REVEAL_MS = 30000;
+  const activeReveals = new Set();
+  function hideAllReveals() {
+    Array.from(activeReveals).forEach(function (hide) {
+      hide();
+    });
+  }
+  function bindReveal(input, button) {
+    let timer = null;
+    function hide() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      input.type = "password";
+      button.textContent = "Show";
+      button.setAttribute("aria-pressed", "false");
+      activeReveals.delete(hide);
+    }
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", function () {
+      if (input.type === "text") {
+        hide();
+        return;
+      }
+      input.type = "text";
+      button.textContent = "Hide";
+      button.setAttribute("aria-pressed", "true");
+      timer = setTimeout(hide, REVEAL_MS);
+      activeReveals.add(hide);
+    });
+  }
+  window.addEventListener("blur", hideAllReveals);
+
   function renderState(state) {
     document.getElementById("version-badge").textContent = state.version + " (" + state.platform + ")";
     document.getElementById("install-mode").textContent = state.install_mode;
@@ -225,6 +261,18 @@
       const btns = document.createElement("div");
       btns.className = "actions";
       btns.style.marginTop = "0";
+      const tokenField = document.createElement("input");
+      tokenField.type = "password";
+      tokenField.readOnly = true;
+      tokenField.autocomplete = "off";
+      tokenField.className = "copy-field";
+      tokenField.setAttribute("aria-label", "Capability token for " + session.label);
+      tokenField.value = session.token;
+      const showBtn = document.createElement("button");
+      showBtn.type = "button";
+      showBtn.className = "secondary";
+      showBtn.textContent = "Show";
+      bindReveal(tokenField, showBtn);
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "secondary";
@@ -256,6 +304,8 @@
             setStatus(String(err), true);
           });
       });
+      btns.appendChild(tokenField);
+      btns.appendChild(showBtn);
       btns.appendChild(copyBtn);
       btns.appendChild(revBtn);
       li.appendChild(meta);
@@ -354,7 +404,9 @@
 
   function copyInputValue(inputId, label) {
     const input = document.getElementById(inputId);
-    input.select();
+    if (input.type !== "password") {
+      input.select();
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(input.value).then(
         function () {
@@ -405,6 +457,11 @@
   document.getElementById("copy-token").addEventListener("click", function () {
     copyInputValue("mcp-token", "Bearer token");
   });
+  bindReveal(document.getElementById("mcp-token"), document.getElementById("show-token"));
+  bindReveal(
+    document.getElementById("tunnel-bearer-token"),
+    document.getElementById("show-tunnel-token")
+  );
 
   document.getElementById("file-approval-default").addEventListener("change", function (e) {
     updateSetting("file_approval_default", e.target.value, "Write approval default updated.");

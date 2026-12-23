@@ -245,8 +245,16 @@ pub fn decide_action_gate_with_policy(
     own_pid: u32,
     modal_open: bool,
 ) -> ActionGate {
-    // Own-window refusal is wired in by the A-03 fix; beta.4 ignores both.
-    let _ = (own_pid, modal_open);
+    // AI input must never reach Rusty Muse's own windows, and nothing may be
+    // typed or clicked while an approval or kill switch dialog is open.
+    if fg.and_then(|app| app.pid) == Some(own_pid) {
+        return ActionGate::Refuse("input aimed at Rusty Muse itself is refused");
+    }
+    if modal_open {
+        return ActionGate::Refuse(
+            "input refused while a Rusty Muse approval or kill switch dialog is open",
+        );
+    }
     match cfg.level {
         ComputerUseLevel::Off => return ActionGate::Refuse("computer use is disabled"),
         ComputerUseLevel::ObserveOnly => {
@@ -480,6 +488,9 @@ fn gate_input(
     }
 }
 
+const SCREENSHOT_REFUSED: &str =
+    "screenshot refused while a Rusty Muse settings, update or approval window is open";
+
 pub fn call_tool_with_auth(
     name: &str,
     args: &Value,
@@ -496,6 +507,16 @@ pub fn call_tool_with_auth(
     }
 
     match name {
+        "computer_screenshot" if !crate::own_ui::screenshot_allowed_now() => {
+            audit::record(
+                "computer_use",
+                "computer_screenshot",
+                "denied",
+                "screen",
+                SCREENSHOT_REFUSED,
+            );
+            Err(SCREENSHOT_REFUSED.to_string())
+        }
         "computer_screenshot" => match backend_capture_png() {
             Ok(png) => {
                 let encoded = base64_encode(&png);

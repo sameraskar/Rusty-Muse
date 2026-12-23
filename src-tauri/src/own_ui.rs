@@ -5,11 +5,10 @@
 //! computer use gate and the screenshot tool read these counters so AI input
 //! and capture never reach Rusty Muse's own UI.
 
-// Some items are only used by tests until the A-03 fix wires them into the
-// windows, dialogs and screenshot path.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use tauri::{Runtime, WebviewWindow, WindowEvent};
 
 /// Open Options, update and reconnect windows.
 pub static SENSITIVE_WINDOWS: AtomicUsize = AtomicUsize::new(0);
@@ -40,14 +39,22 @@ pub fn window_guard() -> CountGuard {
     CountGuard::new(&SENSITIVE_WINDOWS)
 }
 
+/// Counts `window` as a sensitive window until it is destroyed.
+pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
+    let guard = Mutex::new(Some(window_guard()));
+    window.on_window_event(move |event| {
+        if !matches!(event, WindowEvent::Destroyed) {
+            return;
+        }
+        if let Ok(mut slot) = guard.lock() {
+            *slot = None;
+        }
+    });
+}
+
 /// Held for the lifetime of a modal approval or kill switch dialog.
 pub fn dialog_guard() -> CountGuard {
     CountGuard::new(&MODAL_DIALOGS)
-}
-
-/// True while any sensitive window is open.
-pub fn sensitive_visible() -> bool {
-    SENSITIVE_WINDOWS.load(Ordering::SeqCst) > 0
 }
 
 /// True while any modal dialog is open.
@@ -55,11 +62,21 @@ pub fn modal_open() -> bool {
     MODAL_DIALOGS.load(Ordering::SeqCst) > 0
 }
 
+/// Number of open Rusty Muse windows a screenshot must not capture: every
+/// sensitive window plus every modal dialog, since approval and kill switch
+/// dialogs show what the AI asked for.
+pub fn sensitive_count() -> usize {
+    SENSITIVE_WINDOWS.load(Ordering::SeqCst) + MODAL_DIALOGS.load(Ordering::SeqCst)
+}
+
 /// Whether a screenshot may be taken with `sensitive_windows` open.
-/// Beta.4 behaviour until the A-03 fix: always allowed.
 pub fn screenshot_allowed(sensitive_windows: usize) -> bool {
-    let _ = sensitive_windows;
-    true
+    sensitive_windows == 0
+}
+
+/// Whether a screenshot may be taken right now.
+pub fn screenshot_allowed_now() -> bool {
+    screenshot_allowed(sensitive_count())
 }
 
 #[cfg(test)]
@@ -77,7 +94,7 @@ mod tests {
         let (windows, dialogs) = counts();
         let window = window_guard();
         let dialog = dialog_guard();
-        assert!(sensitive_visible());
+        assert!(!screenshot_allowed_now());
         assert!(modal_open());
         assert_eq!(counts(), (windows + 1, dialogs + 1));
         drop(window);

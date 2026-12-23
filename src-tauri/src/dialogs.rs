@@ -123,6 +123,8 @@ mod windows_impl {
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
     pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+        // Blocks AI input and screenshots while the dialog is open.
+        let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from(title);
         let main_heading = HSTRING::from(heading);
         let text = HSTRING::from(detail);
@@ -163,6 +165,8 @@ mod windows_impl {
     /// Default button is Cancel. Pressing the hotkey/button a second time
     /// while this dialog is open bypasses confirmation immediately.
     pub fn ask_kill_switch_confirmation() -> bool {
+        // Blocks AI input and screenshots while the dialog is open.
+        let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from("Rusty Muse Kill Switch");
         let heading = HSTRING::from("Are you sure you want to trigger the Kill Switch?");
         let body = HSTRING::from(
@@ -621,6 +625,8 @@ mod linux_impl {
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
     pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+        // Blocks AI input and screenshots while the dialog is open.
+        let _modal = crate::own_ui::dialog_guard();
         let title = title.to_string();
         let heading = heading.to_string();
         let detail = detail.to_string();
@@ -633,6 +639,8 @@ mod linux_impl {
 
     /// Confirmation dialog for the Kill Switch listing exact effects.
     pub fn ask_kill_switch_confirmation() -> bool {
+        // Blocks AI input and screenshots while the dialog is open.
+        let _modal = crate::own_ui::dialog_guard();
         let detail = "Exact effects:\n\
             - Stops the local MCP bridge and built-in tunnel immediately\n\
             - Revokes all Trusted chat sessions and resets bridge levels to Off\n\

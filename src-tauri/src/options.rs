@@ -179,7 +179,10 @@ pub fn open(app: &AppHandle) {
     })
     .build();
     match result {
-        Ok(_) => log::info!("Rusty Options window opened"),
+        Ok(window) => {
+            crate::own_ui::guard_until_destroyed(&window);
+            log::info!("Rusty Options window opened");
+        }
         Err(error) => log::warn!("could not open Rusty Options window: {error}"),
     }
 }

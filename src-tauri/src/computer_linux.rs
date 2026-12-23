@@ -221,7 +221,7 @@ pub fn foreground_app_info() -> Result<ForegroundApp, String> {
         Ok(ForegroundApp {
             process_name: comm,
             elevated,
-            pid: None,
+            pid: u32::try_from(pid).ok(),
         })
     }
 }

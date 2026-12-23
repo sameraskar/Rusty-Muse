@@ -82,6 +82,7 @@
       select,
       input[type="number"],
       input[type="text"],
+      input[type="password"],
       textarea {
         background: #0d1218;
         color: var(--text);
@@ -344,7 +345,8 @@
       <div id="token-row" class="row" style="display: none">
         <label for="mcp-token">Session bearer token</label>
         <div class="actions" style="margin-top: 0">
-          <input id="mcp-token" type="text" readonly />
+          <input id="mcp-token" type="password" autocomplete="off" readonly />
+          <button id="show-token" class="secondary" type="button" aria-controls="mcp-token">Show</button>
           <button id="copy-token" class="secondary" type="button">Copy</button>
         </div>
       </div>
@@ -389,7 +391,8 @@
         <div class="row">
           <label for="tunnel-bearer-token">Session bearer token</label>
           <div class="actions" style="margin-top: 0; flex: 2">
-            <input id="tunnel-bearer-token" class="copy-field" type="text" readonly />
+            <input id="tunnel-bearer-token" class="copy-field" type="password" autocomplete="off" readonly />
+            <button id="show-tunnel-token" class="secondary" type="button" aria-controls="tunnel-bearer-token">Show</button>
             <button id="copy-tunnel-token" class="secondary" type="button">Copy token</button>
           </div>
         </div>
