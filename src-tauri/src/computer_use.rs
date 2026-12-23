@@ -473,9 +473,7 @@ pub fn pre_inject_check(
         return Err("input aimed at Rusty Muse itself is refused");
     }
     if modal_open {
-        return Err(
-            "input refused while a Rusty Muse approval or kill switch dialog is open",
-        );
+        return Err("input refused while a Rusty Muse approval or kill switch dialog is open");
     }
     Ok(())
 }
