@@ -446,6 +446,30 @@ mod tests {
     }
 
     #[test]
+    fn non_ascii_names_with_a_four_byte_stem_are_kept() {
+        // A-08: a stem of four bytes whose third byte is inside a character
+        // made the device name check slice through it and panic.
+        for name in ["Zoë.pdf", "Noé.txt", "a€.mp4"] {
+            assert_eq!(clean_file_name(name), name);
+        }
+        assert_eq!(clean_file_name("COM1"), "_COM1");
+        assert_eq!(clean_file_name("LPT9.txt"), "_LPT9.txt");
+        assert_eq!(clean_file_name("CON"), "_CON");
+    }
+
+    #[test]
+    fn clean_file_name_never_panics_on_arbitrary_unicode() {
+        // Feature: beta5-audit-fixes, Property 5: Text helpers never panic on arbitrary Unicode
+        // **Validates: Requirements 5.1**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let raw = rng.any_string(12);
+            let cleaned = clean_file_name(&raw);
+            assert!(!cleaned.chars().any(char::is_control));
+        });
+    }
+
+    #[test]
     fn a_released_reservation_is_reused_by_the_next_download() {
         // M5: the old version compared global counts, so a test running in
         // parallel could take a reservation between the snapshot and the

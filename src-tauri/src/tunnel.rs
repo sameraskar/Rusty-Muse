@@ -1313,4 +1313,30 @@ mod tests {
         );
         assert!(matches!(http_err, HealthLoopOutcome::Failed { reason } if reason.contains("502")));
     }
+
+    #[test]
+    fn long_non_ascii_curl_errors_are_cut_on_a_character() {
+        // A-10: cutting at byte 160 panicked when that byte was inside a
+        // character, killing the tunnel worker.
+        let two_byte = sanitize_curl_stderr(&"ü".repeat(200));
+        assert!(two_byte.ends_with("..."));
+        assert!(two_byte.chars().count() <= 163);
+        let three_byte = sanitize_curl_stderr(&"€".repeat(200));
+        assert!(three_byte.ends_with("..."));
+        assert!(three_byte.chars().count() <= 163);
+        assert_eq!(sanitize_curl_stderr("curl: (6)\r\nno host"), "curl: (6) no host");
+    }
+
+    #[test]
+    fn sanitize_curl_stderr_never_panics_on_arbitrary_unicode() {
+        // Feature: beta5-audit-fixes, Property 5: Text helpers never panic on arbitrary Unicode
+        // **Validates: Requirements 5.3**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let raw = rng.any_string(240);
+            let line = sanitize_curl_stderr(&raw);
+            assert!(line.chars().count() <= 163, "{line:?} is longer than the cap");
+            assert!(!line.chars().any(char::is_control));
+        });
+    }
 }

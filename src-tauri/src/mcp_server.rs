@@ -1432,4 +1432,43 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         let _ = handle.join();
     }
+
+    #[test]
+    fn bearer_prefix_check_survives_non_ascii_headers() {
+        // A-09: slicing the first seven bytes cut through a character and
+        // panicked the connection thread.
+        assert_eq!(extract_bearer_token(Some("Beareü x")), None);
+        assert_eq!(extract_bearer_token(Some("Bearerü x")), None);
+        assert_eq!(extract_bearer_token(Some("üüüü")), None);
+        assert_eq!(extract_bearer_token(Some("bearer abc")), Some("abc"));
+        assert_eq!(extract_bearer_token(Some("BEARER  abc ")), Some("abc"));
+        assert_eq!(extract_bearer_token(Some("Basic abc")), None);
+        assert_eq!(extract_bearer_token(None), None);
+    }
+
+    #[test]
+    fn bearer_token_is_found_only_after_a_bearer_prefix() {
+        // Feature: beta5-audit-fixes, Property 5: Text helpers never panic on arbitrary Unicode
+        // **Validates: Requirements 5.2**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        const PREFIXES: [&str; 5] = ["bearer ", "Bearer ", "BEARER ", "Beare", ""];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let body = rng.any_string(12);
+            let header = if rng.coin() {
+                let prefix = rng.pick(&PREFIXES);
+                format!("{prefix}{body}")
+            } else {
+                body
+            };
+            let found = extract_bearer_token(Some(&header));
+            let first_seven: String = header.trim().chars().take(7).collect();
+            let has_prefix = first_seven.eq_ignore_ascii_case("bearer ");
+            if found.is_some() {
+                assert!(has_prefix, "token found in {header:?} without a bearer prefix");
+            }
+            if has_prefix {
+                assert!(found.is_some(), "bearer prefix in {header:?} was not recognised");
+            }
+        });
+    }
 }
