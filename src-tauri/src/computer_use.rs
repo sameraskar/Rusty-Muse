@@ -136,10 +136,12 @@ fn reap_within(child: &mut Child, limit: Duration) -> bool {
 
 /// Stops a child Rusty Muse holds a handle for, with its descendants. The
 /// held handle keeps the PID from being reused while the tree is signalled.
-fn stop_owned_child(mut child: Child) -> bool {
+/// The caller keeps the handle, so a child that survives (a setuid `pkexec`)
+/// stays tracked and is reaped by a later prune.
+fn stop_owned_child(child: &mut Child) -> bool {
     kill_pid_tree(child.id());
     let _ = child.kill();
-    reap_within(&mut child, KILL_WAIT)
+    reap_within(child, KILL_WAIT)
 }
 
 /// Tries to stop an elevated process Rusty Muse has no handle for, and
@@ -182,10 +184,11 @@ pub fn approval_still_valid(captured: u64, current: u64) -> bool {
     captured == current
 }
 
-/// Terminates ONLY processes (and their child process trees) started by AI
-/// tools through Rusty Muse that are still running. A PID is signalled only
-/// while Rusty Muse holds its handle or its start time still matches, so user
-/// processes are never touched.
+/// Stops the processes Rusty Muse started for the AI and the child processes
+/// it can still find. A tracked PID is signalled only while Rusty Muse holds
+/// its handle or its start time still matches; on Linux a descendant is
+/// signalled only while its parent PID and start time still match the scan.
+/// Elevated survivors stay tracked so the next press retries them.
 pub fn kill_ai_processes() -> KillReport {
     kill_ai_processes_with(|entry| !elevated_survives(entry.pid, entry.started))
 }
@@ -199,16 +202,27 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
     };
     prune(&mut entries);
     let mut report = KillReport::default();
+    let mut survivors = Vec::new();
     for mut entry in entries {
-        let stopped = match entry.child.take() {
+        let stopped = match entry.child.as_mut() {
             Some(child) => stop_owned_child(child),
             None if entry.elevated => stop_elevated(&entry),
             None => continue,
         };
         if stopped {
             report.killed += 1;
-        } else if entry.elevated {
+            continue;
+        }
+        if entry.elevated {
             report.elevated_survivors += 1;
+        }
+        // A survivor stays tracked, with its handle, so the next press retries
+        // and reports it, and a later prune reaps it once it exits.
+        survivors.push(entry);
+    }
+    if !survivors.is_empty() {
+        if let Ok(mut list) = SPAWNED.lock() {
+            list.append(&mut survivors);
         }
     }
     log::warn!(
@@ -233,8 +247,23 @@ fn kill_pid_tree(pid: u32) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Parent PID (field 4) and start time (field 22) from `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
-fn collect_descendants(root_pid: u32, out: &mut Vec<u32>) {
+fn parent_and_start(pid: u32) -> Option<(u32, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, after) = stat.rsplit_once(')')?;
+    // `after` starts at field 3 (state), so field 4 is index 1 and field 22
+    // is index 19.
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let ppid = fields.get(1)?.parse().ok()?;
+    let start = fields.get(19)?.parse().ok()?;
+    Some((ppid, start))
+}
+
+/// Collects `(pid, ppid, start_time)` for every descendant of `root_pid`,
+/// deepest first.
+#[cfg(target_os = "linux")]
+fn collect_descendants(root_pid: u32, out: &mut Vec<(u32, u32, u64)>) {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return;
     };
@@ -250,49 +279,55 @@ fn collect_descendants(root_pid: u32, out: &mut Vec<u32>) {
         if pid == root_pid {
             continue;
         }
-        let stat_path = entry.path().join("stat");
-        let Ok(stat) = std::fs::read_to_string(stat_path) else {
-            continue;
-        };
-        if let Some((_, after)) = stat.rsplit_once(')') {
-            let ppid = after
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u32>().ok());
-            if ppid == Some(root_pid) {
-                children.push(pid);
+        if let Some((ppid, start)) = parent_and_start(pid) {
+            if ppid == root_pid {
+                children.push((pid, ppid, start));
             }
         }
     }
     for child in children {
-        collect_descendants(child, out);
+        collect_descendants(child.0, out);
         out.push(child);
     }
 }
 
 /// Whether `pid` is still the descendant found by the scan: its parent PID
-/// and start time must both still match. Stub for N-08: always true, as
-/// beta.5 signals descendants by bare PID. Wired into the kill path in 4.2.
+/// and start time must both still match, so a PID reused since the scan is
+/// never signalled.
 #[cfg(target_os = "linux")]
-#[cfg_attr(not(test), allow(dead_code))]
 fn descendant_still_matches(pid: u32, ppid: u32, start: u64) -> bool {
-    let _ = (pid, ppid, start);
-    true
+    parent_and_start(pid) == Some((ppid, start))
 }
 
 #[cfg(target_os = "linux")]
 fn kill_pid_tree(pid: u32) -> bool {
-    let mut pids = Vec::new();
-    collect_descendants(pid, &mut pids);
-    pids.push(pid);
+    let mut descendants = Vec::new();
+    collect_descendants(pid, &mut descendants);
     let mut any_ok = false;
-    for target in pids {
+    // Descendants are signalled only while they still match the scan; the
+    // root is pinned by the caller (held handle or matching start time).
+    let targets = descendants
+        .into_iter()
+        .map(|(child, ppid, start)| (child, Some((ppid, start))))
+        .chain(std::iter::once((pid, None)));
+    for (target, scanned) in targets {
+        let still_ours = || match scanned {
+            Some((ppid, start)) => descendant_still_matches(target, ppid, start),
+            None => true,
+        };
+        if !still_ours() {
+            continue;
+        }
         let _ = Command::new("kill")
             .args(["-TERM", &target.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+        // SIGTERM may have ended it, so check again before the second signal.
+        if !still_ours() {
+            continue;
+        }
         let ok = Command::new("kill")
             .args(["-KILL", &target.to_string()])
             .stdin(Stdio::null())

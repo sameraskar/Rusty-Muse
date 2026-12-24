@@ -128,12 +128,13 @@ runs) asks for confirmation listing its exact effects:
 
 - Stops the MCP bridge and the tunnel.
 - Revokes Trusted chat tokens and sets file access and computer use to Off.
-- Terminates the processes Rusty Muse started for the AI, and their child
-  processes, that are still running.
+- Stops the processes Rusty Muse started for the AI and the child processes it
+  can still find. A process it started is signalled only while Rusty Muse
+  holds its handle or its recorded start time still matches. On Linux a child
+  process is signalled only while its parent PID and start time still match;
+  on Windows the tree is stopped with `taskkill /T` under the same check.
 - Processes it started with administrator or root rights may survive; the
-  notification afterwards says how many.
-- Never touches other processes: a process is signalled only while Rusty Muse
-  holds its handle or its recorded start time still matches.
+  notification afterwards says how many, and the next press tries them again.
 - Cancels any approval that is still open: an **Allow** given after the kill
   switch is refused and audited.
 - Starts a 30-minute cooldown before Trusted chat can be used again.

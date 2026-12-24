@@ -14,9 +14,8 @@ const APPROVAL_TIMEOUT_SECS: u64 = 120;
 const KILL_SWITCH_EFFECTS: &str = "Exact effects:\n\
     - Stops the MCP bridge and the tunnel\n\
     - Revokes Trusted chat tokens and sets file access and computer use to Off\n\
-    - Terminates the processes Rusty Muse started for the AI (and their child processes) that are still running\n\
-    - Processes it started with administrator or root rights may survive; the notification afterwards says how many\n\
-    - Never touches other processes\n\
+    - Stops the processes Rusty Muse started for the AI and the child processes it can still find\n\
+    - Processes it started with administrator or root rights may survive; the notification afterwards says how many, and the next press tries them again\n\
     - Cancels any approval that is still open\n\
     - Starts a 30-minute cooldown before Trusted chat can be used again\n\n\
     Tip: Press Ctrl+Alt+Shift+K a second time while this dialog is open for an emergency bypass stop.";
@@ -812,7 +811,9 @@ mod tests {
     #[test]
     fn kill_switch_text_states_its_limits() {
         assert!(KILL_SWITCH_EFFECTS.contains("administrator or root rights may survive"));
-        assert!(KILL_SWITCH_EFFECTS.contains("Never touches other processes"));
+        assert!(KILL_SWITCH_EFFECTS.contains("Stops the processes Rusty Muse started for"));
+        assert!(KILL_SWITCH_EFFECTS.contains("and the child processes it can still find"));
+        assert!(!KILL_SWITCH_EFFECTS.contains("Never touches other processes"));
         assert!(KILL_SWITCH_EFFECTS.contains("Cancels any approval that is still open"));
         assert!(KILL_SWITCH_EFFECTS.contains("Ctrl+Alt+Shift+K a second time"));
     }

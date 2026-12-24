@@ -173,12 +173,12 @@ is useful, but read it first and remove anything personal.
     Options**, or `Ctrl+Alt+Shift+K` (registered only while the MCP server is
     running). The confirmation lists the exact effects: it stops the MCP
     bridge and the tunnel; revokes Trusted chat tokens and sets file access
-    and computer use to Off; terminates the processes Rusty Muse started for
-    the AI, and their child processes, that are still running; processes it
-    started with administrator or root rights may survive, and the
-    notification afterwards says how many; it never touches other processes;
-    it cancels any approval that is still open; and it starts a 30-minute
-    cooldown before Trusted chat can be used again. Rusty Muse keeps the
+    and computer use to Off; it stops the processes Rusty Muse started for
+    the AI and the child processes it can still find; processes it started
+    with administrator or root rights may survive, the notification
+    afterwards says how many, and they stay tracked so the next press tries
+    them again; it cancels any approval that is still open; and it starts a
+    30-minute cooldown before Trusted chat can be used again. Rusty Muse keeps the
     handle of every process it starts for the AI and prunes exited ones, so a
     PID the OS has reused for another program is never signalled. A second
     press of `Ctrl+Alt+Shift+K` while the dialog is open bypasses confirmation
