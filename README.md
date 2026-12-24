@@ -112,7 +112,9 @@ refused.
 **Rusty Muse's own windows.** Mouse, keyboard and typing actions aimed at a
 window of Rusty Muse itself are refused and audited at every level, and every
 such action is refused while an approval dialog or the kill switch
-confirmation is open. `computer_screenshot` is refused while Rusty Options,
+confirmation is open or when the foreground window is unknown. The check
+repeats right before input is sent, after any approval closes.
+`computer_screenshot` is refused while Rusty Options,
 the update popup, the reconnect popup, an approval dialog or the kill switch
 confirmation is open. Rusty Options shows the bearer token and side-chat
 tokens masked: **Show** reveals one for 30 seconds or until the window loses

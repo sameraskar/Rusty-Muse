@@ -156,6 +156,9 @@ is useful, but read it first and remove anything personal.
     window of the Rusty Muse process are refused and audited at every level
     and elevated policy. While an approval dialog or the kill switch
     confirmation is open, every such action is refused, whoever sent it.
+    Input is also refused when the foreground window or its process is
+    unknown. The check repeats right before input is sent, under a lock that
+    keeps a new dialog from opening until the input finishes.
     `computer_screenshot` is refused, with an audit entry, while Rusty
     Options, the update popup, the reconnect popup, an approval dialog or the
     kill switch confirmation is open. Rusty Options and the reconnect popup

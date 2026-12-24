@@ -54,6 +54,14 @@ pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
 
 /// Held for the lifetime of a modal approval or kill switch dialog.
 pub fn dialog_guard() -> CountGuard {
+    // Wait for any input injection in progress, then count the dialog while
+    // still holding the input lock, so every later pre-injection check sees
+    // it. The lock is released before the dialog opens. No deadlock: the
+    // approval dialog in gate_input opens before inject_guarded takes the
+    // lock, never while it is held.
+    let _input = crate::computer_use::INPUT_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     CountGuard::new(&MODAL_DIALOGS)
 }
 

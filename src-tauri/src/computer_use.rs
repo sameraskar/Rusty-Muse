@@ -461,21 +461,49 @@ pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) ->
 }
 
 /// Check run right before input is injected, after any approval dialog closed.
-/// Beta.5 behaviour: only the own PID and an open modal are refused.
-// Task 2.2 wires this into the input tools and tightens it.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Input goes only to a known foreground window owned by another process, and
+/// never while a Rusty Muse approval or kill switch dialog is open.
 pub fn pre_inject_check(
     fg: Option<&ForegroundApp>,
     own_pid: u32,
     modal_open: bool,
 ) -> Result<(), &'static str> {
-    if fg.and_then(|app| app.pid) == Some(own_pid) {
+    let Some(pid) = fg.and_then(|app| app.pid) else {
+        return Err("input refused: the foreground window is unknown");
+    };
+    if pid == own_pid {
         return Err("input aimed at Rusty Muse itself is refused");
     }
     if modal_open {
         return Err("input refused while a Rusty Muse approval or kill switch dialog is open");
     }
     Ok(())
+}
+
+/// Held from the last foreground check until input injection finishes.
+/// `own_ui::dialog_guard` takes it before counting a new dialog, so no
+/// approval or kill switch dialog can open between the check and the input.
+pub(crate) static INPUT_LOCK: Mutex<()> = Mutex::new(());
+
+/// Re-reads the foreground window under `INPUT_LOCK`, runs
+/// `pre_inject_check` and only then calls `inject` with the lock still held.
+fn inject_guarded<T>(
+    action: &str,
+    inject: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fg = backend_foreground_app().ok();
+    let own_pid = std::process::id();
+    let check = pre_inject_check(fg.as_ref(), own_pid, crate::own_ui::modal_open());
+    if let Err(reason) = check {
+        let app_label = fg
+            .as_ref()
+            .map(|app| app.process_name.as_str())
+            .unwrap_or("unknown");
+        audit::record("computer_use", action, "denied", app_label, reason);
+        return Err(reason.to_string());
+    }
+    inject()
 }
 
 /// Pure gating decision for any computer-use action (mouse, keyboard, command).
@@ -813,7 +841,7 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            backend_mouse_move(x, y)?;
+            inject_guarded("computer_mouse_move", || backend_mouse_move(x, y))?;
             audit::record(
                 "computer_use",
                 "computer_mouse_move",
@@ -841,7 +869,8 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            backend_mouse_click(x, y, button, double)?;
+            let click = || backend_mouse_click(x, y, button, double);
+            inject_guarded("computer_mouse_click", click)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_click",
@@ -865,7 +894,7 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            backend_mouse_scroll(delta)?;
+            inject_guarded("computer_mouse_scroll", || backend_mouse_scroll(delta))?;
             audit::record(
                 "computer_use",
                 "computer_mouse_scroll",
@@ -891,7 +920,7 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            backend_type_text(text)?;
+            inject_guarded("computer_type_text", || backend_type_text(text))?;
             // Never write typed text contents to the audit log.
             audit::record(
                 "computer_use",
@@ -914,7 +943,7 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            backend_key_press(combo)?;
+            inject_guarded("computer_key_press", || backend_key_press(combo))?;
             audit::record(
                 "computer_use",
                 "computer_key_press",
