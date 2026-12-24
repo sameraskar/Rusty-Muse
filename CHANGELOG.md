@@ -4,6 +4,70 @@ All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
 
+## [1.2.0-beta.6] - 2026-12-24
+
+Beta update fixing every finding N-01 to N-16 of the re-audit of
+`1.2.0-beta.5` and correcting the beta.5 upgrade notes. Stable Windows
+`1.1.6` and `latest.json` remain untouched.
+
+- **Security fixes**:
+  - N-04: the own-window and open dialog check runs again right before every
+    mouse, keyboard and typing action is sent, including after an approval
+    dialog, and one lock is held from that check until the input returns.
+    Approval and kill switch dialogs take the same lock. Input is refused
+    when the foreground app cannot be identified, and refused and audited
+    when a Rusty Muse window is in front or a dialog is open.
+  - N-05: the elevation check also recognises `-Verb 'RunAs'`,
+    `-Verb "RunAs"`, `-Verb RunAs;`, `-Verb:'RunAs'` and `-Verb:RunAs` in any
+    case.
+  - N-06: an elevated Windows command is started with one command line,
+    quoted by the Windows argument rules, so the arguments that run are
+    exactly the arguments you approved.
+  - N-07: an elevated AI process that survives the kill switch stays
+    tracked, so the next press retries it and reports it again until it has
+    stopped. An exited Linux `pkexec` child is reaped and does not stay a
+    zombie.
+  - N-08: the kill switch signals a child process only after checking, right
+    before the signal, that its parent and start time still match. The
+    dialog wording now says it stops the processes Rusty Muse started and the
+    child processes it can still find.
+  - N-09: **Rusty Options** describes the kill switch with the same effects
+    as the confirmation dialog, and the token expiry label says a Trusted
+    chat ends on revoke, kill switch or leaving Trusted chat.
+  - N-10: side-chat tokens exist only at `trusted_chat`. Creating one at any
+    other level is refused with "Switch Computer use to Trusted chat before
+    creating a side-chat token.", and a config loaded at another level drops
+    every stored token.
+  - N-16: the screenshot size cap counts PNG overhead, so an encoded
+    screenshot never exceeds 8 MB.
+- **Reliability**:
+  - N-02, N-03: the **Tunnel reconnect needed** popup keeps the saved tunnel
+    setting in step with the running tunnel. The setting is off while the
+    popup is open, **Start tunnel now** turns it on, and closing the popup
+    leaves it on only if a tunnel is running. If Rusty Muse ends while the
+    popup is open, the next start does not start the tunnel.
+  - N-11: the `curl` or `wget` download of `cloudflared` ends with Rusty
+    Muse (job object on Windows, parent-death signal on Linux), and `.part`
+    file names include a per-launch random value, so an interrupted download
+    never collides with the next one.
+  - N-12: a tunnel child displaced by a newer worker is killed and reaped.
+  - N-13: a timed-out approval is audited as `approval timed out after
+    120 s` on every dialog path, and the message box fallback used when the
+    task dialog fails also denies after 120 seconds.
+- **Documentation**:
+  - N-01: the beta.5 release notes and test rows beta.5-A, beta.5-B and
+    beta.5-L5 describe what a beta.4 to beta.5 update really does: the
+    installed beta.4 updater runs, the tunnel is not stopped and no
+    reconnect popup appears. New rows beta.6-A to beta.6-G and beta.6-L1 to
+    beta.6-L3 test the new update path from beta.5.
+  - N-14: README and SECURITY say that input and `computer_run_command` are
+    refused while any Rusty Muse window, the muse.ai chat window included,
+    is in front, and that an open (even minimized) **Rusty Options** window
+    blocks screenshots.
+- **CI**:
+  - N-15: `dtolnay/rust-toolchain` and `Swatinem/rust-cache` are pinned to
+    full commit SHAs in every workflow.
+
 ## [1.2.0-beta.5] - 2026-12-23
 
 Beta update fixing every finding of the deep audit of `1.2.0-beta.4`, adding
