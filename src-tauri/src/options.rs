@@ -707,12 +707,9 @@ pub fn options_tunnel_action(
             windowing::change_config(&app, |config| config.tunnel_enabled = true);
         }
         "disable" => {
-            run_tunnel_disable_steps(
-                tunnel::stop,
-                || {
-                    windowing::change_config(&app, |config| config.tunnel_enabled = false);
-                },
-            );
+            run_tunnel_disable_steps(tunnel::stop, || {
+                windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            });
             audit::record(
                 "tunnel",
                 "disable",
@@ -730,12 +727,9 @@ pub fn options_tunnel_action(
             );
         }
         "remove" => {
-            run_tunnel_disable_steps(
-                tunnel::stop,
-                || {
-                    windowing::change_config(&app, |config| config.tunnel_enabled = false);
-                },
-            );
+            run_tunnel_disable_steps(tunnel::stop, || {
+                windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            });
             tunnel::remove_binary(&app)?;
         }
         _ => return Err(format!("unknown tunnel action: {action}")),
