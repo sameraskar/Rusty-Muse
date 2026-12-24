@@ -193,6 +193,14 @@ pub(crate) fn part_file_name(gen: u64) -> String {
     format!("{}.{}.{gen}.part", ARTIFACT.filename, launch_nonce())
 }
 
+/// Names in `names` that are `cloudflared-*.part` files left by another
+/// launch, that is, without the current launch's `nonce` (M-04).
+// Stub until task 3.2 wires it into startup and `download_and_verify`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn stale_part_files(_names: &[String], _nonce: &str) -> Vec<String> {
+    Vec::new()
+}
+
 /// True when a worker of the current generation owns the tunnel.
 pub(crate) fn current_worker_active() -> bool {
     let active = ACTIVE_GEN.load(Ordering::SeqCst);
@@ -1853,5 +1861,80 @@ mod tests {
         assert_eq!(slot.take_if_gen(1), None);
         assert_eq!(slot.take_if_gen(2), Some(20));
         assert_eq!(slot.take_any(), None);
+    }
+
+    #[test]
+    fn stale_part_files_selects_other_launches_part_files() {
+        // Feature: beta7-reaudit-fixes, Property 3: Only stale part files are selected
+        // **Validates: Requirements 4.1, 4.2**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        let nonce = "a1b2c3d4";
+        let fixed = [
+            "cloudflared-2026.12.2",
+            "cloudflared-2026.12.2.exe",
+            "readme.txt",
+            "other.part",
+            "cloudflared-x.part.bak",
+            "cloudflared-2026.12.2.1.part",
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let names = rng.vec_of(12, |rng| match rng.int_in(0, 3) {
+                0 => format!("cloudflared-2026.12.2.{nonce}.{}.part", rng.int_in(1, 99)),
+                1 => format!(
+                    "cloudflared-2026.12.2.{:08x}.{}.part",
+                    rng.int_in(0, u64::from(u32::MAX)),
+                    rng.int_in(1, 99)
+                ),
+                _ => rng.pick(&fixed).to_string(),
+            });
+            rng.note("names", &names);
+            let marker = format!(".{nonce}.");
+            let expected: Vec<String> = names
+                .iter()
+                .filter(|n| {
+                    n.starts_with("cloudflared-") && n.ends_with(".part") && !n.contains(&marker)
+                })
+                .cloned()
+                .collect();
+            assert_eq!(stale_part_files(&names, nonce), expected);
+        });
+    }
+
+    #[test]
+    fn stale_part_files_example_keeps_the_current_launchs_file() {
+        // **Validates: Requirements 4.1, 4.2**
+        let names = vec![
+            "cloudflared-2026.12.2".to_string(),
+            "cloudflared-x.deadbeef.1.part".to_string(),
+            "cloudflared-2026.12.2.a1b2c3d4.1.part".to_string(),
+        ];
+        assert_eq!(
+            stale_part_files(&names, "a1b2c3d4"),
+            vec!["cloudflared-x.deadbeef.1.part".to_string()]
+        );
+    }
+
+    #[test]
+    fn older_generation_never_displaces_a_newer_one() {
+        // Feature: beta7-reaudit-fixes, Property 4: An older generation never displaces a newer one
+        // **Validates: Requirements 5.1**
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let stored_gen = rng.int_in(1, 1000);
+            let offered_gen = rng.int_in(1, 1000);
+            let a = rng.int_in(0, 1000) as u32;
+            let b = a + 1;
+            rng.note("gens", &(stored_gen, offered_gen));
+            let slot = GenSlot::<u32>::new();
+            assert_eq!(slot.put(stored_gen, a), None);
+            let returned = slot.put(offered_gen, b);
+            if offered_gen < stored_gen {
+                assert_eq!(returned, Some(b), "older put was stored");
+                assert_eq!(slot.take_if_gen(stored_gen), Some(a));
+            } else {
+                assert_eq!(returned, Some(a), "newer or equal put did not displace");
+                assert_eq!(slot.take_if_gen(offered_gen), Some(b));
+            }
+        });
     }
 }
