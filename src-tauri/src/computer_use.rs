@@ -715,7 +715,9 @@ pub fn elevated_batch_refusal_with_env(
             }
             return None;
         }
-        let search_dirs = cwd.into_iter().chain(path_dirs.iter().map(PathBuf::as_path));
+        let search_dirs = cwd
+            .into_iter()
+            .chain(path_dirs.iter().map(PathBuf::as_path));
         for dir in search_dirs {
             for ext in &exts {
                 let candidate = dir.join(format!("{leaf}{ext}"));
