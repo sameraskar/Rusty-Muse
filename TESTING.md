@@ -114,6 +114,15 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.7
+
+These cover the beta.7 fixes a unit test cannot prove. Rows beta.7-A to
+beta.7-G are added with their fixes; only beta.7-H exists so far.
+
+| Check | How | Expected |
+| --- | --- | --- |
+| beta.7-H (approved click lands in the approved app) | Computer use at `ask_every_action`. Ask the AI for one click in Notepad, press **Allow** without touching anything else | The click lands in Notepad and the audit log has an `allowed` line. If it is refused with "the foreground app changed after the approval" or "input aimed at Rusty Muse itself", record the exact audit line |
+
 ## Owner machine tests for 1.2.0-beta.6
 
 These cover the beta.6 fixes a unit test cannot prove. Run them on

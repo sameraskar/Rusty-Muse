@@ -568,12 +568,15 @@ pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) ->
 /// never while a Rusty Muse approval or kill switch dialog is open.
 pub fn pre_inject_check(
     fg: Option<&ForegroundApp>,
-    _gated_pid: Option<u32>,
-    _denied: &[String],
+    gated_pid: Option<u32>,
+    denied: &[String],
     own_pid: u32,
     modal_open: bool,
 ) -> Result<(), &'static str> {
-    let Some(pid) = fg.and_then(|app| app.pid) else {
+    let Some(app) = fg else {
+        return Err("input refused: the foreground window is unknown");
+    };
+    let Some(pid) = app.pid else {
         return Err("input refused: the foreground window is unknown");
     };
     if pid == own_pid {
@@ -581,6 +584,12 @@ pub fn pre_inject_check(
     }
     if modal_open {
         return Err("input refused while a Rusty Muse approval or kill switch dialog is open");
+    }
+    if gated_pid != Some(pid) {
+        return Err("input refused: the foreground app changed after the approval");
+    }
+    if app_matches_list(&app.process_name, denied) {
+        return Err("input refused: the foreground app is on the denylist");
     }
     Ok(())
 }

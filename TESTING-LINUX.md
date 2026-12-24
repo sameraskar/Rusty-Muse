@@ -213,6 +213,15 @@ popup path.
 | beta.6-L2 (download child ends with the app): quit Rusty Muse, delete `~/.local/share/com.samer.musewrapper/tunnel`, start it and press **Enable tunnel**, and while the first `cloudflared` download runs, `kill -9` the Rusty Muse process. Run `pgrep -a curl; pgrep -a wget`, then start Rusty Muse and enable the tunnel again | No `curl` or `wget` is left after the `kill -9`. The next download completes and the tunnel reaches **Ready** | |
 | beta.6-L3 (kill switch twice with a `pkexec` process): ask the AI to run one elevated command that keeps running, confirm the polkit prompt, trigger the kill switch twice, then run `ps -eo pid,stat,comm \| grep pkexec` | If the elevated process survives, both notifications and both audit lines report it. After it has exited and the kill switch is pressed once more, no `pkexec` with state `Z` is left and nothing is reported | |
 
+### 15. Owner machine tests for 1.2.0-beta.7 on Linux
+
+The Linux counterparts of the beta.7 checks in `TESTING.md`. Only beta.7-L4
+exists so far.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.7-L4 (X11, approved click lands in the approved app): on an X11 session with computer use at `ask_every_action`, ask the AI for one click in gedit and press **Allow** without touching anything else | The click lands in gedit and the audit log has an `allowed` line. If it is refused with "the foreground app changed after the approval" or "input aimed at Rusty Muse itself", record the exact audit line | |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
