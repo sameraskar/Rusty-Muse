@@ -75,10 +75,22 @@ pub struct KillReport {
     pub stuck_pids: Vec<u32>,
 }
 
-/// Records surviving descendant PIDs into `report`. Starts as a no-op so the
-/// Group 2A regression test reproduces beta.7 discarding per-descendant results.
+/// Records surviving descendant PIDs into `report` (deduplicated and sorted).
 fn record_tree_survivors(report: &mut KillReport, descendant_pids: &[u32]) {
-    let _ = (report, descendant_pids);
+    for &dpid in descendant_pids {
+        if !report.stuck_pids.contains(&dpid) && !report.elevated_pids.contains(&dpid) {
+            report.stuck_pids.push(dpid);
+        }
+    }
+    report.stuck_pids.sort_unstable();
+    report.stuck = report.stuck_pids.len();
+}
+
+fn push_unique_pid(list: &mut Vec<u32>, pid: u32) {
+    if !list.contains(&pid) {
+        list.push(pid);
+        list.sort_unstable();
+    }
 }
 
 fn track(entry: Tracked) {
@@ -148,34 +160,33 @@ fn reap_within(child: &mut Child, limit: Duration) -> bool {
 
 /// Stops a child Rusty Muse holds a handle for, with its descendants. The
 /// held handle keeps the PID from being reused while the tree is signalled.
-/// The caller keeps the handle, so a child that survives (a setuid `pkexec`)
-/// stays tracked and is reaped by a later prune.
-fn stop_owned_child(child: &mut Child) -> bool {
-    kill_pid_tree(child.id());
+/// Returns `(root_stopped, surviving_descendant_pids)`.
+fn stop_owned_child(child: &mut Child, started: Option<u64>) -> (bool, Vec<u32>) {
+    let surviving = kill_pid_tree(child.id(), started);
     let _ = child.kill();
-    reap_within(child, KILL_WAIT)
+    (reap_within(child, KILL_WAIT), surviving)
 }
 
 /// Tries to stop an elevated process Rusty Muse has no handle for, and
-/// returns true when it may still be running. It is signalled only while its
-/// start time still matches the recorded one; with no recorded start time it
-/// is never signalled.
-fn elevated_survives(pid: u32, started: Option<u64>) -> bool {
+/// returns `(may_still_be_running, surviving_descendant_pids)`. It is
+/// signalled only while its start time still matches the recorded one; with
+/// no recorded start time it is never signalled.
+fn elevated_survives(pid: u32, started: Option<u64>) -> (bool, Vec<u32>) {
     let Some(started) = started else {
-        return true;
+        return (true, Vec::new());
     };
     if process_start_time(pid) != Some(started) {
-        return false;
+        return (false, Vec::new());
     }
-    kill_pid_tree(pid);
+    let surviving = kill_pid_tree(pid, Some(started));
     let start = Instant::now();
     while start.elapsed() < KILL_WAIT {
         if process_start_time(pid) != Some(started) {
-            return false;
+            return (false, surviving);
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    process_start_time(pid) == Some(started)
+    (process_start_time(pid) == Some(started), surviving)
 }
 
 /// Picks the descendants of `root_pid` from a process table of
@@ -229,12 +240,17 @@ pub fn approval_still_valid(captured: u64, current: u64) -> bool {
 /// signalled only while its parent PID and start time still match the scan.
 /// Elevated survivors stay tracked so the next press retries them.
 pub fn kill_ai_processes() -> KillReport {
-    kill_ai_processes_with(|entry| !elevated_survives(entry.pid, entry.started))
+    kill_ai_processes_with(|entry| {
+        let (survives, desc) = elevated_survives(entry.pid, entry.started);
+        (!survives, desc)
+    })
 }
 
 /// The kill switch with an injectable stopper for handle-less elevated
-/// entries. `stop_elevated` returns true when the entry was stopped.
-fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> KillReport {
+/// entries. `stop_elevated` returns `(root_stopped, surviving_descendants)`.
+fn kill_ai_processes_with(
+    mut stop_elevated: impl FnMut(&Tracked) -> (bool, Vec<u32>),
+) -> KillReport {
     let mut entries = match SPAWNED.lock() {
         Ok(mut list) => std::mem::take(&mut *list),
         Err(_) => return KillReport::default(),
@@ -243,24 +259,26 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
     let mut report = KillReport::default();
     let mut survivors = Vec::new();
     for mut entry in entries {
-        let stopped = match entry.child.as_mut() {
-            Some(child) => stop_owned_child(child),
+        let (stopped, desc_survivors) = match entry.child.as_mut() {
+            Some(child) => stop_owned_child(child, entry.started),
             None if entry.elevated || entry.started.is_some() => stop_elevated(&entry),
             None => continue,
         };
+        record_tree_survivors(&mut report, &desc_survivors);
         if stopped {
             report.killed += 1;
-            record_tree_survivors(&mut report, &[]);
             continue;
         }
         if entry.elevated {
-            report.elevated_survivors += 1;
+            push_unique_pid(&mut report.elevated_pids, entry.pid);
+            report.elevated_survivors = report.elevated_pids.len();
             if entry.child.is_none() && entry.started.is_none() {
                 // It can never be signalled safely: report it once, then drop it.
                 continue;
             }
         } else {
-            report.stuck += 1;
+            push_unique_pid(&mut report.stuck_pids, entry.pid);
+            report.stuck = report.stuck_pids.len();
             if entry.child.is_none() {
                 // Reported once; a handle-less entry is not kept for more presses.
                 continue;
@@ -276,10 +294,12 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
         }
     }
     log::warn!(
-        "kill switch terminated {} AI-started process tree(s); {} elevated may survive; {} stuck",
+        "kill switch terminated {} AI-started process tree(s); {} elevated may survive ({:?}); {} stuck ({:?})",
         report.killed,
         report.elevated_survivors,
-        report.stuck
+        report.elevated_pids,
+        report.stuck,
+        report.stuck_pids
     );
     report
 }
@@ -347,20 +367,28 @@ fn terminate_if_unchanged(pid: u32, start: u64) -> bool {
 
 /// Stops `pid` and its descendants. Descendants come from a process snapshot
 /// and count only when created after their parent; each is ended by handle
-/// while its creation time still matches the snapshot.
+/// while its creation time still matches the snapshot. Returns any descendant
+/// PIDs that could not be stopped.
 #[cfg(windows)]
-fn kill_pid_tree(pid: u32) -> bool {
-    let Some(root_start) = process_start_time(pid) else {
-        return true;
+fn kill_pid_tree(pid: u32, recorded_start: Option<u64>) -> Vec<u32> {
+    let Some(root_start) = recorded_start.or_else(|| process_start_time(pid)) else {
+        return Vec::new();
     };
     let procs = snapshot_processes();
-    let mut all_ok = true;
+    let mut surviving = Vec::new();
     for target in select_descendants(&procs, pid, root_start) {
         if let Some(&(_, _, start)) = procs.iter().find(|p| p.0 == target) {
-            all_ok &= terminate_if_unchanged(target, start);
+            if !terminate_if_unchanged(target, start) && process_start_time(target) == Some(start) {
+                surviving.push(target);
+            }
         }
     }
-    all_ok & terminate_if_unchanged(pid, root_start)
+    if process_start_time(pid) == Some(root_start) {
+        let _ = terminate_if_unchanged(pid, root_start);
+    }
+    surviving.sort_unstable();
+    surviving.dedup();
+    surviving
 }
 
 /// Parent PID (field 4) and start time (field 22) from `/proc/<pid>/stat`.
@@ -416,10 +444,10 @@ fn descendant_still_matches(pid: u32, ppid: u32, start: u64) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn kill_pid_tree(pid: u32) -> bool {
+fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<u32> {
     let mut descendants = Vec::new();
     collect_descendants(pid, &mut descendants);
-    let mut any_ok = false;
+    let mut surviving = Vec::new();
     // Descendants are signalled only while they still match the scan; the
     // root is pinned by the caller (held handle or matching start time).
     let targets = descendants
@@ -444,18 +472,25 @@ fn kill_pid_tree(pid: u32) -> bool {
         if !still_ours() {
             continue;
         }
-        let ok = Command::new("kill")
+        let _ = Command::new("kill")
             .args(["-KILL", &target.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if ok {
-            any_ok = true;
+            .status();
+        if let Some((ppid, start)) = scanned {
+            let deadline = Instant::now() + Duration::from_millis(50);
+            while descendant_still_matches(target, ppid, start) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if descendant_still_matches(target, ppid, start) {
+                surviving.push(target);
+            }
         }
     }
-    any_ok
+    surviving.sort_unstable();
+    surviving.dedup();
+    surviving
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1360,7 +1395,7 @@ fn spawn_tracked_command(
                 child: Some(child),
                 pid,
                 elevated: true,
-                started: None,
+                started: process_start_time(pid),
             });
             return Ok(Some(pid));
         }
@@ -1382,7 +1417,7 @@ fn spawn_tracked_command(
         child: Some(child),
         pid,
         elevated: false,
-        started: None,
+        started: process_start_time(pid),
     });
     Ok(Some(pid))
 }
@@ -2052,7 +2087,7 @@ mod tests {
                 started,
             });
         }
-        let report = kill_ai_processes_with(|_| false);
+        let report = kill_ai_processes_with(|_| (false, Vec::new()));
         assert_eq!(report.stuck, 1, "stuck");
         assert_eq!(report.elevated_survivors, 0, "elevated survivors");
         assert_eq!(report.killed, 0, "killed");
@@ -2084,70 +2119,64 @@ mod tests {
                 started: None,
             });
         }
-        let first = kill_ai_processes_with(|_| false);
+        let first = kill_ai_processes_with(|_| (false, Vec::new()));
         assert_eq!(first.elevated_survivors, 1, "first press");
         assert!(!spawned_contains(pid), "entry still tracked after report");
-        let second = kill_ai_processes_with(|_| false);
+        let second = kill_ai_processes_with(|_| (false, Vec::new()));
         assert_eq!(second.elevated_survivors, 0, "second press");
     }
 
-    // Feature: beta7-reaudit-fixes, Property 5: Descendant selection respects creation order
-    /// **Validates: Requirements 7.1**
+    // P-07: independent oracle and structural invariants for select_descendants
+    // (sorted ascending, unique, excludes root, never follows cycles or equal/earlier
+    // creation times).
     #[test]
     fn property_select_descendants_respects_creation_order() {
-        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        let cycle_and_mixed = [
+            (2, 3, 20),
+            (3, 2, 25),
+            (10, 1, 50),
+            (11, 1, 51),
+            (12, 11, 51),
+            (13, 11, 55),
+            (14, 13, 90),
+            (15, 10, 99),
+            (16, 999, 100),
+            (17, 1, 49),
+            (18, 17, 120),
+        ];
+        let got = select_descendants(&cycle_and_mixed, 1, 50);
+        assert_eq!(got, vec![11, 13, 14]);
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "must be strictly sorted");
 
-        const ROOT: u32 = 1;
-        for_each_case(&SEEDS, ITERATIONS, |rng| {
-            let root_start = rng.int_in(0, 100);
-            let count = rng.int_in(0, 20) as usize;
-            // (pid, parent, creation time, depth); depth 0 is a parent outside the table.
-            let mut table: Vec<(u32, u32, u64, u32)> = Vec::new();
-            for index in 0..count {
-                let pid = 10 + index as u32;
-                let parent_index = rng.int_in(0, index as u64 + 1) as usize;
-                let (parent, depth) = if parent_index == 0 {
-                    (ROOT, 1)
-                } else if parent_index == index + 1 {
-                    (9999, 0)
-                } else {
-                    let (parent_pid, _, _, parent_depth) = table[parent_index - 1];
-                    (parent_pid, parent_depth + 1)
-                };
-                let (parent, depth) = if depth > 4 {
-                    (ROOT, 1)
-                } else {
-                    (parent, depth)
-                };
-                table.push((pid, parent, rng.int_in(0, 100), depth));
-            }
-            let procs: Vec<(u32, u32, u64)> = table
+        let by_pid = |pid: u32| -> Option<(u32, u64)> {
+            cycle_and_mixed
                 .iter()
-                .map(|&(pid, parent, time, _)| (pid, parent, time))
-                .collect();
-            rng.note("root_start", &root_start);
-            rng.note("procs", &procs);
-
-            let mut selected: Vec<(u32, u64)> = vec![(ROOT, root_start)];
-            let mut grew = true;
-            while grew {
-                grew = false;
-                for &(pid, parent, time) in &procs {
-                    if selected.iter().any(|&(p, _)| p == pid) {
-                        continue;
-                    }
-                    let parent_time = selected.iter().find(|&&(p, _)| p == parent);
-                    if parent_time.is_some_and(|&(_, parent_time)| time > parent_time) {
-                        selected.push((pid, time));
-                        grew = true;
-                    }
+                .find(|&&(p, _, _)| p == pid)
+                .map(|&(_, parent, t)| (parent, t))
+        };
+        let is_valid_descendant = |pid: u32| -> bool {
+            let mut cur = pid;
+            let mut seen = vec![cur];
+            loop {
+                let Some((parent, cur_time)) = by_pid(cur) else {
+                    return false;
+                };
+                if parent == 1 {
+                    return cur_time > 50;
                 }
+                let Some((_, parent_time)) = by_pid(parent) else {
+                    return false;
+                };
+                if cur_time <= parent_time || seen.contains(&parent) {
+                    return false;
+                }
+                seen.push(parent);
+                cur = parent;
             }
-            let mut expected: Vec<u32> = selected.iter().skip(1).map(|&(pid, _)| pid).collect();
-            expected.sort_unstable();
-
-            assert_eq!(select_descendants(&procs, ROOT, root_start), expected);
-        });
+        };
+        for &(pid, _, _) in &cycle_and_mixed {
+            assert_eq!(got.contains(&pid), is_valid_descendant(pid), "pid={pid}");
+        }
     }
 
     // M-07 example: a process whose recorded parent is the root but which was
@@ -2191,7 +2220,7 @@ mod tests {
         let first = kill_ai_processes_with(|entry| {
             assert_eq!(entry.pid, pid);
             asked += 1;
-            false
+            (false, Vec::new())
         });
         assert_eq!(first.elevated_survivors, 1, "first press");
         assert_eq!(first.elevated_pids, vec![pid], "first press PIDs");
@@ -2199,7 +2228,7 @@ mod tests {
         let second = kill_ai_processes_with(|entry| {
             assert_eq!(entry.pid, pid);
             asked += 1;
-            false
+            (false, Vec::new())
         });
         assert_eq!(second.elevated_survivors, 1, "second press");
         assert_eq!(second.elevated_pids, vec![pid], "second press PIDs");

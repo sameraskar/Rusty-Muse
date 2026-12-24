@@ -226,29 +226,48 @@ pub fn request_kill_switch(app: &AppHandle, source: &str) {
     });
 }
 
-/// Toast text after the Kill Switch, reporting stopped trees and survivors.
+fn format_pids(pids: &[u32]) -> String {
+    match pids.len() {
+        0 => String::new(),
+        1 => format!(" (PID {})", pids[0]),
+        _ => {
+            let joined = pids
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(" (PIDs {joined})")
+        }
+    }
+}
+
+/// Toast text after the Kill Switch, counting and naming any surviving PIDs.
 pub fn kill_switch_toast(report: &computer_use::KillReport) -> String {
     let mut text = String::from("MCP bridge, tunnel and Trusted chat stopped. ");
     text.push_str(&format!("{} AI process tree(s) stopped. ", report.killed));
     if report.elevated_survivors > 0 {
+        let pids = format_pids(&report.elevated_pids);
         text.push_str(&format!(
-            "{} elevated process(es) ",
+            "{} elevated process(es){pids} ",
             report.elevated_survivors
         ));
         text.push_str("may still be running; close them yourself. ");
     }
     if report.stuck > 0 {
-        text.push_str(&format!("{} process(es) did not stop; ", report.stuck));
+        let pids = format_pids(&report.stuck_pids);
+        text.push_str(&format!("{} process(es){pids} did not stop; ", report.stuck));
         text.push_str("close them yourself. ");
     }
     text.push_str("30-minute cooldown active.");
     text
 }
 
-/// Audit and log summary after the Kill Switch.
+/// Audit and log summary after the Kill Switch, including surviving PIDs.
 pub fn kill_switch_audit_detail(report: &computer_use::KillReport) -> String {
+    let elev_pids = format_pids(&report.elevated_pids);
+    let stuck_pids = format_pids(&report.stuck_pids);
     format!(
-        "stopped bridge+tunnel+trusted, killed {} AI process tree(s), {} elevated may survive, {} did not stop, 30m cooldown",
+        "stopped bridge+tunnel+trusted, killed {} AI process tree(s), {} elevated may survive{elev_pids}, {} did not stop{stuck_pids}, 30m cooldown",
         report.killed, report.elevated_survivors, report.stuck
     )
 }
