@@ -135,9 +135,8 @@ pub fn finish_tunnel_enabled(started: bool, worker_active: bool) -> bool {
 
 /// The `tunnel_enabled` value the popup close writes, decided inside the one
 /// config change from the worker state read there, not from the stored setting.
-pub fn reconnect_close_enabled(current_setting: bool, worker_active: bool) -> bool {
-    let _ = worker_active;
-    current_setting
+pub fn reconnect_close_enabled(_current_setting: bool, worker_active: bool) -> bool {
+    worker_active
 }
 
 /// Reads the reconnect marker and, when one is saved, holds the tunnel and

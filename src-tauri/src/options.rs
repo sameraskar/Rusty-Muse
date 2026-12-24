@@ -672,11 +672,10 @@ pub fn options_tunnel_action(
     ensure_options_window(window.label())?;
     match action.as_str() {
         "enable" => {
+            // Start first: a refused enable leaves the saved setting as it was.
+            // `tunnel::enable` does not read `tunnel_enabled`, so the order is safe.
+            tunnel::enable(&app)?;
             windowing::change_config(&app, |config| config.tunnel_enabled = true);
-            if let Err(err) = tunnel::enable(&app) {
-                windowing::change_config(&app, |config| config.tunnel_enabled = false);
-                return Err(err);
-            }
         }
         "disable" => {
             windowing::change_config(&app, |config| config.tunnel_enabled = false);

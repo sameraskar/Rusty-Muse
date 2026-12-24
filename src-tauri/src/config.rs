@@ -406,7 +406,9 @@ impl Config {
         // Tokens exist only in Trusted chat. An upgraded config whose level was
         // lowered by hand, or by an older build, loses them here.
         if self.computer_use.level != ComputerUseLevel::TrustedChat {
+            let dropped = self.computer_use.trusted_chats.len();
             self.computer_use.trusted_chats.clear();
+            return dropped;
         }
         0
     }
@@ -430,7 +432,12 @@ pub fn load(path: &Path) -> Config {
         Err(_) => Config::default(),
     };
     config.migrate_retired_switch();
-    let _ = config.sanitize();
+    let dropped = config.sanitize();
+    if dropped > 0 {
+        log::warn!(
+            "config: dropped {dropped} trusted chat token(s), the level is not Trusted chat"
+        );
+    }
     config
 }
 

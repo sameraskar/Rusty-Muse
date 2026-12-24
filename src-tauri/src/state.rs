@@ -167,7 +167,16 @@ impl AppCore {
     ) -> (T, std::io::Result<()>) {
         let mut config = self.config.lock().expect("config lock");
         let result = change(&mut config);
-        let _ = config.sanitize();
+        let dropped = config.sanitize();
+        if dropped > 0 {
+            crate::audit::record(
+                "computer_use",
+                "drop_trusted_chats",
+                "allowed",
+                &format!("{dropped} token(s)"),
+                "level is not Trusted chat",
+            );
+        }
         let saved = crate::config::save(&self.paths.config_file, &config);
         (result, saved)
     }
