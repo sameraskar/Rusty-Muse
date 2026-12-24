@@ -696,6 +696,20 @@ pub fn options_tunnel_action(
     Ok(snapshot(&app))
 }
 
+/// Decides whether Rusty Options may create a Trusted chat capability token now.
+pub fn trusted_chat_creation_allowed(
+    cfg: &config::ComputerUseConfig,
+    now: u64,
+) -> Result<(), String> {
+    if computer_use::is_trust_cooldown_active(cfg, now) {
+        return Err(
+            "Kill switch 30-minute trust cooldown is active; wait before creating a Trusted chat."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn options_create_trusted_chat(
     window: WebviewWindow,
@@ -710,12 +724,7 @@ pub fn options_create_trusted_chat(
     }
     let now = config::now_epoch_secs();
     let cfg = app.state::<AppCore>().config_snapshot();
-    if computer_use::is_trust_cooldown_active(&cfg.computer_use, now) {
-        return Err(
-            "Kill switch 30-minute trust cooldown is active; wait before creating a Trusted chat."
-                .to_string(),
-        );
-    }
+    trusted_chat_creation_allowed(&cfg.computer_use, now)?;
     let id = mcp_server::random_hex(8)?;
     let token = mcp_server::random_hex(32)?;
     let expires_at_epoch = expiry.duration_secs().map(|secs| now.saturating_add(secs));
@@ -829,5 +838,48 @@ mod tests {
         assert!(
             partial.contains("3 elevated process(es) may still be running; close them yourself")
         );
+    }
+
+    // N-09: the Options page must carry the same kill switch and expiry promises
+    // as the dialog, not the beta.4 wording.
+    /// **Validates: Requirements 7.1, 7.2**
+    #[test]
+    fn options_page_kill_switch_and_expiry_text_match_the_effects() {
+        let html = include_str!("../../ui/options.html");
+        assert!(!html.contains("untouched"));
+        assert!(html.contains("child processes it can still find"));
+        let start = html
+            .find("id=\"computer-trusted-expiry\"")
+            .expect("expiry select");
+        let select = &html[start..];
+        let end = select.find("</select>").expect("select end");
+        let forever = select[..end]
+            .lines()
+            .find(|line| line.contains("value=\"forever\""))
+            .expect("forever option");
+        assert!(forever.contains("leaving Trusted chat"), "{forever}");
+    }
+
+    // N-10: a capability token can only be created at the Trusted chat level.
+    /// **Validates: Requirements 7.4**
+    #[test]
+    fn trusted_chat_tokens_are_created_only_at_trusted_chat() {
+        let ask = config::ComputerUseConfig {
+            level: ComputerUseLevel::AskEveryAction,
+            ..config::ComputerUseConfig::default()
+        };
+        let refused = trusted_chat_creation_allowed(&ask, 1000).unwrap_err();
+        assert!(refused.contains("Trusted chat"), "{refused}");
+        let trusted = config::ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            ..config::ComputerUseConfig::default()
+        };
+        assert_eq!(trusted_chat_creation_allowed(&trusted, 1000), Ok(()));
+        let cool = config::ComputerUseConfig {
+            trust_cooldown_until: Some(2000),
+            ..trusted
+        };
+        let blocked = trusted_chat_creation_allowed(&cool, 1000).unwrap_err();
+        assert!(blocked.contains("cooldown"), "{blocked}");
     }
 }

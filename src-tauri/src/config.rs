@@ -925,4 +925,47 @@ mod tests {
             }
         });
     }
+
+    // Feature: beta6-reaudit-fixes, Property 5: Tokens exist only in Trusted chat after load
+    /// **Validates: Requirements 7.3**
+    #[test]
+    fn tokens_exist_only_in_trusted_chat_after_load() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const LEVELS: [ComputerUseLevel; 5] = [
+            ComputerUseLevel::Off,
+            ComputerUseLevel::ObserveOnly,
+            ComputerUseLevel::AskEveryAction,
+            ComputerUseLevel::TrustedAllowlist,
+            ComputerUseLevel::TrustedChat,
+        ];
+        const EXPIRIES: [TrustedExpiry; 3] = [
+            TrustedExpiry::Minutes30,
+            TrustedExpiry::Hours2,
+            TrustedExpiry::Forever,
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let level = rng.pick(&LEVELS);
+            let mut config = Config::default();
+            config.computer_use.level = level;
+            config.computer_use.trusted_chats = rng.vec_of(5, |rng| {
+                let expiry = rng.pick(&EXPIRIES);
+                TrustedChatSession {
+                    id: format!("id-{}", rng.ascii_string(8)),
+                    label: rng.ascii_string(16),
+                    token: format!("tok-{}", rng.ascii_string(32)),
+                    expiry,
+                    created_at_epoch: 100,
+                    expires_at_epoch: expiry.duration_secs().map(|secs| 100 + secs),
+                }
+            });
+            let count = config.computer_use.trusted_chats.len();
+            config.sanitize();
+            if level == ComputerUseLevel::TrustedChat {
+                assert_eq!(config.computer_use.trusted_chats.len(), count);
+            } else {
+                assert!(config.computer_use.trusted_chats.is_empty());
+            }
+        });
+    }
 }
