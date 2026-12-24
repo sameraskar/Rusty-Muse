@@ -1278,14 +1278,22 @@ pub fn screenshot_scale(width: u32, height: u32, max_bytes: usize) -> u32 {
     let longest = width.max(height).max(1);
     let mut factor = 1;
     while factor < longest {
-        let w = width.div_ceil(factor) as usize;
-        let h = height.div_ceil(factor) as usize;
-        if w * h * 4 + h <= max_bytes {
+        let w = width.div_ceil(factor);
+        let h = height.div_ceil(factor);
+        if png_size_bound(w, h) <= max_bytes {
             break;
         }
         factor += 1;
     }
     factor
+}
+
+/// Upper bound on the size of the PNG `encode_rgba_png` writes for a
+/// `width` x `height` image.
+// Stub: the beta.5 raw estimate, without the PNG and zlib overhead. Task 8.3
+// adds the per-block and fixed overhead.
+pub fn png_size_bound(width: u32, height: u32) -> usize {
+    width as usize * height as usize * 4 + height as usize
 }
 
 /// Nearest-neighbour downscale of a tightly packed RGBA buffer by `factor`,
@@ -2106,6 +2114,65 @@ mod tests {
             if screenshot_payload(width, height) <= SCREENSHOT_MAX_BYTES {
                 assert_eq!(factor, 1, "{width}x{height} already fits");
             }
+        });
+    }
+
+    /// Encodes the image `screenshot_scale` picks for `width` x `height` under
+    /// `cap` and returns the scaled size, the factor and the PNG length.
+    fn encoded_screenshot_len(width: u32, height: u32, cap: usize) -> (u32, u32, u32, usize) {
+        let factor = screenshot_scale(width, height, cap);
+        let w = width.div_ceil(factor);
+        let h = height.div_ceil(factor);
+        let pixels = vec![0u8; w as usize * h as usize * 4];
+        let png = encode_rgba_png(w, h, &pixels).expect("encode screenshot");
+        (w, h, factor, png.len())
+    }
+
+    // N-16: the tallest one-pixel-wide image whose raw estimate fits 70000 bytes
+    // spans two stored blocks, and the PNG overhead pushes it over the cap.
+    /// **Validates: Requirements 10.3**
+    #[test]
+    fn a_screenshot_at_the_raw_estimate_boundary_still_fits_the_cap() {
+        let cap = 70_000;
+        let height = (cap / 5) as u32;
+        assert_eq!(screenshot_payload(1, height), cap);
+        let (w, h, factor, len) = encoded_screenshot_len(1, height, cap);
+        assert!(
+            len <= cap,
+            "1x{height} scaled 1/{factor} to {w}x{h} encodes to {len} > {cap}"
+        );
+    }
+
+    // Feature: beta6-reaudit-fixes, Property 6: The encoded screenshot fits the cap
+    /// **Validates: Requirements 10.3**
+    #[test]
+    fn property_the_encoded_screenshot_fits_the_cap() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let width = rng.int_in(1, 4096) as u32;
+            let height = rng.int_in(1, 4096) as u32;
+            let mut cap = rng.int_in(1024, 64 * 1024) as usize;
+            if rng.coin() {
+                // Put the cap just above the raw estimate of the size the
+                // first cap picks, where the PNG overhead decides the result.
+                let factor = screenshot_scale(width, height, cap);
+                let w = width.div_ceil(factor);
+                let h = height.div_ceil(factor);
+                cap = screenshot_payload(w, h) + rng.int_in(0, 63) as usize;
+                rng.note("boundary cap", &cap);
+            }
+            let factor = screenshot_scale(width, height, cap);
+            let w = width.div_ceil(factor);
+            let h = height.div_ceil(factor);
+            if factor == width.max(height) && png_size_bound(w, h) > cap {
+                // Even a 1x1 image does not fit this cap.
+                return;
+            }
+            let (w, h, factor, len) = encoded_screenshot_len(width, height, cap);
+            assert!(
+                len <= cap,
+                "{width}x{height} scaled 1/{factor} to {w}x{h} encodes to {len} > {cap}"
+            );
         });
     }
 

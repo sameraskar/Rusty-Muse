@@ -35,6 +35,26 @@ pub enum DownloadAnswer {
     Close,
 }
 
+/// How an approval dialog ended.
+// Wired into `ask_bridge_approval` by task 8.3; only the tests use it until then.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalOutcome {
+    Approved,
+    Denied,
+    TimedOut,
+}
+
+/// The audit reason recorded for an approval outcome.
+// Stub: beta.5 audits a timeout as a denial. Task 8.3 gives it its own reason.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn approval_audit_reason(outcome: ApprovalOutcome) -> &'static str {
+    match outcome {
+        ApprovalOutcome::Approved => "approved",
+        ApprovalOutcome::Denied | ApprovalOutcome::TimedOut => "user denied approval dialog",
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -804,7 +824,21 @@ pub use linux_impl::{
 
 #[cfg(test)]
 mod tests {
-    use super::KILL_SWITCH_EFFECTS;
+    use super::{approval_audit_reason, ApprovalOutcome, KILL_SWITCH_EFFECTS};
+
+    // N-13: a timed out approval is audited as a timeout, not as a denial.
+    /// **Validates: Requirements 9.1, 9.3**
+    #[test]
+    fn a_timed_out_approval_has_its_own_audit_reason() {
+        assert_eq!(
+            approval_audit_reason(ApprovalOutcome::TimedOut),
+            "approval timed out after 120 s"
+        );
+        assert_eq!(
+            approval_audit_reason(ApprovalOutcome::Denied),
+            "user denied approval dialog"
+        );
+    }
 
     // A-05: the confirmation must not promise that elevated processes stop.
     /// **Validates: Requirements 7.6**
