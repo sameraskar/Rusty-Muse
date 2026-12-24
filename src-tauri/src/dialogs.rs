@@ -838,6 +838,7 @@ mod tests {
             approval_audit_reason(ApprovalOutcome::Denied),
             "user denied approval dialog"
         );
+        assert_eq!(approval_audit_reason(ApprovalOutcome::Approved), "approved");
     }
 
     // A-05: the confirmation must not promise that elevated processes stop.
