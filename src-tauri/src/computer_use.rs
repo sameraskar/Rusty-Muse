@@ -656,6 +656,7 @@ pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
 /// Why an elevated launch of `command` with `args` must be refused, if it
 /// must. Delegates to `elevated_batch_refusal_with_env` assuming Windows with
 /// no search paths (fail-closed for extensionless names).
+#[cfg(test)]
 pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static str> {
     elevated_batch_refusal_with_env(command, args, true, None, &[], &[])
 }
