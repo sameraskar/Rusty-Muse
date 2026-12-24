@@ -1168,7 +1168,13 @@ pub fn call_tool_with_live_denied(
                 false,
             )?;
             let mv = || backend_mouse_move(x, y);
-            inject_guarded("computer_mouse_move", fg.pid, &cfg.denied_apps, live_denied, mv)?;
+            inject_guarded(
+                "computer_mouse_move",
+                fg.pid,
+                &cfg.denied_apps,
+                live_denied,
+                mv,
+            )?;
             audit::record(
                 "computer_use",
                 "computer_mouse_move",
@@ -1197,7 +1203,13 @@ pub fn call_tool_with_live_denied(
                 false,
             )?;
             let click = || backend_mouse_click(x, y, button, double);
-            inject_guarded("computer_mouse_click", fg.pid, &cfg.denied_apps, live_denied, click)?;
+            inject_guarded(
+                "computer_mouse_click",
+                fg.pid,
+                &cfg.denied_apps,
+                live_denied,
+                click,
+            )?;
             audit::record(
                 "computer_use",
                 "computer_mouse_click",
@@ -1255,7 +1267,13 @@ pub fn call_tool_with_live_denied(
                 false,
             )?;
             let typed = || backend_type_text(text);
-            inject_guarded("computer_type_text", fg.pid, &cfg.denied_apps, live_denied, typed)?;
+            inject_guarded(
+                "computer_type_text",
+                fg.pid,
+                &cfg.denied_apps,
+                live_denied,
+                typed,
+            )?;
             // Never write typed text contents to the audit log.
             audit::record(
                 "computer_use",
@@ -1279,7 +1297,13 @@ pub fn call_tool_with_live_denied(
                 false,
             )?;
             let press = || backend_key_press(combo);
-            inject_guarded("computer_key_press", fg.pid, &cfg.denied_apps, live_denied, press)?;
+            inject_guarded(
+                "computer_key_press",
+                fg.pid,
+                &cfg.denied_apps,
+                live_denied,
+                press,
+            )?;
             audit::record(
                 "computer_use",
                 "computer_key_press",
