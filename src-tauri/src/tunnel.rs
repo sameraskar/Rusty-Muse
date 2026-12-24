@@ -813,6 +813,35 @@ fn binary_is_installed_verified(bin: &Path) -> bool {
     sha256_file(bin).is_ok_and(|hex| hex == ARTIFACT.sha256)
 }
 
+#[derive(Debug)]
+enum DownloadPoll {
+    Done(std::process::ExitStatus),
+    StillRunning,
+    Displaced,
+}
+
+/// Polls this generation's download child. Currently keeps beta.7's behavior
+/// of leaving `part` on disk on `Displaced` or wait error (P-08).
+fn poll_download_slot(
+    slot: &GenSlot<Child>,
+    gen: u64,
+    part: &Path,
+) -> Result<DownloadPoll, String> {
+    let _ = part;
+    match slot.with_gen(gen, |c| c.try_wait()) {
+        Some(Ok(Some(status))) => {
+            let _ = slot.take_if_gen(gen);
+            Ok(DownloadPoll::Done(status))
+        }
+        Some(Ok(None)) => Ok(DownloadPoll::StillRunning),
+        Some(Err(e)) => {
+            kill_child(slot.take_if_gen(gen));
+            Err(format!("download wait error: {e}"))
+        }
+        None => Ok(DownloadPoll::Displaced),
+    }
+}
+
 fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create tunnel folder: {e}"))?;
     remove_stale_parts(dir);
@@ -851,17 +880,10 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
         }
         // Only this generation's child is polled; an empty slot or one
         // holding another generation means `stop` took ours.
-        let finished = match DL_CHILD.with_gen(gen, |c| c.try_wait()) {
-            Some(Ok(Some(status))) => {
-                let _ = DL_CHILD.take_if_gen(gen);
-                Some(status)
-            }
-            Some(Ok(None)) => None,
-            Some(Err(e)) => {
-                kill_child(DL_CHILD.take_if_gen(gen));
-                return Err(format!("download wait error: {e}"));
-            }
-            None => return Ok(()),
+        let finished = match poll_download_slot(&DL_CHILD, gen, &part)? {
+            DownloadPoll::Done(status) => Some(status),
+            DownloadPoll::StillRunning => None,
+            DownloadPoll::Displaced => return Ok(()),
         };
         if let Some(status) = finished {
             if !status.success() {
@@ -1944,6 +1966,55 @@ mod tests {
             stale_part_files(&names, "a1b2c3d4"),
             vec!["cloudflared-x.deadbeef.1.part".to_string()]
         );
+    }
+
+    // P-08 regression: a displaced download worker must delete its .part file.
+    #[test]
+    fn displaced_download_removes_its_part_file() {
+        let dir = std::env::temp_dir().join(format!("muse-p08-displaced-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let part = dir.join(part_file_name(1));
+        fs::write(&part, b"partial").expect("write part file");
+        let slot = GenSlot::<Child>::new();
+        let res = poll_download_slot(&slot, 1, &part);
+        let exists_after = part.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(matches!(res, Ok(DownloadPoll::Displaced)), "res={res:?}");
+        assert!(!exists_after, "displaced worker left its .part file behind");
+    }
+
+    // P-07: real filesystem test for remove_stale_parts.
+    #[test]
+    fn remove_stale_parts_deletes_only_other_launch_part_files_on_disk() {
+        let dir = std::env::temp_dir().join(format!("muse-p07-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let stale_nonce = if launch_nonce() == "deadbeef" {
+            "cafebabe"
+        } else {
+            "deadbeef"
+        };
+        let keep_bin = dir.join("cloudflared-2026.12.2.exe");
+        let keep_cur = dir.join(part_file_name(1));
+        let keep_other = dir.join("unrelated.part");
+        let drop_old = dir.join(format!("cloudflared-2026.12.2.{stale_nonce}.1.part"));
+        let drop_legacy = dir.join("cloudflared-2026.12.2.1.part");
+        for path in [&keep_bin, &keep_cur, &keep_other, &drop_old, &drop_legacy] {
+            fs::write(path, b"x").expect("seed file");
+        }
+        remove_stale_parts(&dir);
+        let kept_bin = keep_bin.exists();
+        let kept_cur = keep_cur.exists();
+        let kept_other = keep_other.exists();
+        let dropped_old = !drop_old.exists();
+        let dropped_legacy = !drop_legacy.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(kept_bin, "installed binary must stay");
+        assert!(kept_cur, "current launch part file must stay");
+        assert!(kept_other, "unrelated .part file must stay");
+        assert!(dropped_old, "older launch part file must be deleted");
+        assert!(dropped_legacy, "legacy no-nonce part file must be deleted");
     }
 
     #[test]
