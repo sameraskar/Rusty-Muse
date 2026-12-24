@@ -139,10 +139,18 @@ impl<T> GenSlot<T> {
     }
 
     /// Stores `value` for generation `gen`, replacing whatever was there.
-    /// Returns the displaced value so the caller can kill it (N-12).
+    /// Returns the displaced value so the caller can kill it (N-12). If the
+    /// slot holds a newer generation, nothing is stored and the offered
+    /// value is returned, so the older worker's own child is killed by the
+    /// caller and never displaces the newer one (M-05).
     pub(crate) fn put(&self, gen: u64, value: T) -> Option<T> {
         match self.inner.lock() {
-            Ok(mut guard) => guard.replace((gen, value)).map(|(_, old)| old),
+            Ok(mut guard) => {
+                if guard.as_ref().is_some_and(|(stored, _)| gen < *stored) {
+                    return Some(value);
+                }
+                guard.replace((gen, value)).map(|(_, old)| old)
+            }
             Err(_) => Some(value),
         }
     }
@@ -195,10 +203,32 @@ pub(crate) fn part_file_name(gen: u64) -> String {
 
 /// Names in `names` that are `cloudflared-*.part` files left by another
 /// launch, that is, without the current launch's `nonce` (M-04).
-// Stub until task 3.2 wires it into startup and `download_and_verify`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn stale_part_files(_names: &[String], _nonce: &str) -> Vec<String> {
-    Vec::new()
+pub(crate) fn stale_part_files(names: &[String], nonce: &str) -> Vec<String> {
+    let marker = format!(".{nonce}.");
+    names
+        .iter()
+        .filter(|n| n.starts_with("cloudflared-") && n.ends_with(".part") && !n.contains(&marker))
+        .cloned()
+        .collect()
+}
+
+/// Deletes `.part` files of earlier launches in `dir` (M-04). Files of this
+/// launch are kept. Errors are ignored.
+pub(crate) fn remove_stale_parts(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let stale = stale_part_files(&names, launch_nonce());
+    for name in &stale {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    if !stale.is_empty() {
+        log::info!("removed {} stale part files", stale.len());
+    }
 }
 
 /// True when a worker of the current generation owns the tunnel.
@@ -261,6 +291,7 @@ pub fn select_stale(procs: &[(u32, PathBuf)], dir: &Path) -> Vec<u32> {
 /// touched; any other `cloudflared` on the machine is left alone. Never
 /// fails startup: every problem is logged and skipped.
 pub fn cleanup_stale(dir: &Path) {
+    remove_stale_parts(dir);
     let Ok(dir) = fs::canonicalize(dir) else {
         return;
     };
@@ -784,6 +815,7 @@ fn binary_is_installed_verified(bin: &Path) -> bool {
 
 fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create tunnel folder: {e}"))?;
+    remove_stale_parts(dir);
     let part = dir.join(part_file_name(gen));
     let _ = fs::remove_file(&part);
 

@@ -136,7 +136,9 @@ is useful, but read it first and remove anything personal.
     an earlier run,
     and never touches another `cloudflared`. Each tunnel start has its own
     generation, and an old worker that is still finishing can only stop or
-    delete the child process and `.part` download it created itself. The
+    delete the child process and `.part` download it created itself, and an
+    older generation never displaces a newer one's child. Stale `.part` files
+    of earlier launches are deleted at startup and before each download. The
     Connector URL and the bearer token change on every tunnel or app restart.
   - Computer use supports `off`, `observe_only`, `ask_every_action`,
     `trusted_allowlist` and `trusted_chat` (with `30m`, `2h` or `forever`
