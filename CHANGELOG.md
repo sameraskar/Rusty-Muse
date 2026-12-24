@@ -3,9 +3,29 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.7] - 2026-12-24
+Beta update fixing every finding M-01 to M-11 of the re-audit of
+`1.2.0-beta.6`. Stable Windows `1.1.6` and `latest.json` remain untouched.
+- M-01: input is refused when the foreground app is not the app you approved
+  or is on the denylist, checked again right before the input is sent.
+- M-02: every message box fallback uses a unique caption.
+- M-03: an elevated `.bat` or `.cmd` target is refused when an argument
+  contains a cmd metacharacter, and the earlier "exactly the arguments you
+  approved" wording is qualified to the Windows argument rules.
+- M-04: stale `.part` files left in the `tunnel/` folder by an interrupted
+  download are deleted.
+- M-05: an older tunnel worker generation never displaces the child process
+  of a newer one.
+- M-06: the reconnect popup close decision is made in one change, and
+  **Enable tunnel** starts the tunnel before the setting is saved.
 - M-07: on Windows the kill switch finds child processes with a process
   snapshot, keeps only those created after their parent, and ends each by
   handle while its creation time still matches, instead of `taskkill /T`.
+- M-08: new rows beta.7-A to beta.7-H in `TESTING.md` and beta.7-L1 to
+  beta.7-L4 in `TESTING-LINUX.md`.
+- M-09: all GitHub Actions are pinned to commit SHAs.
+- M-10: dropping stored side-chat tokens at load writes an audit line
+  `drop_trusted_chats`.
 - M-11: the kill switch notification also counts processes that did not stop,
   and an elevated process with no recorded start time is reported once and
   then dropped.

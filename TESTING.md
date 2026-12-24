@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.6` (`Rusty-Muse-1.2.0-beta.6-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.7` (`Rusty-Muse-1.2.0-beta.7-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -116,15 +116,20 @@ the audit items they close.
 
 ## Owner machine tests for 1.2.0-beta.7
 
-These cover the beta.7 fixes a unit test cannot prove. Rows beta.7-A to
-beta.7-G are added with their fixes; only beta.7-H exists so far. Rows A to
-G will cover the new behaviours: Windows kill switch descendants found by
-snapshot and ended by handle, elevated `.bat` or `.cmd` arguments with cmd
-metacharacters refused, and the other beta.7 fixes. Their results are
-recorded only after the owner runs them.
+These cover the beta.7 fixes a unit test cannot prove. Run them on
+`Rusty-Muse-1.2.0-beta.7-Windows-x64-setup.exe` and write pass or fail next to
+the check. Results are recorded only after the owner runs them. The beta.6
+rows below that are still open stay part of the gate.
 
 | Check | How | Expected |
 | --- | --- | --- |
+| beta.7-A (update from beta.6 with tunnel running) | On `1.2.0-beta.6`, enable a bridge and **Enable tunnel** until **Ready**, then accept the update to `1.2.0-beta.7` with **Install now**. While the installer runs, and again after the new version has started, run `Get-Process cloudflared` in PowerShell. This is the first update that runs the beta.6 updater path end to end | Before the installer starts, the tunnel and MCP server stop. While the installer runs and after the new version starts, `Get-Process cloudflared` finds nothing. The **Tunnel reconnect needed** popup appears once on the first start and says the Connector URL and bearer token have changed |
+| beta.7-B (foreground changes to a denylisted app after the approval) | Add an app to the denylist in **Rusty Options**. Computer use at `ask_every_action`. Ask the AI for one click in Notepad. When the approval dialog appears, bring the denylisted app to the front, then press **Allow** | The click is refused with "foreground app changed" or a denylist message, the audit log has a denied line, and nothing is clicked in the denylisted app |
+| beta.7-C (elevated batch file with a cmd metacharacter) | Create `run.bat`. Ask the AI to run it elevated with the single argument `a&calc` | The command is refused because the argument contains a cmd metacharacter, `calc` does not start, and the audit log has a refused line |
+| beta.7-D (kill switch with child processes) | Ask the AI to run `cmd /c "ping -n 30 127.0.0.1"` several times so that a handful of child processes exist, then trigger the kill switch and confirm. Repeat with one process that cannot be stopped, for example one running as another user | Only processes created by Rusty Muse's processes after their parent are ended (the Windows snapshot path, no `taskkill /T`), and unrelated processes keep running. A process that is still running afterwards is named in the notification and the audit line |
+| beta.7-E (interrupted first download) | Quit Rusty Muse, delete the `tunnel/` folder in the app data folder, start it and press **Enable tunnel**. While the first `cloudflared` download runs, end Rusty Muse in Task Manager, then start it again | The stale `.part` file is removed from the `tunnel/` folder at the next start, and the next download completes and the tunnel reaches **Ready** |
+| beta.7-F (Options during the reconnect popup) | Repeat beta.7-A up to the popup. While it is open, open **Rusty Options**, press **Enable tunnel**, then press **Later**. Repeat the round, and in **Rusty Options** press **Disable tunnel** before closing the popup | After Enable then **Later** the tunnel setting stays on and the tunnel keeps running. After Disable then closing the popup the tunnel setting is off and no `cloudflared` runs |
+| beta.7-G (side-chat tokens dropped at upgrade) | Create a side-chat token at `trusted_chat`, quit, lower the computer use level in the config file, then start Rusty Muse | **Rusty Options** lists no side-chat token and the audit log has a `drop_trusted_chats` line |
 | beta.7-H (approved click lands in the approved app) | Computer use at `ask_every_action`. Ask the AI for one click in Notepad, press **Allow** without touching anything else | The click lands in Notepad and the audit log has an `allowed` line. If it is refused with "the foreground app changed after the approval" or "input aimed at Rusty Muse itself", record the exact audit line |
 
 ## Owner machine tests for 1.2.0-beta.6
@@ -212,7 +217,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.6-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.7-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
