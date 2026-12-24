@@ -185,8 +185,7 @@ pub(crate) fn launch_nonce() -> &'static str {
 }
 
 fn new_launch_nonce() -> String {
-    crate::mcp_server::random_hex(4)
-        .unwrap_or_else(|_| format!("{:08x}", std::process::id()))
+    crate::mcp_server::random_hex(4).unwrap_or_else(|_| format!("{:08x}", std::process::id()))
 }
 
 /// Name of the partial download file for worker generation `gen`.
