@@ -129,8 +129,11 @@ is useful, but read it first and remove anything personal.
     installs. On Windows `cloudflared` runs in a job object with
     `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and on Linux it is started with
     `PR_SET_PDEATHSIG`, so it ends when Rusty Muse ends for any reason, a
-    crash included. At startup Rusty Muse ends any `cloudflared` process whose
-    executable lies inside its own `tunnel/` folder, left by an earlier run,
+    crash included. The `curl` or `wget` child that downloads `cloudflared`
+    is tied to the app lifetime the same way, and each `.part` name carries
+    a per-launch random tag. At startup Rusty Muse ends any `cloudflared`
+    process whose executable lies inside its own `tunnel/` folder, left by
+    an earlier run,
     and never touches another `cloudflared`. Each tunnel start has its own
     generation, and an old worker that is still finishing can only stop or
     delete the child process and `.part` download it created itself. The

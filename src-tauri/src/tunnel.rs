@@ -139,13 +139,12 @@ impl<T> GenSlot<T> {
     }
 
     /// Stores `value` for generation `gen`, replacing whatever was there.
-    /// Returns the displaced value so the caller can kill it (N-12). Stub
-    /// for the beta.6 test commit: the displaced value is still dropped.
+    /// Returns the displaced value so the caller can kill it (N-12).
     pub(crate) fn put(&self, gen: u64, value: T) -> Option<T> {
-        if let Ok(mut guard) = self.inner.lock() {
-            *guard = Some((gen, value));
+        match self.inner.lock() {
+            Ok(mut guard) => guard.replace((gen, value)).map(|(_, old)| old),
+            Err(_) => Some(value),
         }
-        None
     }
 
     /// Takes the value whatever its generation (used by `stop`).
@@ -178,17 +177,21 @@ impl<T> GenSlot<T> {
 }
 
 /// Per-launch random tag for `.part` names, so a download left running by a
-/// crashed launch never shares a file with this launch (N-11). Stub for the
-/// beta.6 test commit: returns "" until task 7.2 wires it into the name.
-#[cfg_attr(not(test), allow(dead_code))]
+/// crashed launch never shares a file with this launch (N-11). Falls back to
+/// the process id as 8 hex digits if the system random source fails.
 pub(crate) fn launch_nonce() -> &'static str {
     static NONCE: OnceLock<String> = OnceLock::new();
-    NONCE.get_or_init(String::new).as_str()
+    NONCE.get_or_init(new_launch_nonce).as_str()
+}
+
+fn new_launch_nonce() -> String {
+    crate::mcp_server::random_hex(4)
+        .unwrap_or_else(|_| format!("{:08x}", std::process::id()))
 }
 
 /// Name of the partial download file for worker generation `gen`.
 pub(crate) fn part_file_name(gen: u64) -> String {
-    format!("{}.{gen}.part", ARTIFACT.filename)
+    format!("{}.{}.{gen}.part", ARTIFACT.filename, launch_nonce())
 }
 
 /// True when a worker of the current generation owns the tunnel.
@@ -791,7 +794,7 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
     );
 
     let child = spawn_download_cmd(&part)?;
-    let _ = DL_CHILD.put(gen, child);
+    kill_child(DL_CHILD.put(gen, child));
 
     let mut last_pct: u8 = 255;
     loop {
@@ -889,8 +892,15 @@ fn spawn_download_cmd(part: &Path) -> Result<Child, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     configure_hidden(&mut cmd);
+    // The download child ends with the app, like `cloudflared` (Req 8.1).
+    #[cfg(target_os = "linux")]
+    set_parent_death_signal(&mut cmd);
     match cmd.spawn() {
-        Ok(child) => Ok(child),
+        Ok(child) => {
+            #[cfg(windows)]
+            assign_to_app_job(&child);
+            Ok(child)
+        }
         Err(curl_err) => {
             #[cfg(target_os = "linux")]
             {
@@ -901,6 +911,7 @@ fn spawn_download_cmd(part: &Path) -> Result<Child, String> {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
+                set_parent_death_signal(&mut wget);
                 wget.spawn().map_err(|wget_err| {
                     format!("neither curl ({curl_err}) nor wget ({wget_err}) is available")
                 })
@@ -1120,7 +1131,7 @@ fn start_and_monitor(
     assign_to_app_job(&child);
     let stderr = child.stderr.take();
     let stdout = child.stdout.take();
-    let _ = TUNNEL_CHILD.put(gen, child);
+    kill_child(TUNNEL_CHILD.put(gen, child));
 
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     if let Some(err_stream) = stderr {
