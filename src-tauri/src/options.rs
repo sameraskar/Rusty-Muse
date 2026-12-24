@@ -684,6 +684,14 @@ pub fn options_kill_switch(
     Ok(snapshot(&app))
 }
 
+/// Runs the stop and config-save steps for disabling, cancelling or removing
+/// the tunnel. Currently keeps beta.7's save-before-stop order so Group 3A
+/// reproduces the P-05 reconnect race.
+fn run_tunnel_disable_steps(stop_worker: impl FnOnce(), save_disabled: impl FnOnce()) {
+    save_disabled();
+    stop_worker();
+}
+
 #[tauri::command]
 pub fn options_tunnel_action(
     window: WebviewWindow,
@@ -699,8 +707,12 @@ pub fn options_tunnel_action(
             windowing::change_config(&app, |config| config.tunnel_enabled = true);
         }
         "disable" => {
-            windowing::change_config(&app, |config| config.tunnel_enabled = false);
-            tunnel::stop();
+            run_tunnel_disable_steps(
+                tunnel::stop,
+                || {
+                    windowing::change_config(&app, |config| config.tunnel_enabled = false);
+                },
+            );
             audit::record(
                 "tunnel",
                 "disable",
@@ -710,11 +722,20 @@ pub fn options_tunnel_action(
             );
         }
         "cancel" => {
-            windowing::change_config(&app, |config| config.tunnel_enabled = false);
-            tunnel::cancel(&app);
+            run_tunnel_disable_steps(
+                || tunnel::cancel(&app),
+                || {
+                    windowing::change_config(&app, |config| config.tunnel_enabled = false);
+                },
+            );
         }
         "remove" => {
-            windowing::change_config(&app, |config| config.tunnel_enabled = false);
+            run_tunnel_disable_steps(
+                tunnel::stop,
+                || {
+                    windowing::change_config(&app, |config| config.tunnel_enabled = false);
+                },
+            );
             tunnel::remove_binary(&app)?;
         }
         _ => return Err(format!("unknown tunnel action: {action}")),
@@ -945,5 +966,29 @@ mod tests {
         };
         let blocked = trusted_chat_creation_allowed(&cool, 1000).unwrap_err();
         assert!(blocked.contains("cooldown"), "{blocked}");
+    }
+
+    // P-05 regression: stopping the worker must happen before saving
+    // tunnel_enabled=false so reconnect_ui::finish cannot race and write true.
+    #[test]
+    fn tunnel_disable_stops_worker_before_saving_disabled() {
+        let worker_active = std::sync::atomic::AtomicBool::new(true);
+        let saved_enabled = std::sync::atomic::AtomicBool::new(true);
+        run_tunnel_disable_steps(
+            || {
+                worker_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            },
+            || {
+                let active = worker_active.load(std::sync::atomic::Ordering::SeqCst);
+                assert!(
+                    !active,
+                    "worker must stop before saving tunnel_enabled=false"
+                );
+                let close_val = crate::reconnect_ui::reconnect_close_enabled(false, active);
+                assert!(!close_val);
+                saved_enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+            },
+        );
+        assert!(!saved_enabled.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

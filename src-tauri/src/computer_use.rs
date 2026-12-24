@@ -764,13 +764,27 @@ pub fn pre_inject_check(
     Ok(())
 }
 
+/// Runs the post-approval foreground/denylist check. Keeps beta.7's snapshot
+/// behavior so Group 3A reproduces P-06(a) before switching to `live_denied`.
+fn post_approval_denied_check(
+    fg: Option<&ForegroundApp>,
+    gated_pid: Option<u32>,
+    snapshot_denied: &[String],
+    live_denied: impl FnOnce() -> Vec<String>,
+    own_pid: u32,
+    modal_open: bool,
+) -> Result<(), &'static str> {
+    let _ = live_denied;
+    pre_inject_check(fg, gated_pid, snapshot_denied, own_pid, modal_open)
+}
+
 /// Held from the last foreground check until input injection finishes.
 /// `own_ui::dialog_guard` takes it before counting a new dialog, so no
 /// approval or kill switch dialog can open between the check and the input.
 pub(crate) static INPUT_LOCK: Mutex<()> = Mutex::new(());
 
 /// Re-reads the foreground window under `INPUT_LOCK`, runs
-/// `pre_inject_check` and only then calls `inject` with the lock still held.
+/// `post_approval_denied_check` and only then calls `inject` with the lock still held.
 fn inject_guarded<T>(
     action: &str,
     gated_pid: Option<u32>,
@@ -780,10 +794,11 @@ fn inject_guarded<T>(
     let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fg = backend_foreground_app().ok();
     let own_pid = std::process::id();
-    let check = pre_inject_check(
+    let check = post_approval_denied_check(
         fg.as_ref(),
         gated_pid,
         denied,
+        || denied.to_vec(),
         own_pid,
         crate::own_ui::modal_open(),
     );
@@ -1946,6 +1961,28 @@ mod tests {
             let result = pre_inject_check(fg.as_ref(), gated_pid, &denied, own_pid, modal_open);
             assert_eq!(result.is_ok(), expected_ok, "got {result:?}");
         });
+    }
+
+    // P-06(a) regression: an app added to the denylist while the approval
+    // dialog was open must block injection.
+    #[test]
+    fn denylist_added_during_approval_blocks_injection() {
+        let fg = ForegroundApp {
+            process_name: "notepad.exe".to_string(),
+            elevated: false,
+            pid: Some(200),
+        };
+        let snapshot_denied: Vec<String> = Vec::new();
+        let result = post_approval_denied_check(
+            Some(&fg),
+            Some(200),
+            &snapshot_denied,
+            || vec!["notepad.exe".to_string()],
+            100,
+            false,
+        );
+        let err = result.expect_err("expected live denylist to refuse injection");
+        assert!(err.contains("denylist"), "unexpected error: {err}");
     }
 
     fn cap_session(token: &str) -> TrustedChatSession {
