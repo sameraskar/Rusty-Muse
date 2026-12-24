@@ -14,6 +14,7 @@
 //!   (`Ask` by default). No invented automatic sensitive-app denylist is used;
 //!   only the user's `denied_apps` applies.
 
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -653,11 +654,23 @@ pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
 }
 
 /// Why an elevated launch of `command` with `args` must be refused, if it
-/// must. A `.bat` or `.cmd` target (or an extensionless name that Windows
-/// `PATHEXT` can resolve to `.bat` or `.cmd`) is reparsed by `cmd.exe`, which
-/// treats metacharacters, quotes and parentheses as syntax even though the
-/// approved arguments were quoted for the C runtime.
+/// must. Delegates to `elevated_batch_refusal_with_env` assuming Windows with
+/// no search paths (fail-closed for extensionless names).
 pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static str> {
+    elevated_batch_refusal_with_env(command, args, true, None, &[], &[])
+}
+
+/// OS- and `PATHEXT`-aware elevated batch refusal check. Currently keeps
+/// beta.8's OS-unaware logic so Group 3A reproduces Q-03.
+pub fn elevated_batch_refusal_with_env(
+    command: &str,
+    args: &[String],
+    is_windows: bool,
+    cwd: Option<&Path>,
+    path_dirs: &[PathBuf],
+    pathext: &[String],
+) -> Option<&'static str> {
+    let _ = (is_windows, cwd, path_dirs, pathext);
     const META: [char; 10] = ['&', '|', '<', '>', '^', '%', '!', '"', '(', ')'];
     let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
     let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
@@ -669,6 +682,32 @@ pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static
         );
     }
     None
+}
+
+fn elevated_batch_refusal_for_os(
+    command: &str,
+    args: &[String],
+    is_windows: bool,
+    cwd: Option<&str>,
+) -> Option<&'static str> {
+    let cwd_buf = cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok());
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|val| std::env::split_paths(&val).collect())
+        .unwrap_or_default();
+    let pathext: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+        .split(';')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    elevated_batch_refusal_with_env(
+        command,
+        args,
+        is_windows,
+        cwd_buf.as_deref(),
+        &path_dirs,
+        &pathext,
+    )
 }
 
 /// Quotes `s` as one PowerShell single-quoted literal. PowerShell treats the
@@ -1489,7 +1528,7 @@ pub fn call_tool_with_live_denied(
                 return Err("command refused: it is on the denied apps list".to_string());
             }
             let refusal = if elevated {
-                elevated_batch_refusal(command, &cmd_args)
+                elevated_batch_refusal_for_os(command, &cmd_args, cfg!(windows), cwd)
             } else {
                 None
             };
@@ -2947,6 +2986,63 @@ mod tests {
         assert!(elevated_batch_refusal("run.bat", &strings(&["a)b"])).is_some());
         assert!(elevated_batch_refusal("run", &strings(&["hello\"world"])).is_some());
         assert!(elevated_batch_refusal("run.bat", &strings(&["plain", "--flag=1"])).is_none());
+    }
+
+    // Q-03 regression: non-Windows targets are not subject to cmd.exe PATHEXT
+    // rules, and Windows extensionless targets resolve via cwd + PATH + PATHEXT.
+    #[test]
+    fn elevated_batch_refusal_respects_os_and_windows_pathext() {
+        let base = std::env::temp_dir().join(format!("muse-q03-pathext-{}", std::process::id()));
+        let exe_dir = base.join("exe_dir");
+        let bat_dir = base.join("bat_dir");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&exe_dir).expect("create exe_dir");
+        std::fs::create_dir_all(&bat_dir).expect("create bat_dir");
+        std::fs::write(exe_dir.join("mytool.exe"), b"exe").expect("seed exe");
+        std::fs::write(bat_dir.join("mytool.bat"), b"bat").expect("seed bat");
+        let pathext = strings(&[".com", ".exe", ".bat", ".cmd"]);
+
+        let linux_res = elevated_batch_refusal_with_env(
+            "sh",
+            &strings(&["-c", "echo \"hi\" && (id)"]),
+            false,
+            None,
+            &[],
+            &[],
+        );
+        let win_exe_res = elevated_batch_refusal_with_env(
+            "mytool",
+            &strings(&["a&b", "(x)"]),
+            true,
+            Some(&exe_dir),
+            &[],
+            &pathext,
+        );
+        let win_shadow_res = elevated_batch_refusal_with_env(
+            "mytool",
+            &strings(&["a&b"]),
+            true,
+            Some(&bat_dir),
+            std::slice::from_ref(&exe_dir),
+            &pathext,
+        );
+        let win_unresolved_res = elevated_batch_refusal_with_env(
+            "nosuchtool",
+            &strings(&["a&b"]),
+            true,
+            Some(&exe_dir),
+            &[],
+            &pathext,
+        );
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(linux_res.is_none(), "linux={linux_res:?}");
+        assert!(win_exe_res.is_none(), "win_exe={win_exe_res:?}");
+        assert!(win_shadow_res.is_some(), "win_shadow={win_shadow_res:?}");
+        assert!(
+            win_unresolved_res.is_some(),
+            "win_unresolved={win_unresolved_res:?}"
+        );
     }
 
     // P-03, P-04(a), P-07: explicit behavioral matrix for elevated batch and
