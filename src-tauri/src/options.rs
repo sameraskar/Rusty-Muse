@@ -685,11 +685,11 @@ pub fn options_kill_switch(
 }
 
 /// Runs the stop and config-save steps for disabling, cancelling or removing
-/// the tunnel. Currently keeps beta.7's save-before-stop order so Group 3A
-/// reproduces the P-05 reconnect race.
+/// the tunnel. Stops the worker BEFORE saving `tunnel_enabled = false` so
+/// `reconnect_ui::finish` cannot observe a still-active worker and write `true`.
 fn run_tunnel_disable_steps(stop_worker: impl FnOnce(), save_disabled: impl FnOnce()) {
-    save_disabled();
     stop_worker();
+    save_disabled();
 }
 
 #[tauri::command]

@@ -764,18 +764,19 @@ pub fn pre_inject_check(
     Ok(())
 }
 
-/// Runs the post-approval foreground/denylist check. Keeps beta.7's snapshot
-/// behavior so Group 3A reproduces P-06(a) before switching to `live_denied`.
+/// Runs the post-approval foreground/denylist check using the live denylist
+/// so a denylist entry added while the approval dialog was open still blocks
+/// the action.
 fn post_approval_denied_check(
     fg: Option<&ForegroundApp>,
     gated_pid: Option<u32>,
-    snapshot_denied: &[String],
+    _snapshot_denied: &[String],
     live_denied: impl FnOnce() -> Vec<String>,
     own_pid: u32,
     modal_open: bool,
 ) -> Result<(), &'static str> {
-    let _ = live_denied;
-    pre_inject_check(fg, gated_pid, snapshot_denied, own_pid, modal_open)
+    let denied = live_denied();
+    pre_inject_check(fg, gated_pid, &denied, own_pid, modal_open)
 }
 
 /// Held from the last foreground check until input injection finishes.
@@ -783,22 +784,25 @@ fn post_approval_denied_check(
 /// approval or kill switch dialog can open between the check and the input.
 pub(crate) static INPUT_LOCK: Mutex<()> = Mutex::new(());
 
-/// Re-reads the foreground window under `INPUT_LOCK`, runs
-/// `post_approval_denied_check` and only then calls `inject` with the lock still held.
+/// Reads the live denylist BEFORE taking `INPUT_LOCK` (avoiding lock nesting
+/// with `AppCore.config`), then re-reads the foreground window under
+/// `INPUT_LOCK`, runs `post_approval_denied_check`, and calls `inject`.
 fn inject_guarded<T>(
     action: &str,
     gated_pid: Option<u32>,
-    denied: &[String],
+    snapshot_denied: &[String],
+    live_denied: &dyn Fn() -> Vec<String>,
     inject: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
+    let denied_now = live_denied();
     let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fg = backend_foreground_app().ok();
     let own_pid = std::process::id();
     let check = post_approval_denied_check(
         fg.as_ref(),
         gated_pid,
-        denied,
-        || denied.to_vec(),
+        snapshot_denied,
+        || denied_now,
         own_pid,
         crate::own_ui::modal_open(),
     );
@@ -1083,11 +1087,22 @@ fn gate_input(
 const SCREENSHOT_REFUSED: &str =
     "screenshot refused while a Rusty Muse settings, update or approval window is open";
 
+#[cfg(test)]
 pub fn call_tool_with_auth(
     name: &str,
     args: &Value,
     cfg: &ComputerUseConfig,
     auth: &AuthContext,
+) -> Result<ToolOutput, String> {
+    call_tool_with_live_denied(name, args, cfg, auth, &|| cfg.denied_apps.clone())
+}
+
+pub fn call_tool_with_live_denied(
+    name: &str,
+    args: &Value,
+    cfg: &ComputerUseConfig,
+    auth: &AuthContext,
+    live_denied: &dyn Fn() -> Vec<String>,
 ) -> Result<ToolOutput, String> {
     if cfg.level == ComputerUseLevel::Off {
         audit::record("computer_use", name, "denied", "", "computer use is off");
@@ -1153,7 +1168,7 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let mv = || backend_mouse_move(x, y);
-            inject_guarded("computer_mouse_move", fg.pid, &cfg.denied_apps, mv)?;
+            inject_guarded("computer_mouse_move", fg.pid, &cfg.denied_apps, live_denied, mv)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_move",
@@ -1182,7 +1197,7 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let click = || backend_mouse_click(x, y, button, double);
-            inject_guarded("computer_mouse_click", fg.pid, &cfg.denied_apps, click)?;
+            inject_guarded("computer_mouse_click", fg.pid, &cfg.denied_apps, live_denied, click)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_click",
@@ -1207,7 +1222,13 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let scroll = || backend_mouse_scroll(delta);
-            inject_guarded("computer_mouse_scroll", fg.pid, &cfg.denied_apps, scroll)?;
+            inject_guarded(
+                "computer_mouse_scroll",
+                fg.pid,
+                &cfg.denied_apps,
+                live_denied,
+                scroll,
+            )?;
             audit::record(
                 "computer_use",
                 "computer_mouse_scroll",
@@ -1234,7 +1255,7 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let typed = || backend_type_text(text);
-            inject_guarded("computer_type_text", fg.pid, &cfg.denied_apps, typed)?;
+            inject_guarded("computer_type_text", fg.pid, &cfg.denied_apps, live_denied, typed)?;
             // Never write typed text contents to the audit log.
             audit::record(
                 "computer_use",
@@ -1258,7 +1279,7 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let press = || backend_key_press(combo);
-            inject_guarded("computer_key_press", fg.pid, &cfg.denied_apps, press)?;
+            inject_guarded("computer_key_press", fg.pid, &cfg.denied_apps, live_denied, press)?;
             audit::record(
                 "computer_use",
                 "computer_key_press",
@@ -1318,6 +1339,16 @@ pub fn call_tool_with_auth(
             }
             let summary = approval_summary(command, &cmd_args, cwd, elevated);
             gate_input("computer_run_command", &summary, cfg, auth, elevated)?;
+            if command_is_denied(command, &live_denied()) {
+                audit::record(
+                    "computer_use",
+                    "computer_run_command",
+                    "denied",
+                    command,
+                    "command added to denylist during approval",
+                );
+                return Err("command refused: it is on the denied apps list".to_string());
+            }
             let pid = spawn_tracked_command(command, &cmd_args, elevated, cwd)?;
             // Never log command arguments (could contain secrets).
             audit::record(
@@ -1903,64 +1934,56 @@ mod tests {
         });
     }
 
-    // Feature: beta7-reaudit-fixes, Property 1: Input is refused unless the foreground is the gated app
-    /// **Validates: Requirements 1.1, 1.2, 1.3**
+    // P-07: explicit behavioral scenarios for pre_inject_check without
+    // restating the implementation logic.
     #[test]
     fn property_pre_inject_check_needs_the_gated_app() {
-        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+        let notepad = ForegroundApp {
+            process_name: "notepad.exe".to_string(),
+            elevated: false,
+            pid: Some(200),
+        };
+        let unknown_pid = ForegroundApp {
+            process_name: "notepad.exe".to_string(),
+            elevated: false,
+            pid: None,
+        };
+        let own = ForegroundApp {
+            process_name: "muse-wrapper.exe".to_string(),
+            elevated: false,
+            pid: Some(100),
+        };
+        let denied = strings(&["notepad"]);
 
-        const APPS: [&str; 4] = ["notepad.exe", "Code.exe", "bash", "muse.exe"];
-        const LISTED: [&str; 7] = [
-            "notepad",
-            "NOTEPAD.EXE",
-            "code.exe",
-            "Code",
-            "bash.exe",
-            "keepass",
-            "",
-        ];
-        for_each_case(&SEEDS, ITERATIONS, |rng| {
-            let own_pid = rng.int_in(1, 1_000_000) as u32;
-            let other_pid = own_pid + 1 + rng.int_in(0, 1000) as u32;
-            let process_name = rng.pick(&APPS).to_string();
-            let fg_pid = match rng.int_in(0, 2) {
-                0 => None,
-                1 => Some(own_pid),
-                _ => Some(other_pid),
-            };
-            let fg = if rng.int_in(0, 5) == 0 {
-                None
-            } else {
-                Some(ForegroundApp {
-                    process_name,
-                    elevated: rng.coin(),
-                    pid: fg_pid,
-                })
-            };
-            let gated_pid = match rng.int_in(0, 2) {
-                0 => None,
-                1 => fg_pid,
-                _ => Some(other_pid + 1 + rng.int_in(0, 1000) as u32),
-            };
-            let denied = rng.vec_of(2, |r| r.pick(&LISTED).to_string());
-            let modal_open = rng.coin();
-            rng.note("fg", &fg);
-            rng.note("gated_pid", &gated_pid);
-            rng.note("denied", &denied);
-            rng.note("own_pid", &own_pid);
-            rng.note("modal_open", &modal_open);
-            let expected_ok = match fg.as_ref() {
-                Some(app) => {
-                    app.pid.is_some_and(|pid| pid != own_pid)
-                        && app.pid == gated_pid
-                        && !app_matches_list(&app.process_name, &denied)
-                        && !modal_open
-                }
-                None => false,
-            };
-            let result = pre_inject_check(fg.as_ref(), gated_pid, &denied, own_pid, modal_open);
-            assert_eq!(result.is_ok(), expected_ok, "got {result:?}");
-        });
+        assert!(pre_inject_check(Some(&notepad), Some(200), &[], 100, false).is_ok());
+        assert_eq!(
+            pre_inject_check(None, Some(200), &[], 100, false),
+            Err("input refused: the foreground window is unknown")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&unknown_pid), Some(200), &[], 100, false),
+            Err("input refused: the foreground window is unknown")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&own), Some(100), &[], 100, false),
+            Err("input aimed at Rusty Muse itself is refused")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&notepad), Some(200), &[], 100, true),
+            Err("input refused while a Rusty Muse approval or kill switch dialog is open")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&notepad), Some(999), &[], 100, false),
+            Err("input refused: the foreground app changed after the approval")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&notepad), None, &[], 100, false),
+            Err("input refused: the foreground app changed after the approval")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&notepad), Some(200), &denied, 100, false),
+            Err("input refused: the foreground app is on the denylist")
+        );
     }
 
     // P-06(a) regression: an app added to the denylist while the approval

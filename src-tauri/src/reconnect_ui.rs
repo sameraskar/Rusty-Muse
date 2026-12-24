@@ -123,16 +123,6 @@ pub fn prepare_config(cfg: &mut Config) -> Option<String> {
     cfg.tunnel_reconnect_pending.take()
 }
 
-/// The `tunnel_enabled` value saved when the popup closes: on exactly when a
-/// current tunnel worker is running, whether it was started from the popup or
-/// from Options. `started` only records whether the popup started it and is
-/// used for the log line.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn finish_tunnel_enabled(started: bool, worker_active: bool) -> bool {
-    let _ = started;
-    worker_active
-}
-
 /// The `tunnel_enabled` value the popup close writes, decided inside the one
 /// config change from the worker state read there, not from the stored setting.
 pub fn reconnect_close_enabled(_current_setting: bool, worker_active: bool) -> bool {
@@ -386,37 +376,47 @@ mod tests {
         assert!(!config.tunnel_enabled);
     }
 
+    // P-07: concrete Config state-transition test across the four reconnect flows.
     #[test]
     fn the_reconnect_close_decision_matches_the_running_tunnel() {
-        // Feature: beta6-reaudit-fixes, Property 1: The reconnect close decision matches the running tunnel
-        // **Validates: Requirements 3.1, 3.3, 3.4, 3.5**
-        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
-        let versions = ["1.2.0-beta.6", "1.2.0", "2.0.0-rc.1"];
-        for_each_case(&SEEDS, ITERATIONS, |rng| {
-            let started = rng.coin();
-            let worker_active = rng.coin();
-            rng.note("started", &started);
-            rng.note("worker_active", &worker_active);
-            let enabled = finish_tunnel_enabled(started, worker_active);
-            assert_eq!(enabled, worker_active);
+        // Flow 1: Options enabled the tunnel while the popup was open, then Later.
+        let mut cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+            ..Config::default()
+        };
+        assert_eq!(prepare_config(&mut cfg).as_deref(), Some("1.2.0-beta.8"));
+        assert!(!cfg.tunnel_enabled);
+        assert_eq!(cfg.tunnel_reconnect_pending, None);
+        cfg.tunnel_enabled = reconnect_close_enabled(cfg.tunnel_enabled, true);
+        assert!(cfg.tunnel_enabled);
 
-            let marker = if rng.coin() {
-                Some(rng.pick(&versions).to_string())
-            } else {
-                None
-            };
-            let tunnel_enabled = rng.coin();
-            rng.note("marker", &marker);
-            rng.note("tunnel_enabled", &tunnel_enabled);
-            let mut config = Config {
-                tunnel_enabled,
-                tunnel_reconnect_pending: marker.clone(),
-                ..Config::default()
-            };
-            assert_eq!(prepare_config(&mut config), marker);
-            assert_eq!(config.tunnel_reconnect_pending, None);
-            assert!(!config.tunnel_enabled);
-        });
+        // Flow 2: Options disabled the tunnel and stopped the worker before close.
+        let mut cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+            ..Config::default()
+        };
+        let _ = prepare_config(&mut cfg);
+        cfg.tunnel_enabled = false;
+        cfg.tunnel_enabled = reconnect_close_enabled(cfg.tunnel_enabled, false);
+        assert!(!cfg.tunnel_enabled);
+
+        // Flow 3: Stale stored `true` with no live worker still closes to `false`.
+        assert!(!reconnect_close_enabled(true, false));
+
+        // Flow 4: Marker cleared on prepare so a crash while open never re-shows.
+        let mut cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+            ..Config::default()
+        };
+        let _ = prepare_config(&mut cfg);
+        assert_eq!(
+            startup_decision(cfg.tunnel_reconnect_pending.as_deref()),
+            StartupAction::Normal
+        );
+        assert!(!cfg.tunnel_enabled);
     }
 
     #[test]

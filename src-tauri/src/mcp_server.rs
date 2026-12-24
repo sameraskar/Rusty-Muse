@@ -940,9 +940,8 @@ pub fn serve_connection(
             return;
         }
 
-        let config = config_provider();
         let active_auth = auth_ctx.unwrap_or_default();
-        let ok = match handle_jsonrpc_with_auth(&payload, &config, &active_auth) {
+        let ok = match handle_jsonrpc_with_live_config(&payload, &config_provider, &active_auth) {
             Some(response) => write_response(
                 &mut stream,
                 "200 OK",
@@ -1011,11 +1010,21 @@ pub fn handle_jsonrpc(request: &Value, config: &Config) -> Option<Value> {
     handle_jsonrpc_with_auth(request, config, &computer_use::AuthContext::default())
 }
 
+#[cfg(test)]
 pub fn handle_jsonrpc_with_auth(
     request: &Value,
     config: &Config,
     auth: &computer_use::AuthContext,
 ) -> Option<Value> {
+    handle_jsonrpc_with_live_config(request, &|| config.clone(), auth)
+}
+
+pub fn handle_jsonrpc_with_live_config(
+    request: &Value,
+    config_provider: &dyn Fn() -> Config,
+    auth: &computer_use::AuthContext,
+) -> Option<Value> {
+    let config = config_provider();
     let id = request.get("id").cloned();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -1069,8 +1078,14 @@ pub fn handle_jsonrpc_with_auth(
                     }),
                 })
             } else if computer_use::handles_tool(name) {
-                let outcome =
-                    computer_use::call_tool_with_auth(name, &args, &config.computer_use, auth);
+                let live_denied = || config_provider().computer_use.denied_apps;
+                let outcome = computer_use::call_tool_with_live_denied(
+                    name,
+                    &args,
+                    &config.computer_use,
+                    auth,
+                    &live_denied,
+                );
                 id.map(|id| match outcome {
                     Ok(computer_use::ToolOutput::Text(text)) => json!({
                         "jsonrpc": "2.0",
