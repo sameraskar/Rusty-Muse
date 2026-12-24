@@ -226,20 +226,28 @@ pub fn request_kill_switch(app: &AppHandle, source: &str) {
     });
 }
 
-/// Toast text after the Kill Switch, naming any elevated survivors.
-pub fn kill_switch_toast(killed: usize, survivors: usize, stuck: usize) -> String {
+/// Toast text after the Kill Switch, reporting stopped trees and survivors.
+pub fn kill_switch_toast(report: &computer_use::KillReport) -> String {
     let mut text = String::from("MCP bridge, tunnel and Trusted chat stopped. ");
-    text.push_str(&format!("{killed} AI process tree(s) stopped. "));
-    if survivors > 0 {
-        text.push_str(&format!("{survivors} elevated process(es) "));
+    text.push_str(&format!("{} AI process tree(s) stopped. ", report.killed));
+    if report.elevated_survivors > 0 {
+        text.push_str(&format!("{} elevated process(es) ", report.elevated_survivors));
         text.push_str("may still be running; close them yourself. ");
     }
-    if stuck > 0 {
-        text.push_str(&format!("{stuck} process(es) did not stop; "));
+    if report.stuck > 0 {
+        text.push_str(&format!("{} process(es) did not stop; ", report.stuck));
         text.push_str("close them yourself. ");
     }
     text.push_str("30-minute cooldown active.");
     text
+}
+
+/// Audit and log summary after the Kill Switch.
+pub fn kill_switch_audit_detail(report: &computer_use::KillReport) -> String {
+    format!(
+        "stopped bridge+tunnel+trusted, killed {} AI process tree(s), {} elevated may survive, {} did not stop, 30m cooldown",
+        report.killed, report.elevated_survivors, report.stuck
+    )
 }
 
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
@@ -258,32 +266,20 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
         cfg.tunnel_enabled = false;
     });
     let report = computer_use::kill_ai_processes();
-    let killed = report.killed;
-    let survivors = report.elevated_survivors;
-    let stuck = report.stuck;
+    let detail = kill_switch_audit_detail(&report);
     tunnel::stop();
     mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
-    audit::record(
-        "bridge",
-        "kill_switch",
-        "killed",
-        source,
-        &format!(
-            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), {survivors} elevated may survive, {stuck} did not stop, 30m cooldown"
-        ),
-    );
+    audit::record("bridge", "kill_switch", "killed", source, &detail);
     let cfg = app.state::<AppCore>().config_snapshot();
     tray::sync_all(app, &cfg);
     notify_changed(app);
     notify::toast(
         app,
         "Rusty Muse Kill Switch activated",
-        &kill_switch_toast(killed, survivors, stuck),
+        &kill_switch_toast(&report),
     );
-    log::warn!(
-        "kill switch executed (source={source}): killed {killed} AI process tree(s), {survivors} elevated may survive, {stuck} did not stop, 30m trust cooldown"
-    );
+    log::warn!("kill switch executed (source={source}): {detail}");
 }
 
 /// Entry point kept for callers triggering from Options.
@@ -840,17 +836,47 @@ mod tests {
     /// **Validates: Requirements 7.3, 7.6**
     #[test]
     fn kill_switch_toast_reports_elevated_survivors() {
-        let clean = kill_switch_toast(2, 0, 0);
+        let clean = kill_switch_toast(&computer_use::KillReport {
+            killed: 2,
+            ..Default::default()
+        });
         assert!(clean.contains("2 AI process tree(s) stopped"));
         assert!(!clean.contains("elevated"));
         assert!(!clean.contains("did not stop"));
-        let stuck = kill_switch_toast(0, 0, 2);
+        let stuck = kill_switch_toast(&computer_use::KillReport {
+            stuck: 2,
+            ..Default::default()
+        });
         assert!(stuck.contains("2 process(es) did not stop; close them yourself"));
-        let partial = kill_switch_toast(1, 3, 0);
+        let partial = kill_switch_toast(&computer_use::KillReport {
+            killed: 1,
+            elevated_survivors: 3,
+            ..Default::default()
+        });
         assert!(partial.contains("1 AI process tree(s) stopped"));
         assert!(
             partial.contains("3 elevated process(es) may still be running; close them yourself")
         );
+    }
+
+    // P-02 regression: toast and audit detail must name surviving PIDs.
+    #[test]
+    fn kill_switch_toast_and_audit_name_surviving_pids() {
+        let report = computer_use::KillReport {
+            killed: 1,
+            elevated_survivors: 1,
+            stuck: 2,
+            elevated_pids: vec![4242],
+            stuck_pids: vec![5151, 6262],
+        };
+        let toast = kill_switch_toast(&report);
+        assert!(toast.contains("4242"), "toast={toast}");
+        assert!(toast.contains("5151"), "toast={toast}");
+        assert!(toast.contains("6262"), "toast={toast}");
+        let audit = kill_switch_audit_detail(&report);
+        assert!(audit.contains("4242"), "audit={audit}");
+        assert!(audit.contains("5151"), "audit={audit}");
+        assert!(audit.contains("6262"), "audit={audit}");
     }
 
     // N-09: the Options page must carry the same kill switch and expiry promises

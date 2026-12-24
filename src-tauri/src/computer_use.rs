@@ -61,14 +61,24 @@ static SPAWNED: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
 const KILL_WAIT: Duration = Duration::from_millis(500);
 
 /// What one kill switch press did to the processes Rusty Muse started.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KillReport {
     /// Process trees that were stopped.
     pub killed: usize,
     /// Elevated processes that could not be stopped or safely identified.
     pub elevated_survivors: usize,
-    /// Non-elevated processes that did not stop and stay tracked.
+    /// Non-elevated processes (or surviving descendants) that did not stop.
     pub stuck: usize,
+    /// PIDs of elevated processes that may still be running.
+    pub elevated_pids: Vec<u32>,
+    /// PIDs of non-elevated processes or descendants that did not stop.
+    pub stuck_pids: Vec<u32>,
+}
+
+/// Records surviving descendant PIDs into `report`. Starts as a no-op so the
+/// Group 2A regression test reproduces beta.7 discarding per-descendant results.
+fn record_tree_survivors(report: &mut KillReport, descendant_pids: &[u32]) {
+    let _ = (report, descendant_pids);
 }
 
 fn track(entry: Tracked) {
@@ -2045,6 +2055,16 @@ mod tests {
         assert_eq!(report.stuck, 1, "stuck");
         assert_eq!(report.elevated_survivors, 0, "elevated survivors");
         assert_eq!(report.killed, 0, "killed");
+        assert_eq!(report.stuck_pids, vec![pid], "stuck PIDs");
+    }
+
+    // P-06(b) regression: surviving descendant PIDs must be counted and named.
+    #[test]
+    fn surviving_descendant_pids_are_counted_and_named_in_report() {
+        let mut report = KillReport::default();
+        record_tree_survivors(&mut report, &[7001, 7002]);
+        assert_eq!(report.stuck, 2);
+        assert_eq!(report.stuck_pids, vec![7001, 7002]);
     }
 
     // M-11: an elevated entry with no start time can never be signalled. It is
@@ -2173,6 +2193,7 @@ mod tests {
             false
         });
         assert_eq!(first.elevated_survivors, 1, "first press");
+        assert_eq!(first.elevated_pids, vec![pid], "first press PIDs");
         assert!(spawned_contains(pid), "survivor dropped after first press");
         let second = kill_ai_processes_with(|entry| {
             assert_eq!(entry.pid, pid);
@@ -2180,6 +2201,7 @@ mod tests {
             false
         });
         assert_eq!(second.elevated_survivors, 1, "second press");
+        assert_eq!(second.elevated_pids, vec![pid], "second press PIDs");
         assert!(spawned_contains(pid), "survivor dropped after second press");
         assert_eq!(asked, 2, "the stopper must be asked on every press");
     }
@@ -2284,6 +2306,124 @@ mod tests {
         assert!(started.is_ok(), "spawn tracked true: {started:?}");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(kill_ai_processes().killed, 0);
+    }
+
+    // P-07: exercise the real Windows ToolHelp snapshot and handle termination
+    // path against a cmd.exe -> ping.exe tree while verifying an unrelated ping
+    // survives untouched.
+    #[cfg(windows)]
+    #[test]
+    fn kill_switch_stops_windows_descendant_tree_and_leaves_unrelated_process() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let mut unrelated = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn unrelated ping");
+        let args = vec!["/c".to_string(), "ping -n 30 127.0.0.1".to_string()];
+        let root_pid = spawn_tracked_command("cmd.exe", &args, false, None)
+            .expect("spawn tracked cmd")
+            .expect("cmd pid");
+        let root_start = process_start_time(root_pid).expect("cmd start time");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut descendants: Vec<(u32, u64)> = Vec::new();
+        while Instant::now() < deadline {
+            let procs = snapshot_processes();
+            let found = select_descendants(&procs, root_pid, root_start);
+            if !found.is_empty() {
+                descendants = found
+                    .into_iter()
+                    .filter_map(|pid| Some((pid, procs.iter().find(|p| p.0 == pid)?.2)))
+                    .collect();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !descendants.is_empty(),
+            "expected cmd.exe to spawn a ping.exe descendant"
+        );
+        let report = kill_ai_processes();
+        let end_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end_deadline {
+            if descendants
+                .iter()
+                .all(|&(pid, start)| process_start_time(pid) != Some(start))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let surviving_descendants: Vec<u32> = descendants
+            .iter()
+            .filter(|&&(pid, start)| process_start_time(pid) == Some(start))
+            .map(|&(pid, _)| pid)
+            .collect();
+        let unrelated_alive = matches!(unrelated.try_wait(), Ok(None));
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
+        assert_eq!(report.killed, 1, "report={report:?}");
+        assert_eq!(report.stuck, 0, "report={report:?}");
+        assert_eq!(report.elevated_survivors, 0, "report={report:?}");
+        assert!(
+            surviving_descendants.is_empty(),
+            "descendants survived: {surviving_descendants:?}"
+        );
+        assert!(unrelated_alive, "unrelated ping process was stopped");
+    }
+
+    // P-07: exercise the real Linux /proc descendant scan and signalling path
+    // against an sh -> sleep tree while verifying an unrelated sleep survives.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_switch_stops_linux_descendant_tree_and_leaves_unrelated_process() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let mut unrelated = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn unrelated sleep");
+        let args = vec!["-c".to_string(), "sleep 30 & wait".to_string()];
+        let root_pid = spawn_tracked_command("sh", &args, false, None)
+            .expect("spawn tracked sh")
+            .expect("sh pid");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut descendants: Vec<u32> = Vec::new();
+        while Instant::now() < deadline {
+            let mut found = Vec::new();
+            collect_descendants(root_pid, &mut found);
+            if !found.is_empty() {
+                descendants = found.into_iter().map(|(pid, _, _)| pid).collect();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !descendants.is_empty(),
+            "expected sh to spawn a sleep descendant"
+        );
+        let report = kill_ai_processes();
+        let surviving_descendants: Vec<u32> = descendants
+            .into_iter()
+            .filter(|&pid| !wait_until_gone(pid, Duration::from_secs(2)))
+            .collect();
+        let unrelated_alive = matches!(unrelated.try_wait(), Ok(None));
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
+        assert_eq!(report.killed, 1, "report={report:?}");
+        assert_eq!(report.stuck, 0, "report={report:?}");
+        assert_eq!(report.elevated_survivors, 0, "report={report:?}");
+        assert!(
+            surviving_descendants.is_empty(),
+            "descendants survived: {surviving_descendants:?}"
+        );
+        assert!(unrelated_alive, "unrelated sleep process was stopped");
     }
 
     // A-06 regression: an approval granted before a kill switch press must not run.
