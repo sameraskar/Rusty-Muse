@@ -968,7 +968,7 @@ pub fn tool_definitions(level: ComputerUseLevel) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "computer_run_command",
-            "description": "Launch a process or command whose PID tree is tracked so the Kill Switch can stop the processes Rusty Muse started for the AI and the child processes it can still find. Refused while a Rusty Muse window is in front. Elevated execution respects elevated_policy (Ask by default).",
+            "description": "Launch a process or command whose PID tree is tracked so the Kill Switch can stop the processes Rusty Muse started for the AI and the child processes it can still find. Allowed while Rusty Muse is in front; refused while an approval or kill switch dialog is open. Elevated execution respects elevated_policy (Ask by default).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1084,9 +1084,10 @@ fn gate_input(
     }
 }
 
-/// Pure gating decision for `computer_run_command`. Currently delegates to
-/// `decide_action_gate_with_policy` so Group 1A reproduces beta.8 refusing
-/// `computer_run_command` while Rusty Muse's own window is foreground.
+/// Pure gating decision for `computer_run_command`. Allows launching a
+/// command while Rusty Muse's own chat window is foreground, while still
+/// refusing during open approval or kill switch dialogs and enforcing level,
+/// denylist, elevated policy, Trusted chat, and allowlist rules.
 pub fn decide_run_command_gate(
     cfg: &ComputerUseConfig,
     command: &str,
@@ -1096,17 +1097,51 @@ pub fn decide_run_command_gate(
     own_pid: u32,
     modal_open: bool,
 ) -> ActionGate {
+    let _ = (fg, own_pid);
+    if modal_open {
+        return ActionGate::Refuse(
+            "command refused while a Rusty Muse approval or kill switch dialog is open",
+        );
+    }
+    match cfg.level {
+        ComputerUseLevel::Off => return ActionGate::Refuse("computer use is disabled"),
+        ComputerUseLevel::ObserveOnly => {
+            return ActionGate::Refuse("input actions are disabled in observe-only mode");
+        }
+        ComputerUseLevel::AskEveryAction
+        | ComputerUseLevel::TrustedAllowlist
+        | ComputerUseLevel::TrustedChat => {}
+    }
     if command_is_denied(command, &cfg.denied_apps) {
         return ActionGate::Refuse("command refused: it is on the denied apps list");
     }
-    decide_action_gate_with_policy(
-        cfg,
-        fg,
-        action_is_elevated,
-        trusted_active,
-        own_pid,
-        modal_open,
-    )
+    if action_is_elevated {
+        match cfg.elevated_policy {
+            ElevatedPolicy::AlwaysRefuse => {
+                return ActionGate::Refuse("elevated or root action refused by policy");
+            }
+            ElevatedPolicy::Ask => {
+                return ActionGate::Prompt;
+            }
+            ElevatedPolicy::AlwaysAllow => {}
+        }
+    }
+    if trusted_active {
+        return ActionGate::Proceed;
+    }
+    match cfg.level {
+        ComputerUseLevel::TrustedAllowlist => {
+            if app_matches_list(&basename_lower(command), &cfg.allowed_apps) {
+                ActionGate::Proceed
+            } else {
+                ActionGate::Prompt
+            }
+        }
+        ComputerUseLevel::TrustedChat | ComputerUseLevel::AskEveryAction => ActionGate::Prompt,
+        ComputerUseLevel::Off | ComputerUseLevel::ObserveOnly => {
+            ActionGate::Refuse("computer use is disabled")
+        }
+    }
 }
 
 fn gate_command(
@@ -1117,10 +1152,6 @@ fn gate_command(
     action_is_elevated: bool,
 ) -> Result<(), String> {
     let fg = backend_foreground_app().ok();
-    let app_label = fg
-        .as_ref()
-        .map(|app| app.process_name.as_str())
-        .unwrap_or("unknown");
     let chat_tag = auth.chat_label.as_deref().unwrap_or("main");
     let now = config::now_epoch_secs();
     let trusted_active = effective_trust(cfg, auth, now);
@@ -1138,7 +1169,7 @@ fn gate_command(
                 "computer_use",
                 "computer_run_command",
                 "denied",
-                app_label,
+                command,
                 &format!("chat={chat_tag} elevated={action_is_elevated} {reason}"),
             );
             Err(reason.to_string())
@@ -1150,7 +1181,7 @@ fn gate_command(
                 "no"
             };
             let detail = format!(
-                "Action: computer_run_command\nChat: {chat_tag}\nTarget app: {app_label}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
+                "Action: computer_run_command\nChat: {chat_tag}\nCommand: {command}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
             );
             let epoch = kill_epoch();
             let outcome = dialogs::ask_bridge_approval(
@@ -1164,7 +1195,7 @@ fn gate_command(
                     "computer_use",
                     "computer_run_command",
                     "denied",
-                    app_label,
+                    command,
                     &format!("chat={chat_tag} {reason}"),
                 );
                 if outcome == dialogs::ApprovalOutcome::TimedOut {
@@ -1177,7 +1208,7 @@ fn gate_command(
                     "computer_use",
                     "computer_run_command",
                     "denied",
-                    app_label,
+                    command,
                     &format!("chat={chat_tag} kill switch ran while approval was pending"),
                 );
                 return Err("approval voided by the kill switch".to_string());
