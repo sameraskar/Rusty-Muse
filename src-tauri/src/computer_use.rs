@@ -568,6 +568,8 @@ pub fn effective_trust(cfg: &ComputerUseConfig, auth: &AuthContext, now: u64) ->
 /// never while a Rusty Muse approval or kill switch dialog is open.
 pub fn pre_inject_check(
     fg: Option<&ForegroundApp>,
+    _gated_pid: Option<u32>,
+    _denied: &[String],
     own_pid: u32,
     modal_open: bool,
 ) -> Result<(), &'static str> {
@@ -592,12 +594,20 @@ pub(crate) static INPUT_LOCK: Mutex<()> = Mutex::new(());
 /// `pre_inject_check` and only then calls `inject` with the lock still held.
 fn inject_guarded<T>(
     action: &str,
+    gated_pid: Option<u32>,
+    denied: &[String],
     inject: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fg = backend_foreground_app().ok();
     let own_pid = std::process::id();
-    let check = pre_inject_check(fg.as_ref(), own_pid, crate::own_ui::modal_open());
+    let check = pre_inject_check(
+        fg.as_ref(),
+        gated_pid,
+        denied,
+        own_pid,
+        crate::own_ui::modal_open(),
+    );
     if let Err(reason) = check {
         let app_label = fg
             .as_ref()
@@ -948,7 +958,8 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            inject_guarded("computer_mouse_move", || backend_mouse_move(x, y))?;
+            let mv = || backend_mouse_move(x, y);
+            inject_guarded("computer_mouse_move", fg.pid, &cfg.denied_apps, mv)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_move",
@@ -977,7 +988,7 @@ pub fn call_tool_with_auth(
                 false,
             )?;
             let click = || backend_mouse_click(x, y, button, double);
-            inject_guarded("computer_mouse_click", click)?;
+            inject_guarded("computer_mouse_click", fg.pid, &cfg.denied_apps, click)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_click",
@@ -1001,7 +1012,8 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            inject_guarded("computer_mouse_scroll", || backend_mouse_scroll(delta))?;
+            let scroll = || backend_mouse_scroll(delta);
+            inject_guarded("computer_mouse_scroll", fg.pid, &cfg.denied_apps, scroll)?;
             audit::record(
                 "computer_use",
                 "computer_mouse_scroll",
@@ -1027,7 +1039,8 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            inject_guarded("computer_type_text", || backend_type_text(text))?;
+            let typed = || backend_type_text(text);
+            inject_guarded("computer_type_text", fg.pid, &cfg.denied_apps, typed)?;
             // Never write typed text contents to the audit log.
             audit::record(
                 "computer_use",
@@ -1050,7 +1063,8 @@ pub fn call_tool_with_auth(
                 auth,
                 false,
             )?;
-            inject_guarded("computer_key_press", || backend_key_press(combo))?;
+            let press = || backend_key_press(combo);
+            inject_guarded("computer_key_press", fg.pid, &cfg.denied_apps, press)?;
             audit::record(
                 "computer_use",
                 "computer_key_press",
@@ -1608,7 +1622,7 @@ mod tests {
     /// **Validates: Requirements 4.1**
     #[test]
     fn pre_inject_check_refuses_unknown_foreground() {
-        assert!(pre_inject_check(None, own(), false).is_err());
+        assert!(pre_inject_check(None, Some(7), &[], own(), false).is_err());
     }
 
     // N-04 regression: a foreground app whose owner PID is unknown gets no input.
@@ -1616,7 +1630,27 @@ mod tests {
     #[test]
     fn pre_inject_check_refuses_unknown_pid() {
         let app = app_with_pid(None);
-        assert!(pre_inject_check(Some(&app), own(), false).is_err());
+        assert!(pre_inject_check(Some(&app), Some(7), &[], own(), false).is_err());
+    }
+
+    // M-01: the foreground changed to another process after the gate approved.
+    /// **Validates: Requirements 1.1**
+    #[test]
+    fn pre_inject_check_refuses_a_different_pid_than_the_gated_app() {
+        let app = app_with_pid(Some(own() + 1));
+        let result = pre_inject_check(Some(&app), Some(own() + 2), &[], own(), false);
+        assert!(result.is_err());
+    }
+
+    // M-01: an app on the denylist gets no input even when it was the gated app.
+    /// **Validates: Requirements 1.2**
+    #[test]
+    fn pre_inject_check_refuses_a_denylisted_app() {
+        let mut app = app_with_pid(Some(own() + 1));
+        app.process_name = "KeePass.exe".to_string();
+        let denied = vec!["keepass".to_string()];
+        let result = pre_inject_check(Some(&app), Some(own() + 1), &denied, own(), false);
+        assert!(result.is_err());
     }
 
     // Feature: beta6-reaudit-fixes, Property 2: Input is refused unless the foreground is a known foreign process
@@ -1654,7 +1688,68 @@ mod tests {
                 .and_then(|app| app.pid)
                 .is_some_and(|pid| pid != own_pid);
             let expected_ok = known_foreign && !modal_open;
-            let result = pre_inject_check(fg.as_ref(), own_pid, modal_open);
+            let gated = fg.as_ref().and_then(|app| app.pid);
+            let result = pre_inject_check(fg.as_ref(), gated, &[], own_pid, modal_open);
+            assert_eq!(result.is_ok(), expected_ok, "got {result:?}");
+        });
+    }
+
+    // Feature: beta7-reaudit-fixes, Property 1: Input is refused unless the foreground is the gated app
+    /// **Validates: Requirements 1.1, 1.2, 1.3**
+    #[test]
+    fn property_pre_inject_check_needs_the_gated_app() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const APPS: [&str; 4] = ["notepad.exe", "Code.exe", "bash", "muse.exe"];
+        const LISTED: [&str; 7] = [
+            "notepad",
+            "NOTEPAD.EXE",
+            "code.exe",
+            "Code",
+            "bash.exe",
+            "keepass",
+            "",
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let own_pid = rng.int_in(1, 1_000_000) as u32;
+            let other_pid = own_pid + 1 + rng.int_in(0, 1000) as u32;
+            let process_name = rng.pick(&APPS).to_string();
+            let fg_pid = match rng.int_in(0, 2) {
+                0 => None,
+                1 => Some(own_pid),
+                _ => Some(other_pid),
+            };
+            let fg = if rng.int_in(0, 5) == 0 {
+                None
+            } else {
+                Some(ForegroundApp {
+                    process_name,
+                    elevated: rng.coin(),
+                    pid: fg_pid,
+                })
+            };
+            let gated_pid = match rng.int_in(0, 2) {
+                0 => None,
+                1 => fg_pid,
+                _ => Some(other_pid + 1 + rng.int_in(0, 1000) as u32),
+            };
+            let denied = rng.vec_of(2, |r| r.pick(&LISTED).to_string());
+            let modal_open = rng.coin();
+            rng.note("fg", &fg);
+            rng.note("gated_pid", &gated_pid);
+            rng.note("denied", &denied);
+            rng.note("own_pid", &own_pid);
+            rng.note("modal_open", &modal_open);
+            let expected_ok = match fg.as_ref() {
+                Some(app) => {
+                    app.pid.is_some_and(|pid| pid != own_pid)
+                        && app.pid == gated_pid
+                        && !app_matches_list(&app.process_name, &denied)
+                        && !modal_open
+                }
+                None => false,
+            };
+            let result = pre_inject_check(fg.as_ref(), gated_pid, &denied, own_pid, modal_open);
             assert_eq!(result.is_ok(), expected_ok, "got {result:?}");
         });
     }
