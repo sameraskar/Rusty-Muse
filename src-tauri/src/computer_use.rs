@@ -250,6 +250,7 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
         };
         if stopped {
             report.killed += 1;
+            record_tree_survivors(&mut report, &[]);
             continue;
         }
         if entry.elevated {
