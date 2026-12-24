@@ -488,7 +488,16 @@ pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
 /// must. A `.bat` or `.cmd` target is reparsed by `cmd.exe`, which treats
 /// some characters as syntax even though the approved arguments were quoted
 /// for the C runtime.
-pub fn elevated_batch_refusal(_command: &str, _args: &[String]) -> Option<&'static str> {
+pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static str> {
+    const META: [char; 7] = ['&', '|', '<', '>', '^', '%', '!'];
+    let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
+    let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
+    let is_batch = leaf.ends_with(".bat") || leaf.ends_with(".cmd");
+    if is_batch && args.iter().any(|arg| arg.contains(META)) {
+        return Some(
+            "elevated batch files cannot take arguments with cmd metacharacters (& | < > ^ % !)",
+        );
+    }
     None
 }
 

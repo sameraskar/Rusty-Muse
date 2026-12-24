@@ -56,7 +56,9 @@ pub fn approval_audit_reason(outcome: ApprovalOutcome) -> &'static str {
 /// finds its own box and no other.
 #[cfg(any(windows, test))]
 pub fn unique_caption(base: &str) -> String {
-    base.to_string()
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{base} [{n}]")
 }
 
 #[cfg(windows)]

@@ -152,6 +152,11 @@ is useful, but read it first and remove anything personal.
     `U+201B`, so each argument stays one literal. The run command approval
     shows the command, the arguments (200 characters each, 2000 in total) and
     the working directory; the audit line records only the argument count.
+    The approved arguments are the ones that run only for programs that split
+    their command line with the Windows C runtime rules; an elevated `.bat`
+    or `.cmd` target is refused when an argument contains a cmd metacharacter
+    (`& | < > ^ % !`). Fallback approval message boxes carry a unique caption
+    each.
     On Linux the foreground app is identified by the basename of
     `/proc/<pid>/exe`, with `comm` only as a fallback.
   - **Rusty Muse's own windows.** The foreground lookup returns the window

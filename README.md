@@ -107,7 +107,11 @@ working directory; the audit log keeps the arguments out. A command whose
 name is `pkexec`, `sudo`, `su`, `doas`, `runas` or `gsudo`, or whose
 arguments ask for `-Verb RunAs`, is treated as elevated whatever the
 `elevated` argument says, and a command whose name is in the denylist is
-refused.
+refused. An elevated Windows command runs with the arguments you approved
+only for programs that split their command line with the Windows C runtime
+rules; an elevated `.bat` or `.cmd` target is refused when an argument
+contains a cmd metacharacter (`& | < > ^ % !`). Each fallback approval message
+box has its own unique caption.
 
 **Rusty Muse's own windows.** Mouse, keyboard and typing actions and
 `computer_run_command` are refused and audited at every level while any
