@@ -1789,7 +1789,11 @@ mod tests {
         assert!(start.is_some(), "no start time for sleep {pid}");
         assert_eq!(real, Some(true), "real parent and start time");
         assert_eq!(late, Some(false), "a different start time must not match");
-        assert_eq!(wrong_parent, Some(false), "a different parent must not match");
+        assert_eq!(
+            wrong_parent,
+            Some(false),
+            "a different parent must not match"
+        );
     }
 
     /// True when the PID no longer names a live process (absent, zombie or dead).
