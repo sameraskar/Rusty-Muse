@@ -231,7 +231,10 @@ pub fn kill_switch_toast(report: &computer_use::KillReport) -> String {
     let mut text = String::from("MCP bridge, tunnel and Trusted chat stopped. ");
     text.push_str(&format!("{} AI process tree(s) stopped. ", report.killed));
     if report.elevated_survivors > 0 {
-        text.push_str(&format!("{} elevated process(es) ", report.elevated_survivors));
+        text.push_str(&format!(
+            "{} elevated process(es) ",
+            report.elevated_survivors
+        ));
         text.push_str("may still be running; close them yourself. ");
     }
     if report.stuck > 0 {
