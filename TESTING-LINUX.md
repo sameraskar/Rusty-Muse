@@ -18,10 +18,10 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.7-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  `Rusty-Muse-1.2.0-beta.8-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
   the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.7` or newer).
+  steps below on `1.2.0-beta.8` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.7-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.8-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,8 +47,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -64,7 +64,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -222,8 +222,20 @@ recorded only after the owner runs them.
 | --- | --- | --- |
 | beta.7-L1 (AppImage update from beta.6 with tunnel): on the `1.2.0-beta.6` AppImage with the tunnel **Ready**, accept the update to `1.2.0-beta.7`, run `pgrep -a cloudflared` after the restart, then press **Start tunnel now** | The tunnel and MCP server stop before the download, `pgrep -a cloudflared` finds nothing after the restart, the **Tunnel reconnect needed** popup shows once, and **Start tunnel now** shows a new Connector URL and a masked token | |
 | beta.7-L2 (stale part file removed): quit Rusty Muse, delete `~/.local/share/com.samer.musewrapper/tunnel`, start it and press **Enable tunnel**, `kill -9` Rusty Muse during the first download, run `ls ~/.local/share/com.samer.musewrapper/tunnel`, then start Rusty Muse again | The next start removes the stale `.part` file, the next download completes and the tunnel reaches **Ready** | |
-| beta.7-L3 (kill switch reports a stuck process): ask the AI to run one elevated command that keeps running, confirm the polkit prompt, trigger the kill switch | If the process survives, the notification and the audit line name it as still running. Once it has exited and the kill switch is pressed again, nothing is reported | |
+| beta.7-L3 (kill switch reports a stuck process): ask the AI to run one elevated command that keeps running, confirm the polkit prompt, trigger the kill switch | On `1.2.0-beta.8` or newer, if the process survives, the notification and the audit line count and name its PID (`beta.7` logged counts only). Once it has exited and the kill switch is pressed again, nothing is reported | not run |
 | beta.7-L4 (X11, approved click lands in the approved app): on an X11 session with computer use at `ask_every_action`, ask the AI for one click in gedit and press **Allow** without touching anything else | The click lands in gedit and the audit log has an `allowed` line. If it is refused with "the foreground app changed after the approval" or "input aimed at Rusty Muse itself", record the exact audit line | |
+
+### 16. Owner machine tests for 1.2.0-beta.8 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage` or `.deb` and record results
+only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.8-L1 (AppImage update from beta.7 with tunnel): on `1.2.0-beta.7` AppImage with the tunnel **Ready**, accept update to `1.2.0-beta.8` | Tunnel and MCP server stop before install, `pgrep -a cloudflared` finds nothing after restart, **Tunnel reconnect needed** popup shows once | not run |
+| beta.8-L2 (P-01 dropped tokens audited at load): create a side-chat token at `trusted_chat`, quit, lower level in `~/.config/com.samer.musewrapper/config.json`, start `1.2.0-beta.8` | No token listed and `audit.log` contains `drop_trusted_chats` with the count | not run |
+| beta.8-L3 (P-02 surviving PID named): run `pkexec` keeping a process alive, press kill switch | Notification and `audit.log` count and name the surviving PID | not run |
 
 ## Results
 
@@ -244,6 +256,7 @@ recorded only after the owner runs them.
 | beta.5 checks (section 13) | | | |
 | beta.6 checks (section 14) | | | |
 | beta.7 checks (section 15) | | | |
+| beta.8 checks (section 16) | | | not run |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
@@ -274,23 +287,23 @@ loaded, the switches apply even on the iGPU unless you explicitly set them to
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
 If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.7` and report each result:
+`1.2.0-beta.8` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.7-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.8-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux

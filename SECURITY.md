@@ -112,8 +112,9 @@ is useful, but read it first and remove anything personal.
     `config.json` under `computer_use.trusted_chats`, separate from the main
     bearer token. They skip approval only while `computer_use.level` is
     `trusted_chat`; at any other level a request made with one is not
-    trusted. Changing the level away from `trusted_chat` deletes them all and
-    writes one audit line with the count. They also authorize the file access
+    trusted. Changing the level away from `trusted_chat`, or loading a config
+    with a lower level, deletes them all and writes one `drop_trusted_chats`
+    audit line with the count. They also authorize the file access
     tools. The main bearer token is never saved; it is generated at every
     bridge start.
   - **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
@@ -138,7 +139,13 @@ is useful, but read it first and remove anything personal.
     generation, and an old worker that is still finishing can only stop or
     delete the child process and `.part` download it created itself, and an
     older generation never displaces a newer one's child. Stale `.part` files
-    of earlier launches are deleted at startup and before each download. The
+    of earlier launches are deleted at startup and before each download. A
+    displaced or failed download worker removes its own `.part` file via an
+    RAII guard (disarmed only after the verified rename succeeds), and
+    `tauri-plugin-single-instance` is registered first in `main.rs` so a
+    second launch exits before `cleanup_stale` runs. Disabling, cancelling or
+    removing the tunnel stops the worker before saving `tunnel_enabled =
+    false`. The
     Connector URL and the bearer token change on every tunnel or app restart.
   - Computer use supports `off`, `observe_only`, `ask_every_action`,
     `trusted_allowlist` and `trusted_chat` (with `30m`, `2h` or `forever`
@@ -155,10 +162,11 @@ is useful, but read it first and remove anything personal.
     shows the command, the arguments (200 characters each, 2000 in total) and
     the working directory; the audit line records only the argument count.
     The approved arguments are the ones that run only for programs that split
-    their command line with the Windows C runtime rules; an elevated `.bat`
-    or `.cmd` target is refused when an argument contains a cmd metacharacter
-    (`& | < > ^ % !`). Fallback approval message boxes carry a unique caption
-    each.
+    their command line with the Windows C runtime rules; an elevated `.bat`,
+    `.cmd` or extensionless target (which Windows `PATHEXT` can resolve to
+    `.bat` or `.cmd`) is refused when an argument contains a cmd metacharacter
+    (`& | < > ^ % ! " ( )`). Fallback approval message boxes carry a unique
+    caption each.
     On Linux the foreground app is identified by the basename of
     `/proc/<pid>/exe`, with `comm` only as a fallback.
   - **Rusty Muse's own windows.** The foreground lookup returns the window
@@ -171,7 +179,11 @@ is useful, but read it first and remove anything personal.
     and typing input is also refused when the foreground window or its
     process is unknown. That input check repeats right before input is sent,
     under a lock that keeps a new dialog from opening until the input
-    finishes. `computer_screenshot` is refused, with an audit entry, while
+    finishes. Both input injection and `computer_run_command` re-read the live
+    `denied_apps` list after approval (outside `INPUT_LOCK` so no lock
+    inversion occurs), so a denylist edit made while the approval dialog was
+    open still blocks the action. `computer_screenshot` is refused, with an
+    audit entry, while
     Rusty Options, the update popup, the reconnect popup, an approval dialog
     or the kill switch confirmation is open. The window count covers open
     windows, not visible ones, so a minimized Rusty Options, update or
@@ -191,9 +203,9 @@ is useful, but read it first and remove anything personal.
     the AI and the child processes it can still find (on Windows these are
     found with a process snapshot, kept only if created after their parent,
     and ended by handle while their creation time still matches, without
-    `taskkill /T`); processes it started
-    with administrator or root rights may survive, the notification
-    afterwards says how many, and they stay tracked so the next press tries
+    `taskkill /T`); processes that survive (elevated, stuck, or surviving
+    descendants) are counted and named by PID in the notification and audit
+    log, and elevated survivors stay tracked so the next press tries
     them again; it cancels any approval that is still open; and it starts a
     30-minute cooldown before Trusted chat can be used again. Rusty Muse keeps the
     handle of every process it starts for the AI and prunes exited ones, so a

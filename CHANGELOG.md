@@ -3,6 +3,32 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.8] - 2026-12-24
+Beta update fixing every finding P-01 to P-08 of the re-audit of
+`1.2.0-beta.7`. Stable Windows `1.1.6` and `latest.json` remain untouched.
+- P-01: `config::load` writes the `drop_trusted_chats` audit entry (with the
+  dropped token count) when a lowered level drops stored side-chat tokens.
+- P-02: `KillReport` carries `elevated_pids` and `stuck_pids`, and the kill
+  switch toast, audit entry and log line count and name surviving PIDs.
+- P-03, P-04: `elevated_batch_refusal` also refuses extensionless command
+  names (which Windows `PATHEXT` can resolve to `.bat` or `.cmd`) and adds
+  `"`, `(` and `)` to the refused metacharacters (`& | < > ^ % ! " ( )`).
+- P-05: **Rusty Options** `disable`, `cancel` and `remove` stop the tunnel
+  worker before saving `tunnel_enabled = false`, closing the reverse race with
+  the reconnect popup close handler.
+- P-06: post-approval input injection and `computer_run_command` re-read the
+  live `denied_apps` list (outside `INPUT_LOCK`) so entries added during
+  approval still refuse the action. `kill_pid_tree` keeps the recorded root
+  start time and returns surviving descendant PIDs to `KillReport`.
+- P-07: added real Windows (`cmd.exe` to `ping.exe`) and Linux (`sh` to
+  `sleep`) descendant-tree kill tests and a real filesystem test for
+  `remove_stale_parts`; replaced tautological tests for batch refusal,
+  `select_descendants`, `pre_inject_check` and reconnect transitions.
+- P-08: `download_and_verify` uses an RAII `PartFileGuard` (disarmed only
+  after rename succeeds), `poll_download_slot` removes `part` on displacement
+  or wait error, and `windowing::setup` documents why
+  `tauri-plugin-single-instance` exits a second launch before `cleanup_stale`.
+
 ## [1.2.0-beta.7] - 2026-12-24
 Beta update fixing every finding M-01 to M-11 of the re-audit of
 `1.2.0-beta.6`. Stable Windows `1.1.6` and `latest.json` remain untouched.
@@ -25,7 +51,8 @@ Beta update fixing every finding M-01 to M-11 of the re-audit of
   beta.7-L4 in `TESTING-LINUX.md`.
 - M-09: all GitHub Actions are pinned to commit SHAs.
 - M-10: dropping stored side-chat tokens at load writes an audit line
-  `drop_trusted_chats`.
+  `drop_trusted_chats`. (Correction: in `1.2.0-beta.7` this ran only in
+  `update_config`, not in `config::load`; fixed in `1.2.0-beta.8` as P-01.)
 - M-11: the kill switch notification also counts processes that did not stop,
   and an elevated process with no recorded start time is reported once and
   then dropped.

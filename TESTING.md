@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.7` (`Rusty-Muse-1.2.0-beta.7-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.8` (`Rusty-Muse-1.2.0-beta.8-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -114,6 +114,21 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.8
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.8-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.7, beta.6, beta.5 and beta.4 rows stay part of
+the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.8-A (P-01 dropped tokens audited at load) | Create a side-chat token at `trusted_chat`, quit, lower the computer use level in `config.json`, start `1.2.0-beta.8` | **Rusty Options** lists no token and `audit.log` has a `drop_trusted_chats` entry with the token count | not run |
+| beta.8-B (P-03, P-04 elevated extensionless and quote/paren batch refusal) | Put `run.bat` on `PATH`. Ask the AI to run `run` elevated with `a&calc`, then `run.bat` elevated with `hello"world` and `(echo)` | Each is refused before UAC and audited; `calc` does not start | not run |
+| beta.8-C (P-02, P-06b surviving PIDs named) | Trigger the kill switch with a process that cannot be stopped (for example an elevated process or another user's process) | Toast and `audit.log` count and name the surviving PID(s) | not run |
+| beta.8-D (P-06a live denylist edit during approval) | At `ask_every_action`, request a click in Notepad. While the approval dialog is open, add `notepad.exe` to `denied_apps` in **Rusty Options**, then click **Allow** | The click is refused as on the denylist and audited | not run |
+| beta.8-E (P-05 tunnel disable race) | During the reconnect popup, open **Rusty Options**, click **Disable tunnel**, then close the popup | `tunnel_enabled` stays off and no `cloudflared` runs on restart | not run |
+
 ## Owner machine tests for 1.2.0-beta.7
 
 These cover the beta.7 fixes a unit test cannot prove. Run them on
@@ -126,10 +141,10 @@ rows below that are still open stay part of the gate.
 | beta.7-A (update from beta.6 with tunnel running) | On `1.2.0-beta.6`, enable a bridge and **Enable tunnel** until **Ready**, then accept the update to `1.2.0-beta.7` with **Install now**. While the installer runs, and again after the new version has started, run `Get-Process cloudflared` in PowerShell. This is the first update that runs the beta.6 updater path end to end | Before the installer starts, the tunnel and MCP server stop. While the installer runs and after the new version starts, `Get-Process cloudflared` finds nothing. The **Tunnel reconnect needed** popup appears once on the first start and says the Connector URL and bearer token have changed |
 | beta.7-B (foreground changes to a denylisted app after the approval) | Add an app to the denylist in **Rusty Options**. Computer use at `ask_every_action`. Ask the AI for one click in Notepad. When the approval dialog appears, bring the denylisted app to the front, then press **Allow** | The click is refused with "foreground app changed" or a denylist message, the audit log has a denied line, and nothing is clicked in the denylisted app |
 | beta.7-C (elevated batch file with a cmd metacharacter) | Create `run.bat`. Ask the AI to run it elevated with the single argument `a&calc` | The command is refused because the argument contains a cmd metacharacter, `calc` does not start, and the audit log has a refused line |
-| beta.7-D (kill switch with child processes) | Ask the AI to run `cmd /c "ping -n 30 127.0.0.1"` several times so that a handful of child processes exist, then trigger the kill switch and confirm. Repeat with one process that cannot be stopped, for example one running as another user | Only processes created by Rusty Muse's processes after their parent are ended (the Windows snapshot path, no `taskkill /T`), and unrelated processes keep running. A process that is still running afterwards is named in the notification and the audit line |
+| beta.7-D (kill switch with child processes) | Ask the AI to run `cmd /c "ping -n 30 127.0.0.1"` several times so that a handful of child processes exist, then trigger the kill switch and confirm. Repeat with one process that cannot be stopped, for example one running as another user | Only processes created by Rusty Muse's processes after their parent are ended (the Windows snapshot path, no `taskkill /T`), and unrelated processes keep running. On `1.2.0-beta.8` or newer, a surviving process is counted and named by PID in the notification and the audit line (`beta.7` logged counts only). Status: not run |
 | beta.7-E (interrupted first download) | Quit Rusty Muse, delete the `tunnel/` folder in the app data folder, start it and press **Enable tunnel**. While the first `cloudflared` download runs, end Rusty Muse in Task Manager, then start it again | The stale `.part` file is removed from the `tunnel/` folder at the next start, and the next download completes and the tunnel reaches **Ready** |
 | beta.7-F (Options during the reconnect popup) | Repeat beta.7-A up to the popup. While it is open, open **Rusty Options**, press **Enable tunnel**, then press **Later**. Repeat the round, and in **Rusty Options** press **Disable tunnel** before closing the popup | After Enable then **Later** the tunnel setting stays on and the tunnel keeps running. After Disable then closing the popup the tunnel setting is off and no `cloudflared` runs |
-| beta.7-G (side-chat tokens dropped at upgrade) | Create a side-chat token at `trusted_chat`, quit, lower the computer use level in the config file, then start Rusty Muse | **Rusty Options** lists no side-chat token and the audit log has a `drop_trusted_chats` line |
+| beta.7-G (side-chat tokens dropped at upgrade) | Create a side-chat token at `trusted_chat`, quit, lower the computer use level in the config file, then start Rusty Muse | **Rusty Options** lists no side-chat token and the audit log has a `drop_trusted_chats` line (broken in `1.2.0-beta.7`, fixed in `1.2.0-beta.8` P-01; test on `beta.8`). Status: not run |
 | beta.7-H (approved click lands in the approved app) | Computer use at `ask_every_action`. Ask the AI for one click in Notepad, press **Allow** without touching anything else | The click lands in Notepad and the audit log has an `allowed` line. If it is refused with "the foreground app changed after the approval" or "input aimed at Rusty Muse itself", record the exact audit line |
 
 ## Owner machine tests for 1.2.0-beta.6
@@ -217,7 +232,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.7-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.8-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
