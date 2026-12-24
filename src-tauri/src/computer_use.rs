@@ -67,6 +67,8 @@ pub struct KillReport {
     pub killed: usize,
     /// Elevated processes that could not be stopped or safely identified.
     pub elevated_survivors: usize,
+    /// Non-elevated processes that did not stop and stay tracked.
+    pub stuck: usize,
 }
 
 fn track(entry: Tracked) {
@@ -164,6 +166,17 @@ fn elevated_survives(pid: u32, started: Option<u64>) -> bool {
         std::thread::sleep(Duration::from_millis(25));
     }
     process_start_time(pid) == Some(started)
+}
+
+/// Picks the descendants of `root_pid` from a process table of
+/// `(pid, parent_pid, creation_time)`, ascending by pid. A process counts only
+/// when its creation time is later than its parent's, so a reused parent PID
+/// never pulls in an unrelated tree. Stub: M-07 is implemented in task 5.2.
+// The Windows enumeration of task 5.2 uses it; tests call it on every OS.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn select_descendants(procs: &[(u32, u32, u64)], root_pid: u32, root_start: u64) -> Vec<u32> {
+    let _ = (procs, root_pid, root_start);
+    Vec::new()
 }
 
 /// Counts kill switch presses. An approval captured under an older epoch is stale.
@@ -1913,6 +1926,130 @@ mod tests {
         SPAWNED
             .lock()
             .is_ok_and(|list| list.iter().any(|entry| entry.pid == pid))
+    }
+
+    // M-11: a non-elevated entry that did not stop is counted as stuck, not as
+    // an elevated survivor. The entry names this test process with its real
+    // start time, so prune keeps it; the injected stopper reports it survived.
+    /// **Validates: Requirements 11.1**
+    #[test]
+    fn non_elevated_entry_that_does_not_stop_is_counted_as_stuck() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let pid = std::process::id();
+        let started = process_start_time(pid);
+        assert!(started.is_some(), "no start time for the test process");
+        if let Ok(mut list) = SPAWNED.lock() {
+            list.push(Tracked {
+                child: None,
+                pid,
+                elevated: false,
+                started,
+            });
+        }
+        let report = kill_ai_processes_with(|_| false);
+        assert_eq!(report.stuck, 1, "stuck");
+        assert_eq!(report.elevated_survivors, 0, "elevated survivors");
+        assert_eq!(report.killed, 0, "killed");
+    }
+
+    // M-11: an elevated entry with no start time can never be signalled. It is
+    // reported once and dropped, so later presses do not repeat it forever.
+    /// **Validates: Requirements 11.2**
+    #[test]
+    fn elevated_entry_without_start_time_is_reported_once_and_dropped() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let pid = std::process::id();
+        if let Ok(mut list) = SPAWNED.lock() {
+            list.push(Tracked {
+                child: None,
+                pid,
+                elevated: true,
+                started: None,
+            });
+        }
+        let first = kill_ai_processes_with(|_| false);
+        assert_eq!(first.elevated_survivors, 1, "first press");
+        assert!(!spawned_contains(pid), "entry still tracked after report");
+        let second = kill_ai_processes_with(|_| false);
+        assert_eq!(second.elevated_survivors, 0, "second press");
+    }
+
+    // Feature: beta7-reaudit-fixes, Property 5: Descendant selection respects creation order
+    /// **Validates: Requirements 7.1**
+    #[test]
+    fn property_select_descendants_respects_creation_order() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const ROOT: u32 = 1;
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let root_start = rng.int_in(0, 100);
+            let count = rng.int_in(0, 20) as usize;
+            // (pid, parent, creation time, depth); depth 0 is a parent outside the table.
+            let mut table: Vec<(u32, u32, u64, u32)> = Vec::new();
+            for index in 0..count {
+                let pid = 10 + index as u32;
+                let parent_index = rng.int_in(0, index as u64 + 1) as usize;
+                let (parent, depth) = if parent_index == 0 {
+                    (ROOT, 1)
+                } else if parent_index == index + 1 {
+                    (9999, 0)
+                } else {
+                    let (parent_pid, _, _, parent_depth) = table[parent_index - 1];
+                    (parent_pid, parent_depth + 1)
+                };
+                let (parent, depth) = if depth > 4 { (ROOT, 1) } else { (parent, depth) };
+                table.push((pid, parent, rng.int_in(0, 100), depth));
+            }
+            let procs: Vec<(u32, u32, u64)> = table
+                .iter()
+                .map(|&(pid, parent, time, _)| (pid, parent, time))
+                .collect();
+            rng.note("root_start", &root_start);
+            rng.note("procs", &procs);
+
+            let mut selected: Vec<(u32, u64)> = vec![(ROOT, root_start)];
+            let mut grew = true;
+            while grew {
+                grew = false;
+                for &(pid, parent, time) in &procs {
+                    if selected.iter().any(|&(p, _)| p == pid) {
+                        continue;
+                    }
+                    let parent_time = selected.iter().find(|&&(p, _)| p == parent);
+                    if parent_time.is_some_and(|&(_, parent_time)| time > parent_time) {
+                        selected.push((pid, time));
+                        grew = true;
+                    }
+                }
+            }
+            let mut expected: Vec<u32> = selected
+                .iter()
+                .skip(1)
+                .map(|&(pid, _)| pid)
+                .collect();
+            expected.sort_unstable();
+
+            assert_eq!(select_descendants(&procs, ROOT, root_start), expected);
+        });
+    }
+
+    // M-07 example: a process whose recorded parent is the root but which was
+    // created before the root started belongs to a reused PID. It is excluded
+    // together with its own children; an equal creation time is excluded too.
+    /// **Validates: Requirements 7.1**
+    #[test]
+    fn select_descendants_skips_a_reused_parent_pid() {
+        let procs = [
+            (10, 1, 5),
+            (11, 10, 99),
+            (12, 1, 60),
+            (13, 12, 60),
+            (14, 12, 61),
+            (15, 14, 70),
+        ];
+        assert_eq!(select_descendants(&procs, 1, 50), vec![12, 14, 15]);
     }
 
     // N-07 regression: an elevated entry the kill switch could not stop stays
