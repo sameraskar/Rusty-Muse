@@ -1999,7 +1999,11 @@ mod tests {
                     let (parent_pid, _, _, parent_depth) = table[parent_index - 1];
                     (parent_pid, parent_depth + 1)
                 };
-                let (parent, depth) = if depth > 4 { (ROOT, 1) } else { (parent, depth) };
+                let (parent, depth) = if depth > 4 {
+                    (ROOT, 1)
+                } else {
+                    (parent, depth)
+                };
                 table.push((pid, parent, rng.int_in(0, 100), depth));
             }
             let procs: Vec<(u32, u32, u64)> = table
@@ -2024,11 +2028,7 @@ mod tests {
                     }
                 }
             }
-            let mut expected: Vec<u32> = selected
-                .iter()
-                .skip(1)
-                .map(|&(pid, _)| pid)
-                .collect();
+            let mut expected: Vec<u32> = selected.iter().skip(1).map(|&(pid, _)| pid).collect();
             expected.sort_unstable();
 
             assert_eq!(select_descendants(&procs, ROOT, root_start), expected);
