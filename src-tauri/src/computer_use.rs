@@ -661,8 +661,12 @@ pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static
     elevated_batch_refusal_with_env(command, args, true, None, &[], &[])
 }
 
-/// OS- and `PATHEXT`-aware elevated batch refusal check. Currently keeps
-/// beta.8's OS-unaware logic so Group 3A reproduces Q-03.
+/// OS- and `PATHEXT`-aware elevated batch refusal check (Q-03). Non-Windows
+/// targets return `None` because they do not reparse arguments through
+/// `cmd.exe`. On Windows, explicit `.bat`/`.cmd` leaves are refused when an
+/// argument contains a cmd metacharacter, quote, or parenthesis; extensionless
+/// leaves resolve through `cwd` and `path_dirs` with `pathext` (allowing only
+/// resolved `.exe`/`.com` binaries and failing closed otherwise).
 pub fn elevated_batch_refusal_with_env(
     command: &str,
     args: &[String],
@@ -671,18 +675,62 @@ pub fn elevated_batch_refusal_with_env(
     path_dirs: &[PathBuf],
     pathext: &[String],
 ) -> Option<&'static str> {
-    let _ = (is_windows, cwd, path_dirs, pathext);
     const META: [char; 10] = ['&', '|', '<', '>', '^', '%', '!', '"', '(', ')'];
-    let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
-    let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
-    let has_extension = leaf.contains('.') && !leaf.starts_with('.');
-    let is_batch_or_pathext = leaf.ends_with(".bat") || leaf.ends_with(".cmd") || !has_extension;
-    if is_batch_or_pathext && args.iter().any(|arg| arg.contains(META)) {
-        return Some(
-            "elevated batch or extensionless commands cannot take arguments with cmd metacharacters (& | < > ^ % ! \" ( ))",
-        );
+    const REFUSAL: &str = "elevated batch or extensionless commands cannot take arguments with cmd metacharacters (& | < > ^ % ! \" ( ))";
+    if !is_windows || !args.iter().any(|arg| arg.contains(META)) {
+        return None;
     }
-    None
+    let trimmed = command.trim_end_matches([' ', '.']);
+    let leaf = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if leaf.ends_with(".bat") || leaf.ends_with(".cmd") {
+        return Some(REFUSAL);
+    }
+    let has_extension = leaf.contains('.') && !leaf.starts_with('.');
+    if has_extension {
+        return None;
+    }
+
+    let default_exts = [".com", ".exe", ".bat", ".cmd"];
+    let exts: Vec<String> = if pathext.is_empty() {
+        default_exts.iter().map(|s| s.to_string()).collect()
+    } else {
+        pathext
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+
+    let find_first = || -> Option<String> {
+        if command.contains(['/', '\\']) {
+            for ext in &exts {
+                let candidate = PathBuf::from(format!("{trimmed}{ext}"));
+                if candidate.is_file() {
+                    return Some(ext.clone());
+                }
+            }
+            return None;
+        }
+        let search_dirs = cwd.into_iter().chain(path_dirs.iter().map(PathBuf::as_path));
+        for dir in search_dirs {
+            for ext in &exts {
+                let candidate = dir.join(format!("{leaf}{ext}"));
+                if candidate.is_file() {
+                    return Some(ext.clone());
+                }
+            }
+        }
+        None
+    };
+
+    match find_first().as_deref() {
+        Some(".exe") | Some(".com") => None,
+        _ => Some(REFUSAL),
+    }
 }
 
 fn elevated_batch_refusal_for_os(
