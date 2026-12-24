@@ -227,12 +227,16 @@ pub fn request_kill_switch(app: &AppHandle, source: &str) {
 }
 
 /// Toast text after the Kill Switch, naming any elevated survivors.
-pub fn kill_switch_toast(killed: usize, survivors: usize) -> String {
+pub fn kill_switch_toast(killed: usize, survivors: usize, stuck: usize) -> String {
     let mut text = String::from("MCP bridge, tunnel and Trusted chat stopped. ");
     text.push_str(&format!("{killed} AI process tree(s) stopped. "));
     if survivors > 0 {
         text.push_str(&format!("{survivors} elevated process(es) "));
         text.push_str("may still be running; close them yourself. ");
+    }
+    if stuck > 0 {
+        text.push_str(&format!("{stuck} process(es) did not stop; "));
+        text.push_str("close them yourself. ");
     }
     text.push_str("30-minute cooldown active.");
     text
@@ -256,6 +260,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     let report = computer_use::kill_ai_processes();
     let killed = report.killed;
     let survivors = report.elevated_survivors;
+    let stuck = report.stuck;
     tunnel::stop();
     mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
@@ -265,7 +270,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
         "killed",
         source,
         &format!(
-            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), {survivors} elevated may survive, 30m cooldown"
+            "stopped bridge+tunnel+trusted, killed {killed} AI process tree(s), {survivors} elevated may survive, {stuck} did not stop, 30m cooldown"
         ),
     );
     let cfg = app.state::<AppCore>().config_snapshot();
@@ -274,10 +279,10 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     notify::toast(
         app,
         "Rusty Muse Kill Switch activated",
-        &kill_switch_toast(killed, survivors),
+        &kill_switch_toast(killed, survivors, stuck),
     );
     log::warn!(
-        "kill switch executed (source={source}): killed {killed} AI process tree(s), {survivors} elevated may survive, 30m trust cooldown"
+        "kill switch executed (source={source}): killed {killed} AI process tree(s), {survivors} elevated may survive, {stuck} did not stop, 30m trust cooldown"
     );
 }
 
@@ -836,10 +841,13 @@ mod tests {
     /// **Validates: Requirements 7.3, 7.6**
     #[test]
     fn kill_switch_toast_reports_elevated_survivors() {
-        let clean = kill_switch_toast(2, 0);
+        let clean = kill_switch_toast(2, 0, 0);
         assert!(clean.contains("2 AI process tree(s) stopped"));
         assert!(!clean.contains("elevated"));
-        let partial = kill_switch_toast(1, 3);
+        assert!(!clean.contains("did not stop"));
+        let stuck = kill_switch_toast(0, 0, 2);
+        assert!(stuck.contains("2 process(es) did not stop; close them yourself"));
+        let partial = kill_switch_toast(1, 3, 0);
         assert!(partial.contains("1 AI process tree(s) stopped"));
         assert!(
             partial.contains("3 elevated process(es) may still be running; close them yourself")

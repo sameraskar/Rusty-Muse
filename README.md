@@ -141,7 +141,9 @@ runs) asks for confirmation listing its exact effects:
   can still find. A process it started is signalled only while Rusty Muse
   holds its handle or its recorded start time still matches. On Linux a child
   process is signalled only while its parent PID and start time still match;
-  on Windows the tree is stopped with `taskkill /T` under the same check.
+  on Windows descendants are found with a process snapshot, kept only if
+  they were created after their parent, and ended by handle under the same
+  check.
 - Processes it started with administrator or root rights may survive; the
   notification afterwards says how many, and the next press tries them again.
 - Cancels any approval that is still open: an **Allow** given after the kill

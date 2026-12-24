@@ -171,12 +171,28 @@ fn elevated_survives(pid: u32, started: Option<u64>) -> bool {
 /// Picks the descendants of `root_pid` from a process table of
 /// `(pid, parent_pid, creation_time)`, ascending by pid. A process counts only
 /// when its creation time is later than its parent's, so a reused parent PID
-/// never pulls in an unrelated tree. Stub: M-07 is implemented in task 5.2.
-// The Windows enumeration of task 5.2 uses it; tests call it on every OS.
-#[cfg_attr(not(test), allow(dead_code))]
+/// never pulls in an unrelated tree.
+// Only the Windows kill path and the tests call it.
+#[cfg_attr(not(any(test, windows)), allow(dead_code))]
 pub fn select_descendants(procs: &[(u32, u32, u64)], root_pid: u32, root_start: u64) -> Vec<u32> {
-    let _ = (procs, root_pid, root_start);
-    Vec::new()
+    let mut selected: Vec<(u32, u64)> = vec![(root_pid, root_start)];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for &(pid, parent, time) in procs {
+            if selected.iter().any(|&(p, _)| p == pid) {
+                continue;
+            }
+            let parent_time = selected.iter().find(|&&(p, _)| p == parent);
+            if parent_time.is_some_and(|&(_, parent_time)| time > parent_time) {
+                selected.push((pid, time));
+                grew = true;
+            }
+        }
+    }
+    let mut pids: Vec<u32> = selected.iter().skip(1).map(|&(pid, _)| pid).collect();
+    pids.sort_unstable();
+    pids
 }
 
 /// Counts kill switch presses. An approval captured under an older epoch is stale.
@@ -219,7 +235,7 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
     for mut entry in entries {
         let stopped = match entry.child.as_mut() {
             Some(child) => stop_owned_child(child),
-            None if entry.elevated => stop_elevated(&entry),
+            None if entry.elevated || entry.started.is_some() => stop_elevated(&entry),
             None => continue,
         };
         if stopped {
@@ -228,6 +244,16 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
         }
         if entry.elevated {
             report.elevated_survivors += 1;
+            if entry.child.is_none() && entry.started.is_none() {
+                // It can never be signalled safely: report it once, then drop it.
+                continue;
+            }
+        } else {
+            report.stuck += 1;
+            if entry.child.is_none() {
+                // Reported once; a handle-less entry is not kept for more presses.
+                continue;
+            }
         }
         // A survivor stays tracked, with its handle, so the next press retries
         // and reports it, and a later prune reaps it once it exits.
@@ -239,25 +265,91 @@ fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> Ki
         }
     }
     log::warn!(
-        "kill switch terminated {} AI-started process tree(s); {} elevated may survive",
+        "kill switch terminated {} AI-started process tree(s); {} elevated may survive; {} stuck",
         report.killed,
-        report.elevated_survivors
+        report.elevated_survivors,
+        report.stuck
     );
     report
 }
 
+/// `(pid, parent_pid, creation_time)` for every process a snapshot lists and
+/// whose creation time can be read.
+#[cfg(windows)]
+fn snapshot_processes() -> Vec<(u32, u32, u64)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut pairs = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed; the entry is sized
+    // as the API requires and only read after a successful call.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            log::warn!("could not list processes for the kill switch");
+            return Vec::new();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    pairs
+        .into_iter()
+        .filter_map(|(pid, parent)| Some((pid, parent, process_start_time(pid)?)))
+        .collect()
+}
+
+/// Terminates `pid` through a handle, and only while its creation time still
+/// equals `start`. The open handle keeps the number from being reused between
+/// the check and the call.
+#[cfg(windows)]
+fn terminate_if_unchanged(pid: u32, start: u64) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+
+    // SAFETY: the handle is checked before use and closed afterwards.
+    unsafe {
+        let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+        let Ok(process) = OpenProcess(access, false, pid) else {
+            log::warn!("could not open process {pid} for the kill switch");
+            return false;
+        };
+        let ok = process_start_time(pid) == Some(start) && TerminateProcess(process, 1).is_ok();
+        let _ = CloseHandle(process);
+        if !ok {
+            log::warn!("kill switch did not end process {pid}");
+        }
+        ok
+    }
+}
+
+/// Stops `pid` and its descendants. Descendants come from a process snapshot
+/// and count only when created after their parent; each is ended by handle
+/// while its creation time still matches the snapshot.
 #[cfg(windows)]
 fn kill_pid_tree(pid: u32) -> bool {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    let Some(root_start) = process_start_time(pid) else {
+        return true;
+    };
+    let procs = snapshot_processes();
+    let mut all_ok = true;
+    for target in select_descendants(&procs, pid, root_start) {
+        if let Some(&(_, _, start)) = procs.iter().find(|p| p.0 == target) {
+            all_ok &= terminate_if_unchanged(target, start);
+        }
+    }
+    all_ok & terminate_if_unchanged(pid, root_start)
 }
 
 /// Parent PID (field 4) and start time (field 22) from `/proc/<pid>/stat`.

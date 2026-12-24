@@ -3,6 +3,12 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+- M-07: on Windows the kill switch finds child processes with a process
+  snapshot, keeps only those created after their parent, and ends each by
+  handle while its creation time still matches, instead of `taskkill /T`.
+- M-11: the kill switch notification also counts processes that did not stop,
+  and an elevated process with no recorded start time is reported once and
+  then dropped.
 
 ## [1.2.0-beta.6] - 2026-12-24
 
