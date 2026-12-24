@@ -820,14 +820,37 @@ enum DownloadPoll {
     Displaced,
 }
 
-/// Polls this generation's download child. Currently keeps beta.7's behavior
-/// of leaving `part` on disk on `Displaced` or wait error (P-08).
+/// Deletes the partial download file when dropped unless disarmed after the
+/// verified file is renamed into place (P-08).
+struct PartFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl PartFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for PartFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Polls this generation's download child, removing `part` immediately when
+/// displaced by a newer worker/stop or when `try_wait` returns an error (P-08).
 fn poll_download_slot(
     slot: &GenSlot<Child>,
     gen: u64,
     part: &Path,
 ) -> Result<DownloadPoll, String> {
-    let _ = part;
     match slot.with_gen(gen, |c| c.try_wait()) {
         Some(Ok(Some(status))) => {
             let _ = slot.take_if_gen(gen);
@@ -836,9 +859,13 @@ fn poll_download_slot(
         Some(Ok(None)) => Ok(DownloadPoll::StillRunning),
         Some(Err(e)) => {
             kill_child(slot.take_if_gen(gen));
+            let _ = fs::remove_file(part);
             Err(format!("download wait error: {e}"))
         }
-        None => Ok(DownloadPoll::Displaced),
+        None => {
+            let _ = fs::remove_file(part);
+            Ok(DownloadPoll::Displaced)
+        }
     }
 }
 
@@ -847,6 +874,7 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
     remove_stale_parts(dir);
     let part = dir.join(part_file_name(gen));
     let _ = fs::remove_file(&part);
+    let mut part_guard = PartFileGuard::new(part.clone());
 
     set_state(
         "downloading",
@@ -932,6 +960,7 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
         let _ = fs::remove_file(dest);
     }
     fs::rename(&part, dest).map_err(|e| format!("could not install cloudflared: {e}"))?;
+    part_guard.disarm();
     log::info!("cloudflared {} verified and installed", PINNED_VERSION);
     audit::record(
         "tunnel",
@@ -2015,6 +2044,30 @@ mod tests {
         assert!(kept_other, "unrelated .part file must stay");
         assert!(dropped_old, "older launch part file must be deleted");
         assert!(dropped_legacy, "legacy no-nonce part file must be deleted");
+    }
+
+    // P-08: RAII guard deletes the .part file on drop unless disarmed after rename.
+    #[test]
+    fn part_file_guard_deletes_on_drop_unless_disarmed() {
+        let dir = std::env::temp_dir().join(format!("muse-p08-guard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let armed = dir.join("armed.part");
+        let disarmed = dir.join("disarmed.part");
+        fs::write(&armed, b"a").expect("write armed");
+        fs::write(&disarmed, b"b").expect("write disarmed");
+        {
+            let _g = PartFileGuard::new(armed.clone());
+        }
+        {
+            let mut g = PartFileGuard::new(disarmed.clone());
+            g.disarm();
+        }
+        let armed_gone = !armed.exists();
+        let disarmed_kept = disarmed.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(armed_gone, "armed guard must delete part file on drop");
+        assert!(disarmed_kept, "disarmed guard must keep renamed file");
     }
 
     #[test]

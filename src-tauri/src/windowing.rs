@@ -163,6 +163,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     start_threshold_watch(app.clone());
     // A crash or an installer can leave our cloudflared running; end it before
     // the bridge (and maybe a new tunnel) starts (A-11, Req 6.8).
+    // `tauri-plugin-single-instance` is registered first in `main.rs`, so a
+    // second launch exits during plugin init before `setup` reaches this call
+    // and cannot collide with an active download's `.part` file (P-08).
     crate::tunnel::cleanup_stale(&crate::tunnel::tunnel_dir(app));
     // After an update that stopped an active tunnel, hold the tunnel and ask
     // once before the bridge starts it again (A-11, Req 6.3).
