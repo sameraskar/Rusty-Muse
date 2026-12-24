@@ -196,10 +196,22 @@ computer use rows on X11; on Wayland computer use is refused by design.
 | beta.5-L2 (own-window refusal, X11): with **Rusty Options** focused, ask the AI for a click and a `computer_screenshot` | Both are refused and audited | |
 | beta.5-L3 (parent-death signal): with the tunnel **Ready**, run `pgrep -a cloudflared`, then `kill -9` the Rusty Muse process and run `pgrep -a cloudflared` again | First run lists one `cloudflared` from the Rusty Muse `tunnel/` folder; after the `kill -9` none is left | |
 | beta.5-L4 (stale cleanup): start a `cloudflared` of your own from another folder, then start Rusty Muse | Your own `cloudflared` keeps running after Rusty Muse starts; Rusty Muse ends only a `cloudflared` whose executable is inside its own `tunnel/` folder | |
-| beta.5-L5 (AppImage update with tunnel): on the `1.2.0-beta.4` AppImage with the tunnel **Ready**, accept the update to `1.2.0-beta.5` | The tunnel stops before the download, `pgrep -a cloudflared` finds nothing after the restart, the **Tunnel reconnect needed** popup shows once, and **Start tunnel now** shows a new Connector URL and a masked token | |
+| beta.5-L5 (AppImage update from beta.4 with tunnel): on the `1.2.0-beta.4` AppImage with the tunnel **Ready**, accept the update to `1.2.0-beta.5`, then run `pgrep -a cloudflared` after the restart | The installed beta.4 updater does not stop the tunnel and writes no reconnect marker. At the first beta.5 start, `cleanup_stale` ends any `cloudflared` left running from Rusty Muse's own `tunnel/` folder. No **Tunnel reconnect needed** popup appears. The tunnel was enabled, so it starts again with a new Connector URL and a new token, and `pgrep -a cloudflared` lists at most that one process. The popup path is tested in beta.6-L1 | |
 | beta.5-L6 (`.deb` notice): on the `.deb`, run **Check for updates** with a newer beta published | The popup button reads **Download release** and opens the release page; nothing installs and the tunnel is not stopped | |
 | beta.5-L7 (config mode): run `stat -c %a ~/.config/com.samer.musewrapper/config.json` after changing any setting | Prints `600` | |
 | beta.5-L8 (download name): download a file named `Zoë.pdf` | Saved as `Zoë.pdf` in `~/Downloads`, the app keeps running | |
+
+### 14. Owner machine tests for 1.2.0-beta.6 on Linux
+
+The Linux counterparts of the beta.6 checks in `TESTING.md`. An update from
+`1.2.0-beta.5` is the first one that runs the stop, marker and reconnect
+popup path.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.6-L1 (AppImage update from beta.5 with tunnel): on the `1.2.0-beta.5` AppImage with the tunnel **Ready**, accept the update to `1.2.0-beta.6`, run `pgrep -a cloudflared` after the restart, then press **Start tunnel now** | The tunnel and MCP server stop before the download, `pgrep -a cloudflared` finds nothing after the restart, the **Tunnel reconnect needed** popup shows once, and **Start tunnel now** shows a new Connector URL and a masked token. The next start shows no popup | |
+| beta.6-L2 (download child ends with the app): quit Rusty Muse, delete `~/.local/share/com.samer.musewrapper/tunnel`, start it and press **Enable tunnel**, and while the first `cloudflared` download runs, `kill -9` the Rusty Muse process. Run `pgrep -a curl; pgrep -a wget`, then start Rusty Muse and enable the tunnel again | No `curl` or `wget` is left after the `kill -9`. The next download completes and the tunnel reaches **Ready** | |
+| beta.6-L3 (kill switch twice with a `pkexec` process): ask the AI to run one elevated command that keeps running, confirm the polkit prompt, trigger the kill switch twice, then run `ps -eo pid,stat,comm \| grep pkexec` | If the elevated process survives, both notifications and both audit lines report it. After it has exited and the kill switch is pressed once more, no `pkexec` with state `Z` is left and nothing is reported | |
 
 ## Results
 
@@ -218,6 +230,7 @@ computer use rows on X11; on Wayland computer use is refused by design.
 | Memory numbers | | | |
 | Crash rebuild, single instance | | | |
 | beta.5 checks (section 13) | | | |
+| beta.6 checks (section 14) | | | |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
