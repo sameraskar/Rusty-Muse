@@ -437,6 +437,14 @@ pub fn ps_single_quote(s: &str) -> String {
     quoted
 }
 
+/// Builds one Windows command line that `CommandLineToArgvW` splits back into
+/// `args`. Beta.5 behaviour: the arguments are joined with spaces, which is
+/// what `Start-Process -ArgumentList @(...)` does.
+#[cfg(test)]
+pub fn windows_cmdline_quote(args: &[String]) -> String {
+    args.join(" ")
+}
+
 /// Returns `true` when the kill-switch 30-minute trust cooldown is active.
 pub fn is_trust_cooldown_active(cfg: &ComputerUseConfig, now: u64) -> bool {
     cfg.trust_cooldown_until.is_some_and(|until| now < until)
@@ -1916,6 +1924,166 @@ mod tests {
             if screenshot_payload(width, height) <= SCREENSHOT_MAX_BYTES {
                 assert_eq!(factor, 1, "{width}x{height} already fits");
             }
+        });
+    }
+
+    // N-05: spellings the beta.5 word match missed.
+    #[test]
+    fn implies_elevation_catches_quoted_and_punctuated_runas() {
+        for command in [
+            "Start-Process x -Verb 'RunAs'",
+            "Start-Process x -Verb \"RunAs\"",
+            "Start-Process x -Verb RunAs; echo done",
+            "Start-Process x -Verb:'RunAs'",
+            "Start-Process x -Verb:RunAs",
+        ] {
+            let args = ["-Command".to_string(), command.to_string()];
+            assert!(implies_elevation("powershell", &args), "{command}");
+        }
+        let open = ["-Verb".to_string(), "Open".to_string()];
+        assert!(!implies_elevation("powershell", &open));
+    }
+
+    // Feature: beta6-reaudit-fixes, Property 3: Elevation spellings are detected
+    /// **Validates: Requirements 5.1**
+    #[test]
+    fn property_elevation_spellings_are_detected() {
+        use crate::test_support::{for_each_case, Rng, ITERATIONS, SEEDS};
+
+        fn random_case(rng: &mut Rng, word: &str) -> String {
+            let mut out = String::new();
+            for c in word.chars() {
+                let upper = rng.coin();
+                out.push(if upper { c.to_ascii_uppercase() } else { c });
+            }
+            out
+        }
+
+        const QUOTES: [&str; 3] = ["", "'", "\""];
+        const SEPARATORS: [&str; 3] = [" ", "   ", ":"];
+        const TRAILS: [&str; 4] = ["", ";", ")", ","];
+        const PREFIXES: [&str; 3] = [
+            "Start-Process x",
+            "Start-Process -FilePath cmd.exe",
+            "& { Start-Process notepad",
+        ];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let verb = random_case(rng, "-verb");
+            let quote = rng.pick(&QUOTES);
+            let runas = format!("{quote}{}{quote}", random_case(rng, "runas"));
+            let separator = rng.pick(&SEPARATORS);
+            let trail = rng.pick(&TRAILS);
+            let mut args: Vec<String> = Vec::new();
+            if rng.coin() {
+                let prefix = rng.pick(&PREFIXES);
+                args.push("-Command".to_string());
+                args.push(format!("{prefix} {verb}{separator}{runas}{trail}"));
+            } else if separator == ":" {
+                args.push("x".to_string());
+                args.push(format!("{verb}:{runas}{trail}"));
+            } else {
+                args.push("x".to_string());
+                args.push(verb);
+                args.push(format!("{runas}{trail}"));
+            }
+            assert!(implies_elevation("powershell", &args), "{args:?}");
+        });
+    }
+
+    /// Splits `s` with the `CommandLineToArgvW` argument rules (not the
+    /// program-name rules), as the post-2008 msvcrt parser does:
+    /// - space and tab separate arguments outside quotes;
+    /// - `"` toggles quoting, and inside quotes `""` is one literal `"`;
+    /// - 2n backslashes then `"` give n backslashes, and the `"` is a quote mark;
+    /// - 2n+1 backslashes then `"` give n backslashes and a literal `"`;
+    /// - backslashes not followed by `"` are literal;
+    /// - a lone `""` is an empty argument.
+    fn parse_windows_cmdline(s: &str) -> Vec<String> {
+        let chars: Vec<char> = s.chars().collect();
+        let mut args = Vec::new();
+        let mut i = 0;
+        loop {
+            while i < chars.len() && matches!(chars[i], ' ' | '\t') {
+                i += 1;
+            }
+            if i >= chars.len() {
+                return args;
+            }
+            let mut arg = String::new();
+            let mut in_quotes = false;
+            while i < chars.len() {
+                let c = chars[i];
+                if c == '\\' {
+                    let start = i;
+                    while i < chars.len() && chars[i] == '\\' {
+                        i += 1;
+                    }
+                    let n = i - start;
+                    if chars.get(i) == Some(&'"') {
+                        arg.extend(std::iter::repeat_n('\\', n / 2));
+                        if !n.is_multiple_of(2) {
+                            arg.push('"');
+                            i += 1;
+                        }
+                    } else {
+                        arg.extend(std::iter::repeat_n('\\', n));
+                    }
+                } else if c == '"' {
+                    if in_quotes && chars.get(i + 1) == Some(&'"') {
+                        arg.push('"');
+                        i += 2;
+                    } else {
+                        in_quotes = !in_quotes;
+                        i += 1;
+                    }
+                } else if !in_quotes && matches!(c, ' ' | '\t') {
+                    break;
+                } else {
+                    arg.push(c);
+                    i += 1;
+                }
+            }
+            args.push(arg);
+        }
+    }
+
+    // The test parser matches the documented CommandLineToArgvW examples.
+    #[test]
+    fn parse_windows_cmdline_matches_documented_examples() {
+        let cases: [(&str, &[&str]); 6] = [
+            (r#""abc" d e"#, &["abc", "d", "e"]),
+            (r#"a\\b d"e f"g h"#, &[r"a\\b", "de fg", "h"]),
+            (r#"a\\\"b c d"#, &[r#"a\"b"#, "c", "d"]),
+            (r#"a\\\\"b c" d e"#, &[r"a\\b c", "d", "e"]),
+            (r#"a"b"" c d"#, &[r#"ab" c d"#]),
+            (r#""" x"#, &["", "x"]),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(parse_windows_cmdline(line), expected, "{line}");
+        }
+    }
+
+    // Feature: beta6-reaudit-fixes, Property 4: Windows command line quoting round trips
+    /// **Validates: Requirements 5.2, 5.3**
+    #[test]
+    fn property_windows_cmdline_quoting_round_trips() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const PIECES: [&str; 8] = [" ", "\t", "\"", "\\", "\\\\", "\\\"", "\"\"", ""];
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let args: Vec<String> = rng.vec_of(8, |r| {
+                let pieces = r.vec_of(6, |r| {
+                    if r.coin() {
+                        r.pick(&PIECES).to_string()
+                    } else {
+                        r.any_string(4)
+                    }
+                });
+                pieces.concat().replace('\0', "")
+            });
+            let line = windows_cmdline_quote(&args);
+            rng.note("line", &line);
+            assert_eq!(parse_windows_cmdline(&line), args, "{line:?}");
         });
     }
 }
