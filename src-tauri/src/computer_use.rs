@@ -1919,7 +1919,15 @@ mod tests {
             ..ComputerUseConfig::default()
         };
         assert_eq!(
-            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), false, true, own(), false),
+            decide_run_command_gate(
+                &trusted,
+                "cmd.exe",
+                Some(&own_fg),
+                false,
+                true,
+                own(),
+                false
+            ),
             ActionGate::Proceed
         );
         assert_eq!(
@@ -2013,7 +2021,15 @@ mod tests {
 
         // Expired or cooldown Trusted chat falls back to Prompt.
         assert_eq!(
-            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), false, false, own(), false),
+            decide_run_command_gate(
+                &trusted,
+                "cmd.exe",
+                Some(&own_fg),
+                false,
+                false,
+                own(),
+                false
+            ),
             ActionGate::Prompt
         );
 
