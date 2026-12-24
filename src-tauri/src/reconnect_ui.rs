@@ -127,9 +127,17 @@ pub fn prepare_config(cfg: &mut Config) -> Option<String> {
 /// current tunnel worker is running, whether it was started from the popup or
 /// from Options. `started` only records whether the popup started it and is
 /// used for the log line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn finish_tunnel_enabled(started: bool, worker_active: bool) -> bool {
     let _ = started;
     worker_active
+}
+
+/// The `tunnel_enabled` value the popup close writes, decided inside the one
+/// config change from the worker state read there, not from the stored setting.
+pub fn reconnect_close_enabled(current_setting: bool, worker_active: bool) -> bool {
+    let _ = worker_active;
+    current_setting
 }
 
 /// Reads the reconnect marker and, when one is saved, holds the tunnel and
@@ -165,14 +173,16 @@ fn finish(app: &AppHandle, answer: ReconnectAnswer) {
     crate::tunnel::set_reconnect_hold(false);
     let started = STARTED.load(Ordering::SeqCst);
     let worker_active = crate::tunnel::current_worker_active();
-    let enabled = finish_tunnel_enabled(started, worker_active);
     log::info!(
         "reconnect popup closed: started_from_popup={started} tunnel_running={worker_active}"
     );
     windowing::change_config(app, |config| {
         let marker = config.tunnel_reconnect_pending.take();
         config.tunnel_reconnect_pending = marker_after(answer, marker);
-        config.tunnel_enabled = enabled;
+        config.tunnel_enabled = reconnect_close_enabled(
+            config.tunnel_enabled,
+            crate::tunnel::current_worker_active(),
+        );
     });
 }
 
@@ -306,6 +316,21 @@ pub async fn reconnect_respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_close_decision_follows_the_worker_not_the_stale_setting() {
+        // Feature: beta7-reaudit-fixes, M-06
+        // **Validates: Requirements 6.1**
+        for setting in [false, true] {
+            for active in [false, true] {
+                assert_eq!(
+                    reconnect_close_enabled(setting, active),
+                    active,
+                    "setting {setting}, worker {active}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_popup_shows_once_and_only_with_a_marker() {

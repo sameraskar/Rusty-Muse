@@ -167,7 +167,7 @@ impl AppCore {
     ) -> (T, std::io::Result<()>) {
         let mut config = self.config.lock().expect("config lock");
         let result = change(&mut config);
-        config.sanitize();
+        let _ = config.sanitize();
         let saved = crate::config::save(&self.paths.config_file, &config);
         (result, saved)
     }

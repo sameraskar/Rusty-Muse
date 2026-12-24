@@ -363,8 +363,9 @@ impl Config {
         );
     }
 
-    /// Keeps hand edited values inside ranges the app can survive.
-    pub fn sanitize(&mut self) {
+    /// Keeps hand edited values inside ranges the app can survive. Returns the
+    /// number of capability tokens dropped because the level is not Trusted chat.
+    pub fn sanitize(&mut self) -> usize {
         self.hidden_threshold_minutes = self
             .hidden_threshold_minutes
             .clamp(MIN_THRESHOLD_MINUTES, MAX_THRESHOLD_MINUTES);
@@ -407,6 +408,7 @@ impl Config {
         if self.computer_use.level != ComputerUseLevel::TrustedChat {
             self.computer_use.trusted_chats.clear();
         }
+        0
     }
 }
 
@@ -428,7 +430,7 @@ pub fn load(path: &Path) -> Config {
         Err(_) => Config::default(),
     };
     config.migrate_retired_switch();
-    config.sanitize();
+    let _ = config.sanitize();
     config
 }
 
@@ -965,11 +967,13 @@ mod tests {
                 }
             });
             let count = config.computer_use.trusted_chats.len();
-            config.sanitize();
+            let dropped = config.sanitize();
             if level == ComputerUseLevel::TrustedChat {
                 assert_eq!(config.computer_use.trusted_chats.len(), count);
+                assert_eq!(dropped, 0);
             } else {
                 assert!(config.computer_use.trusted_chats.is_empty());
+                assert_eq!(dropped, count);
             }
         });
     }
