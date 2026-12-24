@@ -24,7 +24,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -139,10 +139,13 @@ impl<T> GenSlot<T> {
     }
 
     /// Stores `value` for generation `gen`, replacing whatever was there.
-    pub(crate) fn put(&self, gen: u64, value: T) {
+    /// Returns the displaced value so the caller can kill it (N-12). Stub
+    /// for the beta.6 test commit: the displaced value is still dropped.
+    pub(crate) fn put(&self, gen: u64, value: T) -> Option<T> {
         if let Ok(mut guard) = self.inner.lock() {
             *guard = Some((gen, value));
         }
+        None
     }
 
     /// Takes the value whatever its generation (used by `stop`).
@@ -172,6 +175,15 @@ impl<T> GenSlot<T> {
             _ => None,
         }
     }
+}
+
+/// Per-launch random tag for `.part` names, so a download left running by a
+/// crashed launch never shares a file with this launch (N-11). Stub for the
+/// beta.6 test commit: returns "" until task 7.2 wires it into the name.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn launch_nonce() -> &'static str {
+    static NONCE: OnceLock<String> = OnceLock::new();
+    NONCE.get_or_init(String::new).as_str()
 }
 
 /// Name of the partial download file for worker generation `gen`.
@@ -388,7 +400,6 @@ fn end_process(pid: u32) -> bool {
 #[cfg(windows)]
 fn assign_to_app_job(child: &Child) {
     use std::os::windows::io::AsRawHandle;
-    use std::sync::OnceLock;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -780,7 +791,7 @@ fn download_and_verify(app: &AppHandle, gen: u64, dir: &Path, dest: &Path) -> Re
     );
 
     let child = spawn_download_cmd(&part)?;
-    DL_CHILD.put(gen, child);
+    let _ = DL_CHILD.put(gen, child);
 
     let mut last_pct: u8 = 255;
     loop {
@@ -1109,7 +1120,7 @@ fn start_and_monitor(
     assign_to_app_job(&child);
     let stderr = child.stderr.take();
     let stdout = child.stdout.take();
-    TUNNEL_CHILD.put(gen, child);
+    let _ = TUNNEL_CHILD.put(gen, child);
 
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     if let Some(err_stream) = stderr {
@@ -1747,7 +1758,7 @@ mod tests {
             };
             let value = rng.int_in(0, u64::from(u32::MAX)) as u32;
             let slot = GenSlot::<u32>::new();
-            slot.put(slot_gen, value);
+            let _ = slot.put(slot_gen, value);
             let taken = slot.take_if_gen(request_gen);
             if slot_gen == request_gen {
                 assert_eq!(taken, Some(value));
@@ -1801,5 +1812,36 @@ mod tests {
         // download because both used the same `.part` name.
         assert_ne!(part_file_name(1), part_file_name(2));
         assert!(part_file_name(7).ends_with(".part"));
+    }
+
+    #[test]
+    fn part_file_name_carries_a_per_launch_nonce() {
+        // N-11: GENERATION restarts at 0 every launch, so without a nonce a
+        // download left running by a crashed launch writes the same
+        // `.1.part` file as the next launch's first download.
+        // **Validates: Requirements 8.2**
+        let nonce = launch_nonce();
+        assert!(nonce.len() >= 8, "nonce {nonce:?} is too short");
+        assert!(
+            nonce.chars().all(|c| c.is_ascii_hexdigit()),
+            "nonce {nonce:?} is not hex"
+        );
+        assert_eq!(launch_nonce(), nonce, "nonce changed within one launch");
+        let name = part_file_name(1);
+        assert!(name.contains(nonce), "{name} does not contain {nonce}");
+        assert!(name.ends_with(".part"));
+    }
+
+    #[test]
+    fn gen_slot_put_returns_the_displaced_value() {
+        // N-12: put dropped a displaced child, and a dropped `Child` keeps
+        // running, so the caller must get it back to kill it.
+        // **Validates: Requirements 8.3**
+        let slot = GenSlot::<u32>::new();
+        assert_eq!(slot.put(1, 10), None);
+        assert_eq!(slot.put(2, 20), Some(10));
+        assert_eq!(slot.take_if_gen(1), None);
+        assert_eq!(slot.take_if_gen(2), Some(20));
+        assert_eq!(slot.take_any(), None);
     }
 }
