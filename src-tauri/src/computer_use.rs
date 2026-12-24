@@ -187,16 +187,22 @@ pub fn approval_still_valid(captured: u64, current: u64) -> bool {
 /// while Rusty Muse holds its handle or its start time still matches, so user
 /// processes are never touched.
 pub fn kill_ai_processes() -> KillReport {
+    kill_ai_processes_with(|entry| !elevated_survives(entry.pid, entry.started))
+}
+
+/// The kill switch with an injectable stopper for handle-less elevated
+/// entries. `stop_elevated` returns true when the entry was stopped.
+fn kill_ai_processes_with(mut stop_elevated: impl FnMut(&Tracked) -> bool) -> KillReport {
     let mut entries = match SPAWNED.lock() {
         Ok(mut list) => std::mem::take(&mut *list),
         Err(_) => return KillReport::default(),
     };
     prune(&mut entries);
     let mut report = KillReport::default();
-    for entry in entries {
-        let stopped = match entry.child {
+    for mut entry in entries {
+        let stopped = match entry.child.take() {
             Some(child) => stop_owned_child(child),
-            None if entry.elevated => !elevated_survives(entry.pid, entry.started),
+            None if entry.elevated => stop_elevated(&entry),
             None => continue,
         };
         if stopped {
@@ -262,6 +268,16 @@ fn collect_descendants(root_pid: u32, out: &mut Vec<u32>) {
         collect_descendants(child, out);
         out.push(child);
     }
+}
+
+/// Whether `pid` is still the descendant found by the scan: its parent PID
+/// and start time must both still match. Stub for N-08: always true, as
+/// beta.5 signals descendants by bare PID. Wired into the kill path in 4.2.
+#[cfg(target_os = "linux")]
+#[cfg_attr(not(test), allow(dead_code))]
+fn descendant_still_matches(pid: u32, ppid: u32, start: u64) -> bool {
+    let _ = (pid, ppid, start);
+    true
 }
 
 #[cfg(target_os = "linux")]
@@ -1683,17 +1699,97 @@ mod tests {
         });
     }
 
-    #[cfg(target_os = "linux")]
     static KILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Serializes tests that use the global tracker and starts each from an empty list.
-    #[cfg(target_os = "linux")]
     fn kill_test_guard() -> std::sync::MutexGuard<'static, ()> {
         let guard = KILL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        drain_spawned();
+        guard
+    }
+
+    fn drain_spawned() {
         if let Ok(mut list) = SPAWNED.lock() {
             list.clear();
         }
-        guard
+    }
+
+    /// Empties the tracker when dropped, so an entry naming the test process
+    /// itself never outlives the test, even when an assertion fails.
+    struct DrainOnDrop;
+
+    impl Drop for DrainOnDrop {
+        fn drop(&mut self) {
+            drain_spawned();
+        }
+    }
+
+    fn spawned_contains(pid: u32) -> bool {
+        SPAWNED
+            .lock()
+            .is_ok_and(|list| list.iter().any(|entry| entry.pid == pid))
+    }
+
+    // N-07 regression: an elevated entry the kill switch could not stop stays
+    // tracked and is reported again by the next press. The entry names this
+    // test process with its real start time, so prune keeps it; the injected
+    // stopper reports it survived and never signals anything.
+    /// **Validates: Requirements 6.1**
+    #[test]
+    fn elevated_survivor_stays_tracked_and_is_reported_again() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let pid = std::process::id();
+        let started = process_start_time(pid);
+        assert!(started.is_some(), "no start time for the test process");
+        if let Ok(mut list) = SPAWNED.lock() {
+            list.push(Tracked {
+                child: None,
+                pid,
+                elevated: true,
+                started,
+            });
+        }
+        let mut asked = 0;
+        let first = kill_ai_processes_with(|entry| {
+            assert_eq!(entry.pid, pid);
+            asked += 1;
+            false
+        });
+        assert_eq!(first.elevated_survivors, 1, "first press");
+        assert!(spawned_contains(pid), "survivor dropped after first press");
+        let second = kill_ai_processes_with(|entry| {
+            assert_eq!(entry.pid, pid);
+            asked += 1;
+            false
+        });
+        assert_eq!(second.elevated_survivors, 1, "second press");
+        assert!(spawned_contains(pid), "survivor dropped after second press");
+        assert_eq!(asked, 2, "the stopper must be asked on every press");
+    }
+
+    // N-08 regression: a descendant is signalled only while its parent PID and
+    // start time still match what the scan found.
+    /// **Validates: Requirements 6.3**
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn descendant_is_verified_by_parent_and_start_time() {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn untracked sleep");
+        let pid = child.id();
+        let ppid = std::process::id();
+        let start = process_start_time(pid);
+        let real = start.map(|start| descendant_still_matches(pid, ppid, start));
+        let late = start.map(|start| descendant_still_matches(pid, ppid, start + 1));
+        let wrong_parent = start.map(|start| descendant_still_matches(pid, ppid + 1, start));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(start.is_some(), "no start time for sleep {pid}");
+        assert_eq!(real, Some(true), "real parent and start time");
+        assert_eq!(late, Some(false), "a different start time must not match");
+        assert_eq!(wrong_parent, Some(false), "a different parent must not match");
     }
 
     /// True when the PID no longer names a live process (absent, zombie or dead).
