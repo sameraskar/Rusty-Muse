@@ -76,12 +76,24 @@ pub struct KillReport {
 }
 
 /// Records surviving descendant `(pid, start_time)` entries into `report`
-/// (deduplicated and sorted). In Group 2A, does not re-track them yet so the
-/// regression test reproduces beta.8 Q-01.
-fn record_tree_survivors(report: &mut KillReport, descendants: &[(u32, u64)]) {
-    for &(dpid, _) in descendants {
+/// (deduplicated and sorted) and re-tracks them in `survivors` so subsequent
+/// kill switch presses retry them safely using their verified start time (Q-01).
+fn record_tree_survivors(
+    report: &mut KillReport,
+    survivors: &mut Vec<Tracked>,
+    descendants: &[(u32, u64)],
+) {
+    for &(dpid, dstart) in descendants {
         if !report.stuck_pids.contains(&dpid) && !report.elevated_pids.contains(&dpid) {
             report.stuck_pids.push(dpid);
+        }
+        if !survivors.iter().any(|entry| entry.pid == dpid) {
+            survivors.push(Tracked {
+                child: None,
+                pid: dpid,
+                elevated: false,
+                started: Some(dstart),
+            });
         }
     }
     report.stuck_pids.sort_unstable();
@@ -266,7 +278,7 @@ fn kill_ai_processes_with(
             None if entry.elevated || entry.started.is_some() => stop_elevated(&entry),
             None => continue,
         };
-        record_tree_survivors(&mut report, &desc_survivors);
+        record_tree_survivors(&mut report, &mut survivors, &desc_survivors);
         if stopped {
             report.killed += 1;
             continue;
@@ -281,14 +293,17 @@ fn kill_ai_processes_with(
         } else {
             push_unique_pid(&mut report.stuck_pids, entry.pid);
             report.stuck = report.stuck_pids.len();
-            if entry.child.is_none() {
-                // Reported once; a handle-less entry is not kept for more presses.
+            if entry.child.is_none() && entry.started.is_none() {
+                // Reported once; an entry with neither handle nor start time
+                // cannot be retried safely.
                 continue;
             }
         }
-        // A survivor stays tracked, with its handle, so the next press retries
-        // and reports it, and a later prune reaps it once it exits.
-        survivors.push(entry);
+        // A survivor stays tracked (with its handle or start time), so the next
+        // press retries and reports it, and a later prune reaps it once it exits.
+        if !survivors.iter().any(|s| s.pid == entry.pid) {
+            survivors.push(entry);
+        }
     }
     if !survivors.is_empty() {
         if let Ok(mut list) = SPAWNED.lock() {
@@ -2445,9 +2460,11 @@ mod tests {
     #[test]
     fn surviving_descendant_pids_are_counted_and_named_in_report() {
         let mut report = KillReport::default();
-        record_tree_survivors(&mut report, &[(7001, 10), (7002, 20)]);
+        let mut survivors = Vec::new();
+        record_tree_survivors(&mut report, &mut survivors, &[(7001, 10), (7002, 20)]);
         assert_eq!(report.stuck, 2);
         assert_eq!(report.stuck_pids, vec![7001, 7002]);
+        assert_eq!(survivors.len(), 2);
     }
 
     // Q-01 regression: a surviving descendant of an exited root stays tracked

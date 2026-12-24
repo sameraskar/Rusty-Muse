@@ -276,10 +276,11 @@ pub fn kill_switch_audit_detail(report: &computer_use::KillReport) -> String {
 }
 
 /// Runs the tunnel stop and config update steps for `execute_kill_switch`.
-/// Currently keeps beta.8's save-before-stop order so Group 2A reproduces Q-02.
+/// Stops the tunnel before saving `tunnel_enabled = false` so
+/// `reconnect_ui::finish` cannot observe a still-active worker (Q-02).
 fn run_kill_switch_tunnel_stop_and_config(stop_tunnel: impl FnOnce(), save_config: impl FnOnce()) {
-    save_config();
     stop_tunnel();
+    save_config();
 }
 
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
