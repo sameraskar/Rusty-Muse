@@ -590,17 +590,19 @@ pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
 }
 
 /// Why an elevated launch of `command` with `args` must be refused, if it
-/// must. A `.bat` or `.cmd` target is reparsed by `cmd.exe`, which treats
-/// some characters as syntax even though the approved arguments were quoted
-/// for the C runtime.
+/// must. A `.bat` or `.cmd` target (or an extensionless name that Windows
+/// `PATHEXT` can resolve to `.bat` or `.cmd`) is reparsed by `cmd.exe`, which
+/// treats metacharacters, quotes and parentheses as syntax even though the
+/// approved arguments were quoted for the C runtime.
 pub fn elevated_batch_refusal(command: &str, args: &[String]) -> Option<&'static str> {
-    const META: [char; 7] = ['&', '|', '<', '>', '^', '%', '!'];
+    const META: [char; 10] = ['&', '|', '<', '>', '^', '%', '!', '"', '(', ')'];
     let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
     let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
-    let is_batch = leaf.ends_with(".bat") || leaf.ends_with(".cmd");
-    if is_batch && args.iter().any(|arg| arg.contains(META)) {
+    let has_extension = leaf.contains('.') && !leaf.starts_with('.');
+    let is_batch_or_pathext = leaf.ends_with(".bat") || leaf.ends_with(".cmd") || !has_extension;
+    if is_batch_or_pathext && args.iter().any(|arg| arg.contains(META)) {
         return Some(
-            "elevated batch files cannot take arguments with cmd metacharacters (& | < > ^ % !)",
+            "elevated batch or extensionless commands cannot take arguments with cmd metacharacters (& | < > ^ % ! \" ( ))",
         );
     }
     None
@@ -2367,43 +2369,54 @@ mod tests {
         assert!(elevated_batch_refusal("run.bat", &strings(&["plain", "--flag=1"])).is_none());
     }
 
-    // Feature: beta7-reaudit-fixes, Property 2: Elevated batch files with metacharacters are refused
-    /// **Validates: Requirements 3.1**
+    // P-03, P-04(a), P-07: explicit behavioral matrix for elevated batch and
+    // extensionless targets across all 10 cmd-sensitive characters without
+    // restating the implementation logic.
     #[test]
     fn elevated_batch_files_with_metacharacters_are_refused() {
-        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
-
-        const PREFIXES: [&str; 5] = ["", "C:\\x\\", "/usr/bin/", "..\\tools/", "a b\\"];
-        const STEMS: [&str; 4] = ["run", "Setup", "x", "tool"];
-        const EXTS: [&str; 9] = [
-            ".bat", ".BAT", ".Cmd", ".cmd", ".exe", ".ps1", "", ".txt", ".cmd.exe",
+        const META_ARGS: [&str; 10] = [
+            "a&b", "a|b", "a<b", "a>b", "a^b", "%VAR%", "!VAR!", "a\"b", "(a)", "a)b",
         ];
-        const TAILS: [&str; 4] = ["", " ", ".", " ."];
-        const META: [char; 7] = ['&', '|', '<', '>', '^', '%', '!'];
-        const WORDS: [&str; 4] = ["plain", "--flag", "two words", "a=b"];
+        const DANGEROUS_TARGETS: [&str; 10] = [
+            "run.bat",
+            "C:\\x\\RUN.BAT",
+            "run.bat ",
+            "run.bat.",
+            "run.cmd",
+            "C:\\x\\Setup.Cmd .",
+            "run",
+            "C:\\my.dir\\run",
+            "/usr/bin/run",
+            "run.",
+        ];
+        const SAFE_TARGETS: [&str; 4] = [
+            "tool.exe",
+            "script.ps1",
+            "wrapper.cmd.exe",
+            "C:\\Tools\\app.com",
+        ];
+        const SAFE_ARGS: [&str; 4] = ["plain", "--flag=1", "two words", "path/to/file.txt"];
 
-        for_each_case(&SEEDS, ITERATIONS, |rng| {
-            let command = format!(
-                "{}{}{}{}",
-                rng.pick(&PREFIXES),
-                rng.pick(&STEMS),
-                rng.pick(&EXTS),
-                rng.pick(&TAILS)
+        for target in DANGEROUS_TARGETS {
+            for arg in META_ARGS {
+                assert!(
+                    elevated_batch_refusal(target, &strings(&[arg])).is_some(),
+                    "expected refusal for target={target:?} arg={arg:?}"
+                );
+            }
+            assert!(
+                elevated_batch_refusal(target, &strings(&SAFE_ARGS)).is_none(),
+                "expected allow for safe args on target={target:?}"
             );
-            let args = rng.vec_of(6, |r| match r.int_in(0, 2) {
-                0 => r.any_string(12),
-                1 => format!("{}{}{}", r.pick(&WORDS), r.pick(&META), r.pick(&WORDS)),
-                _ => r.pick(&WORDS).to_string(),
-            });
-            rng.note("command", &command);
-            rng.note("args", &args);
-            let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
-            let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
-            let is_batch = leaf.ends_with(".bat") || leaf.ends_with(".cmd");
-            let has_meta = args.iter().any(|a| a.contains(META));
-            let result = elevated_batch_refusal(&command, &args);
-            assert_eq!(result.is_some(), is_batch && has_meta, "{result:?}");
-        });
+        }
+        for target in SAFE_TARGETS {
+            for arg in META_ARGS {
+                assert!(
+                    elevated_batch_refusal(target, &strings(&[arg])).is_none(),
+                    "expected allow for non-batch target={target:?} arg={arg:?}"
+                );
+            }
+        }
     }
 
     /// **Validates: Requirements 8.4**

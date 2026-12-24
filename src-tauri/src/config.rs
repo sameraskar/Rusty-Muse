@@ -437,6 +437,13 @@ pub fn load(path: &Path) -> Config {
         log::warn!(
             "config: dropped {dropped} trusted chat token(s), the level is not Trusted chat"
         );
+        crate::audit::record(
+            "computer_use",
+            "drop_trusted_chats",
+            "allowed",
+            &format!("{dropped} token(s)"),
+            "level is not Trusted chat",
+        );
     }
     config
 }
