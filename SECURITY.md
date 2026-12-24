@@ -188,7 +188,10 @@ is useful, but read it first and remove anything personal.
     running). The confirmation lists the exact effects: it stops the MCP
     bridge and the tunnel; revokes Trusted chat tokens and sets file access
     and computer use to Off; it stops the processes Rusty Muse started for
-    the AI and the child processes it can still find; processes it started
+    the AI and the child processes it can still find (on Windows these are
+    found with a process snapshot, kept only if created after their parent,
+    and ended by handle while their creation time still matches, without
+    `taskkill /T`); processes it started
     with administrator or root rights may survive, the notification
     afterwards says how many, and they stay tracked so the next press tries
     them again; it cancels any approval that is still open; and it starts a

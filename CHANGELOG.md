@@ -28,7 +28,11 @@ Beta update fixing every finding N-01 to N-16 of the re-audit of
     case.
   - N-06: an elevated Windows command is started with one command line,
     quoted by the Windows argument rules, so the arguments that run are
-    exactly the arguments you approved.
+    the arguments you approved for programs that split their command line
+    with the Windows C runtime rules. Correction: an earlier wording said
+    "exactly the arguments you approved" without this qualification, and an
+    elevated `.bat` or `.cmd` target is refused when an argument contains a
+    cmd metacharacter (`& | < > ^ % !`).
   - N-07: an elevated AI process that survives the kill switch stays
     tracked, so the next press retries it and reports it again until it has
     stopped. An exited Linux `pkexec` child is reaped and does not stay a

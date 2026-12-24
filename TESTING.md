@@ -117,7 +117,11 @@ the audit items they close.
 ## Owner machine tests for 1.2.0-beta.7
 
 These cover the beta.7 fixes a unit test cannot prove. Rows beta.7-A to
-beta.7-G are added with their fixes; only beta.7-H exists so far.
+beta.7-G are added with their fixes; only beta.7-H exists so far. Rows A to
+G will cover the new behaviours: Windows kill switch descendants found by
+snapshot and ended by handle, elevated `.bat` or `.cmd` arguments with cmd
+metacharacters refused, and the other beta.7 fixes. Their results are
+recorded only after the owner runs them.
 
 | Check | How | Expected |
 | --- | --- | --- |
