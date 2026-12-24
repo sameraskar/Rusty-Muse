@@ -690,7 +690,9 @@ fn elevated_batch_refusal_for_os(
     is_windows: bool,
     cwd: Option<&str>,
 ) -> Option<&'static str> {
-    let cwd_buf = cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok());
+    let cwd_buf = cwd
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok());
     let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|val| std::env::split_paths(&val).collect())
         .unwrap_or_default();
