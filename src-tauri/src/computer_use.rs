@@ -2344,6 +2344,29 @@ mod tests {
         assert!(elevated_batch_refusal("tool.exe", &strings(&["a&b"])).is_none());
     }
 
+    // P-03 and P-04(a) regression: extensionless commands can resolve to .bat/.cmd
+    // via PATHEXT, and quotes/parentheses can break cmd argument boundaries.
+    #[test]
+    fn elevated_extensionless_and_quote_paren_batch_args_are_refused() {
+        // P-03: extensionless targets with cmd metacharacters
+        assert!(elevated_batch_refusal("run", &strings(&["a&calc"])).is_some());
+        assert!(elevated_batch_refusal("C:\\Tools\\run", &strings(&["a|calc"])).is_some());
+        assert!(elevated_batch_refusal("C:\\my.dir\\run", &strings(&["a&calc"])).is_some());
+        assert!(elevated_batch_refusal("run.", &strings(&["a&calc"])).is_some());
+        assert!(elevated_batch_refusal("run", &strings(&["--plain", "value"])).is_none());
+        assert!(
+            elevated_batch_refusal("C:\\Tools\\tool.exe", &strings(&["a&b", "a\"b", "(x)"]))
+                .is_none()
+        );
+
+        // P-04(a): quote and parenthesis metacharacters
+        assert!(elevated_batch_refusal("run.bat", &strings(&["hello\"world"])).is_some());
+        assert!(elevated_batch_refusal("run.cmd", &strings(&["(echo)"])).is_some());
+        assert!(elevated_batch_refusal("run.bat", &strings(&["a)b"])).is_some());
+        assert!(elevated_batch_refusal("run", &strings(&["hello\"world"])).is_some());
+        assert!(elevated_batch_refusal("run.bat", &strings(&["plain", "--flag=1"])).is_none());
+    }
+
     // Feature: beta7-reaudit-fixes, Property 2: Elevated batch files with metacharacters are refused
     /// **Validates: Requirements 3.1**
     #[test]

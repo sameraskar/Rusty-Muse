@@ -984,4 +984,91 @@ mod tests {
             }
         });
     }
+
+    // P-01 regression: load must write a drop_trusted_chats audit entry when a
+    // lowered level drops stored side-chat tokens.
+    #[test]
+    fn load_audits_dropped_trusted_chat_tokens_when_level_is_not_trusted_chat() {
+        let log_dir = std::env::temp_dir().join(format!("muse-p01-audit-{}", std::process::id()));
+        crate::logging::init(&log_dir);
+        let before = crate::audit::read_recent(200)
+            .iter()
+            .filter(|line| line.contains("action=drop_trusted_chats"))
+            .count();
+
+        let cfg_path = temp_config_path("p01-drop-audit");
+        let mut lowered = Config::default();
+        lowered.computer_use.level = ComputerUseLevel::AskEveryAction;
+        lowered.computer_use.trusted_chats = vec![
+            TrustedChatSession {
+                id: "chat-1".to_string(),
+                label: "One".to_string(),
+                token: "tok-one-secret".to_string(),
+                expiry: TrustedExpiry::Minutes30,
+                created_at_epoch: 100,
+                expires_at_epoch: Some(1900),
+            },
+            TrustedChatSession {
+                id: "chat-2".to_string(),
+                label: "Two".to_string(),
+                token: "tok-two-secret".to_string(),
+                expiry: TrustedExpiry::Hours2,
+                created_at_epoch: 100,
+                expires_at_epoch: Some(7300),
+            },
+        ];
+        fs::write(
+            &cfg_path,
+            serde_json::to_string(&lowered).expect("serialize lowered config"),
+        )
+        .expect("write lowered config");
+        let loaded = load(&cfg_path);
+        assert!(loaded.computer_use.trusted_chats.is_empty());
+
+        let after_lines = crate::audit::read_recent(200);
+        let after = after_lines
+            .iter()
+            .filter(|line| line.contains("action=drop_trusted_chats"))
+            .count();
+        assert_eq!(
+            after,
+            before + 1,
+            "expected one drop_trusted_chats audit entry at load"
+        );
+        assert!(
+            after_lines.iter().any(|line| {
+                line.contains("subsystem=computer_use")
+                    && line.contains("action=drop_trusted_chats")
+                    && line.contains("2 token(s)")
+            }),
+            "expected 2 token(s) in drop_trusted_chats audit entry"
+        );
+
+        let keep_path = temp_config_path("p01-keep-audit");
+        let mut kept = Config::default();
+        kept.computer_use.level = ComputerUseLevel::TrustedChat;
+        kept.computer_use.trusted_chats = vec![TrustedChatSession {
+            id: "chat-keep".to_string(),
+            label: "Keep".to_string(),
+            token: "tok-keep-secret".to_string(),
+            expiry: TrustedExpiry::Forever,
+            created_at_epoch: 100,
+            expires_at_epoch: None,
+        }];
+        fs::write(
+            &keep_path,
+            serde_json::to_string(&kept).expect("serialize kept config"),
+        )
+        .expect("write kept config");
+        let loaded_keep = load(&keep_path);
+        assert_eq!(loaded_keep.computer_use.trusted_chats.len(), 1);
+        let final_count = crate::audit::read_recent(200)
+            .iter()
+            .filter(|line| line.contains("action=drop_trusted_chats"))
+            .count();
+        assert_eq!(final_count, before + 1);
+
+        let _ = fs::remove_dir_all(cfg_path.parent().expect("parent"));
+        let _ = fs::remove_dir_all(keep_path.parent().expect("parent"));
+    }
 }
