@@ -1084,6 +1084,110 @@ fn gate_input(
     }
 }
 
+/// Pure gating decision for `computer_run_command`. Currently delegates to
+/// `decide_action_gate_with_policy` so Group 1A reproduces beta.8 refusing
+/// `computer_run_command` while Rusty Muse's own window is foreground.
+pub fn decide_run_command_gate(
+    cfg: &ComputerUseConfig,
+    command: &str,
+    fg: Option<&ForegroundApp>,
+    action_is_elevated: bool,
+    trusted_active: bool,
+    own_pid: u32,
+    modal_open: bool,
+) -> ActionGate {
+    if command_is_denied(command, &cfg.denied_apps) {
+        return ActionGate::Refuse("command refused: it is on the denied apps list");
+    }
+    decide_action_gate_with_policy(
+        cfg,
+        fg,
+        action_is_elevated,
+        trusted_active,
+        own_pid,
+        modal_open,
+    )
+}
+
+fn gate_command(
+    command: &str,
+    summary: &str,
+    cfg: &ComputerUseConfig,
+    auth: &AuthContext,
+    action_is_elevated: bool,
+) -> Result<(), String> {
+    let fg = backend_foreground_app().ok();
+    let app_label = fg
+        .as_ref()
+        .map(|app| app.process_name.as_str())
+        .unwrap_or("unknown");
+    let chat_tag = auth.chat_label.as_deref().unwrap_or("main");
+    let now = config::now_epoch_secs();
+    let trusted_active = effective_trust(cfg, auth, now);
+    match decide_run_command_gate(
+        cfg,
+        command,
+        fg.as_ref(),
+        action_is_elevated,
+        trusted_active,
+        std::process::id(),
+        crate::own_ui::modal_open(),
+    ) {
+        ActionGate::Refuse(reason) => {
+            audit::record(
+                "computer_use",
+                "computer_run_command",
+                "denied",
+                app_label,
+                &format!("chat={chat_tag} elevated={action_is_elevated} {reason}"),
+            );
+            Err(reason.to_string())
+        }
+        ActionGate::Prompt => {
+            let elev_note = if action_is_elevated {
+                "YES (elevated / admin)"
+            } else {
+                "no"
+            };
+            let detail = format!(
+                "Action: computer_run_command\nChat: {chat_tag}\nTarget app: {app_label}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
+            );
+            let epoch = kill_epoch();
+            let outcome = dialogs::ask_bridge_approval(
+                "Rusty Muse computer use approval",
+                "Allow local computer action?",
+                &detail,
+            );
+            if outcome != dialogs::ApprovalOutcome::Approved {
+                let reason = dialogs::approval_audit_reason(outcome);
+                audit::record(
+                    "computer_use",
+                    "computer_run_command",
+                    "denied",
+                    app_label,
+                    &format!("chat={chat_tag} {reason}"),
+                );
+                if outcome == dialogs::ApprovalOutcome::TimedOut {
+                    return Err(reason.to_string());
+                }
+                return Err("user denied computer use action".to_string());
+            }
+            if !approval_still_valid(epoch, kill_epoch()) {
+                audit::record(
+                    "computer_use",
+                    "computer_run_command",
+                    "denied",
+                    app_label,
+                    &format!("chat={chat_tag} kill switch ran while approval was pending"),
+                );
+                return Err("approval voided by the kill switch".to_string());
+            }
+            Ok(())
+        }
+        ActionGate::Proceed => Ok(()),
+    }
+}
+
 const SCREENSHOT_REFUSED: &str =
     "screenshot refused while a Rusty Muse settings, update or approval window is open";
 
@@ -1352,7 +1456,7 @@ pub fn call_tool_with_live_denied(
                 return Err(reason.to_string());
             }
             let summary = approval_summary(command, &cmd_args, cwd, elevated);
-            gate_input("computer_run_command", &summary, cfg, auth, elevated)?;
+            gate_command(command, &summary, cfg, auth, elevated)?;
             if command_is_denied(command, &live_denied()) {
                 audit::record(
                     "computer_use",
@@ -1802,6 +1906,126 @@ mod tests {
         let app = app_with_pid(Some(own()));
         let gate = decide_action_gate_with_policy(&cfg, Some(&app), false, true, own(), false);
         assert!(matches!(gate, ActionGate::Refuse(_)), "got {gate:?}");
+    }
+
+    // beta.9: computer_run_command must work while Rusty Muse's chat window is
+    // foreground, while still honouring elevated policy and Trusted chat.
+    #[test]
+    fn run_command_is_allowed_while_rusty_muse_chat_window_is_foreground() {
+        let own_fg = app_with_pid(Some(own()));
+        let trusted = ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            elevated_policy: ElevatedPolicy::Ask,
+            ..ComputerUseConfig::default()
+        };
+        assert_eq!(
+            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), false, true, own(), false),
+            ActionGate::Proceed
+        );
+        assert_eq!(
+            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), true, true, own(), false),
+            ActionGate::Prompt
+        );
+
+        let ask = ComputerUseConfig {
+            level: ComputerUseLevel::AskEveryAction,
+            elevated_policy: ElevatedPolicy::Ask,
+            ..ComputerUseConfig::default()
+        };
+        assert_eq!(
+            decide_run_command_gate(&ask, "cmd.exe", Some(&own_fg), false, false, own(), false),
+            ActionGate::Prompt
+        );
+
+        let refuse_elev = ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            elevated_policy: ElevatedPolicy::AlwaysRefuse,
+            ..ComputerUseConfig::default()
+        };
+        assert!(matches!(
+            decide_run_command_gate(
+                &refuse_elev,
+                "cmd.exe",
+                Some(&own_fg),
+                true,
+                true,
+                own(),
+                false
+            ),
+            ActionGate::Refuse(_)
+        ));
+
+        let allow_elev = trusted_chat_always_allow();
+        assert_eq!(
+            decide_run_command_gate(
+                &allow_elev,
+                "cmd.exe",
+                Some(&own_fg),
+                true,
+                true,
+                own(),
+                false
+            ),
+            ActionGate::Proceed
+        );
+    }
+
+    // beta.9: modal dialogs, denylist, levels, and input guards remain strict.
+    #[test]
+    fn run_command_keeps_modal_denylist_level_and_input_guards_unchanged() {
+        let own_fg = app_with_pid(Some(own()));
+        let trusted = trusted_chat_always_allow();
+        assert!(matches!(
+            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), false, true, own(), true),
+            ActionGate::Refuse(_)
+        ));
+
+        let denied_cfg = ComputerUseConfig {
+            level: ComputerUseLevel::TrustedChat,
+            elevated_policy: ElevatedPolicy::AlwaysAllow,
+            denied_apps: strings(&["cmd.exe"]),
+            ..ComputerUseConfig::default()
+        };
+        assert!(matches!(
+            decide_run_command_gate(
+                &denied_cfg,
+                "cmd.exe",
+                Some(&own_fg),
+                false,
+                true,
+                own(),
+                false
+            ),
+            ActionGate::Refuse(_)
+        ));
+
+        for level in [ComputerUseLevel::Off, ComputerUseLevel::ObserveOnly] {
+            let cfg = ComputerUseConfig {
+                level,
+                elevated_policy: ElevatedPolicy::AlwaysAllow,
+                ..ComputerUseConfig::default()
+            };
+            assert!(matches!(
+                decide_run_command_gate(&cfg, "cmd.exe", Some(&own_fg), false, true, own(), false),
+                ActionGate::Refuse(_)
+            ));
+        }
+
+        // Expired or cooldown Trusted chat falls back to Prompt.
+        assert_eq!(
+            decide_run_command_gate(&trusted, "cmd.exe", Some(&own_fg), false, false, own(), false),
+            ActionGate::Prompt
+        );
+
+        // Mouse/keyboard/typing guards remain strictly unchanged.
+        assert_eq!(
+            decide_action_gate_with_policy(&trusted, Some(&own_fg), false, true, own(), false),
+            ActionGate::Refuse("input aimed at Rusty Muse itself is refused")
+        );
+        assert_eq!(
+            pre_inject_check(Some(&own_fg), Some(own()), &[], own(), false),
+            Err("input aimed at Rusty Muse itself is refused")
+        );
     }
 
     // A-03 regression: no AI input reaches any app while an approval dialog is open.
