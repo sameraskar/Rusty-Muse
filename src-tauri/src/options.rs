@@ -275,6 +275,13 @@ pub fn kill_switch_audit_detail(report: &computer_use::KillReport) -> String {
     )
 }
 
+/// Runs the tunnel stop and config update steps for `execute_kill_switch`.
+/// Currently keeps beta.8's save-before-stop order so Group 2A reproduces Q-02.
+fn run_kill_switch_tunnel_stop_and_config(stop_tunnel: impl FnOnce(), save_config: impl FnOnce()) {
+    save_config();
+    stop_tunnel();
+}
+
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
 /// chat sessions, stops the processes Rusty Muse started for the AI and the
 /// child processes it can still find (elevated ones may survive and are
@@ -282,18 +289,25 @@ pub fn kill_switch_audit_detail(report: &computer_use::KillReport) -> String {
 pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     computer_use::bump_kill_epoch();
     let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
-    windowing::change_config(app, |cfg| {
-        cfg.file_access.level = FileAccessLevel::Off;
-        cfg.computer_use.level = ComputerUseLevel::Off;
-        cfg.computer_use.trusted_expires_at = None;
-        cfg.computer_use.trusted_chats.clear();
-        cfg.computer_use.trust_cooldown_until = Some(cooldown_until);
-        cfg.tunnel_enabled = false;
-    });
-    let report = computer_use::kill_ai_processes();
+    let mut report = computer_use::KillReport::default();
+    run_kill_switch_tunnel_stop_and_config(
+        || {
+            report = computer_use::kill_ai_processes();
+            tunnel::stop();
+            mcp_server::stop();
+        },
+        || {
+            windowing::change_config(app, |cfg| {
+                cfg.file_access.level = FileAccessLevel::Off;
+                cfg.computer_use.level = ComputerUseLevel::Off;
+                cfg.computer_use.trusted_expires_at = None;
+                cfg.computer_use.trusted_chats.clear();
+                cfg.computer_use.trust_cooldown_until = Some(cooldown_until);
+                cfg.tunnel_enabled = false;
+            });
+        },
+    );
     let detail = kill_switch_audit_detail(&report);
-    tunnel::stop();
-    mcp_server::stop();
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
     audit::record("bridge", "kill_switch", "killed", source, &detail);
     let cfg = app.state::<AppCore>().config_snapshot();
@@ -980,6 +994,29 @@ mod tests {
                 );
                 let close_val = crate::reconnect_ui::reconnect_close_enabled(false, active);
                 assert!(!close_val);
+                saved_enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+            },
+        );
+        assert!(!saved_enabled.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    // Q-02 regression: execute_kill_switch must stop the tunnel before saving
+    // tunnel_enabled=false so reconnect_ui::finish cannot race and write true.
+    #[test]
+    fn kill_switch_stops_tunnel_before_saving_config() {
+        let worker_active = std::sync::atomic::AtomicBool::new(true);
+        let saved_enabled = std::sync::atomic::AtomicBool::new(true);
+        run_kill_switch_tunnel_stop_and_config(
+            || {
+                worker_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            },
+            || {
+                let active = worker_active.load(std::sync::atomic::Ordering::SeqCst);
+                assert!(
+                    !active,
+                    "kill switch must stop tunnel before saving tunnel_enabled=false"
+                );
+                assert!(!crate::reconnect_ui::reconnect_close_enabled(false, active));
                 saved_enabled.store(false, std::sync::atomic::Ordering::SeqCst);
             },
         );

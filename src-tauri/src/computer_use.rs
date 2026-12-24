@@ -75,9 +75,11 @@ pub struct KillReport {
     pub stuck_pids: Vec<u32>,
 }
 
-/// Records surviving descendant PIDs into `report` (deduplicated and sorted).
-fn record_tree_survivors(report: &mut KillReport, descendant_pids: &[u32]) {
-    for &dpid in descendant_pids {
+/// Records surviving descendant `(pid, start_time)` entries into `report`
+/// (deduplicated and sorted). In Group 2A, does not re-track them yet so the
+/// regression test reproduces beta.8 Q-01.
+fn record_tree_survivors(report: &mut KillReport, descendants: &[(u32, u64)]) {
+    for &(dpid, _) in descendants {
         if !report.stuck_pids.contains(&dpid) && !report.elevated_pids.contains(&dpid) {
             report.stuck_pids.push(dpid);
         }
@@ -160,18 +162,18 @@ fn reap_within(child: &mut Child, limit: Duration) -> bool {
 
 /// Stops a child Rusty Muse holds a handle for, with its descendants. The
 /// held handle keeps the PID from being reused while the tree is signalled.
-/// Returns `(root_stopped, surviving_descendant_pids)`.
-fn stop_owned_child(child: &mut Child, started: Option<u64>) -> (bool, Vec<u32>) {
+/// Returns `(root_stopped, surviving_descendants_with_start)`.
+fn stop_owned_child(child: &mut Child, started: Option<u64>) -> (bool, Vec<(u32, u64)>) {
     let surviving = kill_pid_tree(child.id(), started);
     let _ = child.kill();
     (reap_within(child, KILL_WAIT), surviving)
 }
 
 /// Tries to stop an elevated process Rusty Muse has no handle for, and
-/// returns `(may_still_be_running, surviving_descendant_pids)`. It is
+/// returns `(may_still_be_running, surviving_descendants_with_start)`. It is
 /// signalled only while its start time still matches the recorded one; with
 /// no recorded start time it is never signalled.
-fn elevated_survives(pid: u32, started: Option<u64>) -> (bool, Vec<u32>) {
+fn elevated_survives(pid: u32, started: Option<u64>) -> (bool, Vec<(u32, u64)>) {
     let Some(started) = started else {
         return (true, Vec::new());
     };
@@ -249,7 +251,7 @@ pub fn kill_ai_processes() -> KillReport {
 /// The kill switch with an injectable stopper for handle-less elevated
 /// entries. `stop_elevated` returns `(root_stopped, surviving_descendants)`.
 fn kill_ai_processes_with(
-    mut stop_elevated: impl FnMut(&Tracked) -> (bool, Vec<u32>),
+    mut stop_elevated: impl FnMut(&Tracked) -> (bool, Vec<(u32, u64)>),
 ) -> KillReport {
     let mut entries = match SPAWNED.lock() {
         Ok(mut list) => std::mem::take(&mut *list),
@@ -368,9 +370,9 @@ fn terminate_if_unchanged(pid: u32, start: u64) -> bool {
 /// Stops `pid` and its descendants. Descendants come from a process snapshot
 /// and count only when created after their parent; each is ended by handle
 /// while its creation time still matches the snapshot. Returns any descendant
-/// PIDs that could not be stopped.
+/// `(pid, start_time)` pairs that could not be stopped.
 #[cfg(windows)]
-fn kill_pid_tree(pid: u32, recorded_start: Option<u64>) -> Vec<u32> {
+fn kill_pid_tree(pid: u32, recorded_start: Option<u64>) -> Vec<(u32, u64)> {
     let Some(root_start) = recorded_start.or_else(|| process_start_time(pid)) else {
         return Vec::new();
     };
@@ -379,7 +381,7 @@ fn kill_pid_tree(pid: u32, recorded_start: Option<u64>) -> Vec<u32> {
     for target in select_descendants(&procs, pid, root_start) {
         if let Some(&(_, _, start)) = procs.iter().find(|p| p.0 == target) {
             if !terminate_if_unchanged(target, start) && process_start_time(target) == Some(start) {
-                surviving.push(target);
+                surviving.push((target, start));
             }
         }
     }
@@ -444,7 +446,7 @@ fn descendant_still_matches(pid: u32, ppid: u32, start: u64) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<u32> {
+fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<(u32, u64)> {
     let mut descendants = Vec::new();
     collect_descendants(pid, &mut descendants);
     let mut surviving = Vec::new();
@@ -484,7 +486,7 @@ fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<u32> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             if descendant_still_matches(target, ppid, start) {
-                surviving.push(target);
+                surviving.push((target, start));
             }
         }
     }
@@ -2443,9 +2445,52 @@ mod tests {
     #[test]
     fn surviving_descendant_pids_are_counted_and_named_in_report() {
         let mut report = KillReport::default();
-        record_tree_survivors(&mut report, &[7001, 7002]);
+        record_tree_survivors(&mut report, &[(7001, 10), (7002, 20)]);
         assert_eq!(report.stuck, 2);
         assert_eq!(report.stuck_pids, vec![7001, 7002]);
+    }
+
+    // Q-01 regression: a surviving descendant of an exited root stays tracked
+    // with its start time so subsequent kill switch presses retry it.
+    #[test]
+    fn surviving_descendant_stays_tracked_and_is_retried_on_next_kill_press() {
+        let _guard = kill_test_guard();
+        let _drain = DrainOnDrop;
+        let pid = std::process::id();
+        let started = process_start_time(pid).expect("start time for test process");
+        if let Ok(mut list) = SPAWNED.lock() {
+            list.push(Tracked {
+                child: None,
+                pid,
+                elevated: true,
+                started: None,
+            });
+        }
+        let first = kill_ai_processes_with(|_| (true, vec![(pid, started)]));
+        assert_eq!(first.killed, 1, "root stopped");
+        assert_eq!(first.stuck, 1, "descendant survived");
+        assert_eq!(first.stuck_pids, vec![pid]);
+        assert!(
+            spawned_contains(pid),
+            "surviving descendant must stay tracked for retry"
+        );
+
+        let second = kill_ai_processes_with(|entry| {
+            assert_eq!(entry.pid, pid);
+            assert_eq!(entry.started, Some(started));
+            (false, Vec::new())
+        });
+        assert_eq!(second.stuck, 1);
+        assert_eq!(second.stuck_pids, vec![pid]);
+        assert!(spawned_contains(pid));
+
+        let third = kill_ai_processes_with(|entry| {
+            assert_eq!(entry.pid, pid);
+            (true, Vec::new())
+        });
+        assert_eq!(third.killed, 1);
+        assert_eq!(third.stuck, 0);
+        assert!(!spawned_contains(pid));
     }
 
     // M-11: an elevated entry with no start time can never be signalled. It is
