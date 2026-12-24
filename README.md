@@ -109,14 +109,19 @@ arguments ask for `-Verb RunAs`, is treated as elevated whatever the
 `elevated` argument says, and a command whose name is in the denylist is
 refused.
 
-**Rusty Muse's own windows.** Mouse, keyboard and typing actions aimed at a
-window of Rusty Muse itself are refused and audited at every level, and every
-such action is refused while an approval dialog or the kill switch
-confirmation is open or when the foreground window is unknown. The check
-repeats right before input is sent, after any approval closes.
+**Rusty Muse's own windows.** Mouse, keyboard and typing actions and
+`computer_run_command` are refused and audited at every level while any
+Rusty Muse window is in front, including the muse.ai chat window you type the
+request into. Bring the app the AI should work in to the front first. The
+same actions are refused while an approval dialog or the kill switch
+confirmation is open. Mouse, keyboard and typing actions are also refused
+when the foreground window is unknown, and their check repeats right before
+input is sent, after any approval closes.
 `computer_screenshot` is refused while Rusty Options,
 the update popup, the reconnect popup, an approval dialog or the kill switch
-confirmation is open. Rusty Options shows the bearer token and side-chat
+confirmation is open. An open Rusty Options, update or reconnect window
+blocks screenshots even while minimized; close it to allow them again.
+Rusty Options shows the bearer token and side-chat
 tokens masked: **Show** reveals one for 30 seconds or until the window loses
 focus, and **Copy** works without revealing it. Screenshots larger than 8 MB
 of PNG data are downscaled and the result says by which factor.

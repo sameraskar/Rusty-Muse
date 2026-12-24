@@ -760,7 +760,7 @@ pub fn tool_definitions(level: ComputerUseLevel) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "computer_run_command",
-            "description": "Launch a process or command whose PID tree is tracked so the Kill Switch can stop AI-started processes without touching user apps. Elevated execution respects elevated_policy (Ask by default).",
+            "description": "Launch a process or command whose PID tree is tracked so the Kill Switch can stop the processes Rusty Muse started for the AI and the child processes it can still find. Refused while a Rusty Muse window is in front. Elevated execution respects elevated_policy (Ask by default).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

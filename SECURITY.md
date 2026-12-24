@@ -155,16 +155,20 @@ is useful, but read it first and remove anything personal.
     On Linux the foreground app is identified by the basename of
     `/proc/<pid>/exe`, with `comm` only as a fallback.
   - **Rusty Muse's own windows.** The foreground lookup returns the window
-    owner's process ID, and mouse, keyboard and typing actions aimed at a
-    window of the Rusty Muse process are refused and audited at every level
-    and elevated policy. While an approval dialog or the kill switch
-    confirmation is open, every such action is refused, whoever sent it.
-    Input is also refused when the foreground window or its process is
-    unknown. The check repeats right before input is sent, under a lock that
-    keeps a new dialog from opening until the input finishes.
-    `computer_screenshot` is refused, with an audit entry, while Rusty
-    Options, the update popup, the reconnect popup, an approval dialog or the
-    kill switch confirmation is open. Rusty Options and the reconnect popup
+    owner's process ID. Mouse, keyboard and typing actions and
+    `computer_run_command` are refused and audited at every level and
+    elevated policy while any window of the Rusty Muse process is in front,
+    including the muse.ai chat window, so the user brings the target app to
+    the front first. While an approval dialog or the kill switch confirmation
+    is open, every such action is refused, whoever sent it. Mouse, keyboard
+    and typing input is also refused when the foreground window or its
+    process is unknown. That input check repeats right before input is sent,
+    under a lock that keeps a new dialog from opening until the input
+    finishes. `computer_screenshot` is refused, with an audit entry, while
+    Rusty Options, the update popup, the reconnect popup, an approval dialog
+    or the kill switch confirmation is open. The window count covers open
+    windows, not visible ones, so a minimized Rusty Options, update or
+    reconnect window still blocks screenshots. Rusty Options and the reconnect popup
     show tokens masked; **Show** reveals one for 30 seconds or until the
     window loses focus, and **Copy** never unmasks it. A screenshot is capped
     at 8 MB of PNG data and downscaled to fit.
