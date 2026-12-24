@@ -3,6 +3,25 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.9] - 2026-12-24
+Beta update allowing `computer_run_command` while Rusty Muse's chat window is
+foreground and fixing Q-01 to Q-03 from `REAUDIT-beta8.md`. Stable Windows
+`1.1.6` and `latest.json` remain untouched.
+- `computer_run_command` own-window exemption: added `decide_run_command_gate`
+  and `gate_command`, removing only the own-window foreground refusal for
+  `computer_run_command`. Open approval/kill switch dialogs, `off`/
+  `observe_only`, `denied_apps` (plus live post-approval re-check),
+  `elevated_policy`, Trusted chat expiry/cooldown, and approval prompts remain
+  enforced. Mouse, keyboard, typing, and screenshot guards are unchanged.
+- Q-01: surviving descendants whose root already exited are re-tracked with
+  their verified start time so later kill switch presses retry them safely.
+- Q-02: `execute_kill_switch` stops the tunnel and MCP server before saving
+  `tunnel_enabled = false`, closing the reverse reconnect-popup race.
+- Q-03: `elevated_batch_refusal_with_env` scopes cmd metacharacter refusal to
+  Windows and resolves extensionless targets through `cwd`, `PATH`, and
+  `PATHEXT` (allowing only resolved `.exe`/`.com` binaries and failing closed
+  otherwise).
+
 ## [1.2.0-beta.8] - 2026-12-24
 Beta update fixing every finding P-01 to P-08 of the re-audit of
 `1.2.0-beta.7`. Stable Windows `1.1.6` and `latest.json` remain untouched.

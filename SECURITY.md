@@ -144,8 +144,8 @@ is useful, but read it first and remove anything personal.
     RAII guard (disarmed only after the verified rename succeeds), and
     `tauri-plugin-single-instance` is registered first in `main.rs` so a
     second launch exits before `cleanup_stale` runs. Disabling, cancelling or
-    removing the tunnel stops the worker before saving `tunnel_enabled =
-    false`. The
+    removing the tunnel, and the kill switch, stop the worker before saving
+    `tunnel_enabled = false`. The
     Connector URL and the bearer token change on every tunnel or app restart.
   - Computer use supports `off`, `observe_only`, `ask_every_action`,
     `trusted_allowlist` and `trusted_chat` (with `30m`, `2h` or `forever`
@@ -162,20 +162,25 @@ is useful, but read it first and remove anything personal.
     shows the command, the arguments (200 characters each, 2000 in total) and
     the working directory; the audit line records only the argument count.
     The approved arguments are the ones that run only for programs that split
-    their command line with the Windows C runtime rules; an elevated `.bat`,
-    `.cmd` or extensionless target (which Windows `PATHEXT` can resolve to
-    `.bat` or `.cmd`) is refused when an argument contains a cmd metacharacter
-    (`& | < > ^ % ! " ( )`). Fallback approval message boxes carry a unique
-    caption each.
+    their command line with the Windows C runtime rules; on Windows, an
+    elevated `.bat` or `.cmd` target is refused when an argument contains a
+    cmd metacharacter (`& | < > ^ % ! " ( )`), and an extensionless target is
+    resolved through `cwd`, `PATH` and `PATHEXT` (allowing only resolved
+    `.exe`/`.com` binaries and failing closed otherwise). Non-Windows targets
+    are not subject to `cmd.exe` reparsing. Fallback approval message boxes
+    carry a unique caption each.
     On Linux the foreground app is identified by the basename of
     `/proc/<pid>/exe`, with `comm` only as a fallback.
   - **Rusty Muse's own windows.** The foreground lookup returns the window
-    owner's process ID. Mouse, keyboard and typing actions and
-    `computer_run_command` are refused and audited at every level and
-    elevated policy while any window of the Rusty Muse process is in front,
-    including the muse.ai chat window, so the user brings the target app to
-    the front first. While an approval dialog or the kill switch confirmation
-    is open, every such action is refused, whoever sent it. Mouse, keyboard
+    owner's process ID. Mouse, keyboard and typing actions are refused and
+    audited at every level and elevated policy while any window of the Rusty
+    Muse process is in front, including the muse.ai chat window, so the user
+    brings the target app to the front first. `computer_run_command` is
+    allowed while Rusty Muse is in front, while still enforcing level checks,
+    `denied_apps`, `elevated_policy`, Trusted chat expiry/cooldown and
+    approval prompts. While an approval dialog or the kill switch confirmation
+    is open, every such action (including `computer_run_command`) is refused,
+    whoever sent it. Mouse, keyboard
     and typing input is also refused when the foreground window or its
     process is unknown. That input check repeats right before input is sent,
     under a lock that keeps a new dialog from opening until the input
@@ -205,8 +210,8 @@ is useful, but read it first and remove anything personal.
     and ended by handle while their creation time still matches, without
     `taskkill /T`); processes that survive (elevated, stuck, or surviving
     descendants) are counted and named by PID in the notification and audit
-    log, and elevated survivors stay tracked so the next press tries
-    them again; it cancels any approval that is still open; and it starts a
+    log, and stay tracked (with their handle or verified start time) so the
+    next press tries them again; it cancels any approval that is still open; and it starts a
     30-minute cooldown before Trusted chat can be used again. Rusty Muse keeps the
     handle of every process it starts for the AI and prunes exited ones, so a
     PID the OS has reused for another program is never signalled. A second

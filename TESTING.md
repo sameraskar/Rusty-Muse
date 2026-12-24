@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.8` (`Rusty-Muse-1.2.0-beta.8-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.9` (`Rusty-Muse-1.2.0-beta.9-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -114,6 +114,20 @@ the audit items they close.
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
 
+## Owner machine tests for 1.2.0-beta.9
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.9-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.8, beta.7, beta.6, beta.5 and beta.4 rows stay
+part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.9-A (`computer_run_command` with Rusty Muse foreground) | Keep the Rusty Muse chat window focused. Ask the AI for a non-elevated `computer_run_command` at `trusted_chat` and again at `ask_every_action`, and for a click and screenshot | `computer_run_command` runs at `trusted_chat` and prompts at `ask_every_action` while Rusty Muse is in front; click on Rusty Muse is still refused and audited; screenshot stays refused while Options/dialog is open | not run |
+| beta.9-B (Q-01 surviving descendant retried) | Trigger the kill switch with a tracked tree that leaves a descendant alive, then press the kill switch again | First press counts and names the surviving descendant PID; second press retries it and clears it once gone | not run |
+| beta.9-C (Q-02 kill switch during reconnect popup) | While the reconnect popup is open, trigger and confirm the kill switch, then close the popup | Tunnel stops before config saves, `tunnel_enabled` stays off, and no `cloudflared` runs on restart | not run |
+| beta.9-D (Q-03 Windows `PATHEXT` resolution) | Put `mytool.exe` on `PATH` (no `.bat`/`.cmd` shadowing it) and `run.bat` in a test dir; run elevated `mytool` with `(x)` and elevated `run` with `a&calc` | `mytool` is allowed to reach approval (native `.exe`); `run` is refused before UAC | not run |
+
 ## Owner machine tests for 1.2.0-beta.8
 
 All rows below are **not run**. Run them on
@@ -176,7 +190,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 | --- | --- | --- |
 | beta.5-A (update from beta.4 with tunnel running) | On `1.2.0-beta.4`, enable a bridge and **Enable tunnel** until **Ready**, then accept the update to `1.2.0-beta.5` with **Install now**. While the installer runs, and again after the new version has started, run `Get-Process cloudflared` in PowerShell | An update runs the installed beta.4 updater, which does not stop the tunnel and writes no reconnect marker. While the installer runs, the beta.4 `cloudflared` may still be listed. At the first beta.5 start, `cleanup_stale` ends any `cloudflared` running from Rusty Muse's own `tunnel/` folder, and the log says how many it ended. After the start `Get-Process cloudflared` finds at most the one new tunnel process |
 | beta.5-B (no reconnect popup after beta.4) | After beta.5-A, look at the first start of the new version and open **Rusty Options** | No **Tunnel reconnect needed** popup appears, because beta.4 saved no marker. The tunnel was enabled, so it starts again by itself and **Rusty Options** shows a new Connector URL and a new masked token; paste the new pair into muse.ai. The stop, marker and popup path first runs on an update from beta.5, see beta.6-A and beta.6-B |
-| beta.5-C (own-window refusal) | Computer use at `trusted_chat`, elevated policy `Ask`. Ask the AI for an elevated `computer_run_command`, and while the approval dialog is open have it click the **Allow** coordinates. Then open **Rusty Options** and ask for a click inside it and a `computer_screenshot` | The click on the approval dialog is refused and audited, the dialog stays open for you. The click inside Rusty Options is refused and audited. The screenshot is refused with an error saying a Rusty Muse settings, update or approval window is open |
+| beta.5-C (own-window refusal) | Computer use at `trusted_chat`, elevated policy `Ask`. Ask the AI for an elevated `computer_run_command`, and while the approval dialog is open have it click the **Allow** coordinates. Then open **Rusty Options** and ask for a click inside it and a `computer_screenshot` | The click on the approval dialog is refused and audited, the dialog stays open for you. The click inside Rusty Options is refused and audited. The screenshot is refused with an error saying a Rusty Muse settings, update or approval window is open. (From `1.2.0-beta.9`, `computer_run_command` itself is allowed while Rusty Muse is foreground; clicks, typing and screenshots remain refused.) |
 | beta.5-D (masked tokens) | Open **Rusty Options** with the bridge on and one side-chat token. Press **Show** on the bearer token, wait 30 seconds; press **Show** again and click another window; press **Copy** on a masked token and paste it into Notepad | Tokens are masked by default. **Show** reveals the value, which masks again after 30 seconds or as soon as the window loses focus. **Copy** pastes the full token while the field stays masked |
 | beta.5-E (approval timeout) | Computer use at `ask_every_action`, ask for one mouse click and leave the approval dialog alone for two minutes | After 120 seconds the dialog closes by itself, the action is denied, and the audit log has the denial |
 | beta.5-F (kill switch with an elevated AI process) | Start Notepad yourself. Ask the AI to run one ordinary command (for example `ping -t 127.0.0.1`) and one elevated command, confirming the UAC prompt. Trigger the kill switch and confirm | The ordinary AI process tree ends. If the elevated one survives, the notification says how many elevated processes may still run, and the audit line says the same. Your own Notepad stays open |
@@ -232,7 +246,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.8-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.9-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
