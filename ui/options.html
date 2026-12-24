@@ -427,7 +427,7 @@
         <select id="computer-trusted-expiry">
           <option value="30m">30 minutes</option>
           <option value="2h">2 hours</option>
-          <option value="forever">Forever (until revoke, disable, or kill switch)</option>
+          <option value="forever">Forever (until revoke, kill switch, or leaving Trusted chat)</option>
         </select>
       </div>
       <div class="row">
@@ -475,7 +475,7 @@
         <button id="refresh-audit" class="secondary" type="button">Refresh audit log</button>
       </div>
       <p class="muted">
-        Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while the dialog is open for an emergency bypass). Effects: stops bridge, tunnel, and all Trusted chat sessions; kills ONLY AI-started processes/PID trees; leaves your own apps untouched and your PC as is; starts a 30-minute trust cooldown.
+        Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while the dialog is open for an emergency bypass). Effects: stops the MCP bridge and the tunnel; revokes Trusted chat tokens and sets file access and computer use to Off; stops the processes Rusty Muse started for the AI and the child processes it can still find; processes it started with administrator or root rights may survive, and the notification afterwards says how many; cancels any approval that is still open; starts a 30-minute cooldown before Trusted chat can be used again.
       </p>
       <pre id="audit-log" class="audit">No audit entries yet.</pre>
     </section>

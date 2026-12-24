@@ -239,8 +239,9 @@ pub fn kill_switch_toast(killed: usize, survivors: usize) -> String {
 }
 
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
-/// chat sessions, kills ONLY AI-started process PID trees (leaving user apps
-/// untouched), and activates a 30-minute trust cooldown.
+/// chat sessions, stops the processes Rusty Muse started for the AI and the
+/// child processes it can still find (elevated ones may survive and are
+/// reported), and activates a 30-minute trust cooldown.
 pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     computer_use::bump_kill_epoch();
     let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
@@ -701,6 +702,11 @@ pub fn trusted_chat_creation_allowed(
     cfg: &config::ComputerUseConfig,
     now: u64,
 ) -> Result<(), String> {
+    if cfg.level != ComputerUseLevel::TrustedChat {
+        return Err(
+            "Switch Computer use to Trusted chat before creating a side-chat token.".to_string(),
+        );
+    }
     if computer_use::is_trust_cooldown_active(cfg, now) {
         return Err(
             "Kill switch 30-minute trust cooldown is active; wait before creating a Trusted chat."
