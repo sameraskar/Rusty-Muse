@@ -404,16 +404,28 @@ pub fn implies_elevation(command: &str, args: &[String]) -> bool {
         return true;
     }
     // Words across all arguments, so `-Verb RunAs` is caught whether it arrives
-    // as two arguments or inside one `-Command` string.
+    // as two arguments or inside one `-Command` string. Each word is lowercased,
+    // loses its quote characters and its trailing `;`, `)` and `,`, so
+    // `-Verb 'RunAs';` and `-Verb:"RunAs",` read as the plain spelling.
     let words: Vec<String> = args
         .iter()
         .flat_map(|arg| arg.split_whitespace())
-        .map(str::to_lowercase)
+        .map(normalise_elevation_word)
         .collect();
     words.iter().any(|word| word == "-verb:runas")
         || words
             .windows(2)
-            .any(|pair| pair[0] == "-verb" && pair[1] == "runas")
+            .any(|pair| matches!(pair[0].as_str(), "-verb" | "-verb:") && pair[1] == "runas")
+}
+
+/// Lowercases `word`, drops `'` and `"`, and trims trailing `;`, `)` and `,`.
+fn normalise_elevation_word(word: &str) -> String {
+    let unquoted: String = word
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    unquoted.trim_end_matches([';', ')', ',']).to_string()
 }
 
 /// Returns `true` when the command's executable is on the denied apps list.
@@ -438,11 +450,43 @@ pub fn ps_single_quote(s: &str) -> String {
 }
 
 /// Builds one Windows command line that `CommandLineToArgvW` splits back into
-/// `args`. Beta.5 behaviour: the arguments are joined with spaces, which is
-/// what `Start-Process -ArgumentList @(...)` does.
-#[cfg(test)]
+/// `args`, using the MSVC rules: an argument that is empty or holds a space,
+/// tab, newline, vertical tab or `"` is wrapped in quotes; inside the quotes a
+/// run of n backslashes becomes 2n+1 before a `"` (which is then literal), 2n
+/// before the closing quote, and stays n anywhere else.
+#[cfg(any(windows, test))]
 pub fn windows_cmdline_quote(args: &[String]) -> String {
-    args.join(" ")
+    let quoted: Vec<String> = args.iter().map(|arg| quote_windows_arg(arg)).collect();
+    quoted.join(" ")
+}
+
+#[cfg(any(windows, test))]
+fn quote_windows_arg(arg: &str) -> String {
+    let needs_quotes = arg.is_empty() || arg.contains([' ', '\t', '\n', '\u{0B}', '"']);
+    if !needs_quotes {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
 }
 
 /// Returns `true` when the kill-switch 30-minute trust cooldown is active.
@@ -1028,8 +1072,11 @@ fn spawn_tracked_command(
             let arg_list = if args.is_empty() {
                 String::new()
             } else {
-                let joined: Vec<String> = args.iter().map(|a| ps_single_quote(a)).collect();
-                format!(" -ArgumentList @({})", joined.join(","))
+                // One command line, quoted for CommandLineToArgvW, so the child
+                // sees the exact arguments. An array would be joined with bare
+                // spaces and split again on every space inside an argument.
+                let cmdline = windows_cmdline_quote(args);
+                format!(" -ArgumentList {}", ps_single_quote(&cmdline))
             };
             let wd = cwd
                 .map(|d| format!(" -WorkingDirectory {}", ps_single_quote(d)))
