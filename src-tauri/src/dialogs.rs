@@ -52,6 +52,13 @@ pub fn approval_audit_reason(outcome: ApprovalOutcome) -> &'static str {
     }
 }
 
+/// A caption no other open approval box shares, so the timeout thread
+/// finds its own box and no other.
+#[cfg(any(windows, test))]
+pub fn unique_caption(base: &str) -> String {
+    base.to_string()
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -212,12 +219,13 @@ mod windows_impl {
     /// presses No once the box has been open for the timeout. A Yes/No box
     /// ignores `WM_CLOSE`, so the helper posts the No command instead.
     fn approval_message_box(title: &str, body: &str) -> ApprovalOutcome {
+        let caption = super::unique_caption(title);
         let answered = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let timer = {
             let answered = answered.clone();
             let timed_out = timed_out.clone();
-            let caption = title.to_string();
+            let caption = caption.clone();
             std::thread::spawn(move || {
                 let limit = std::time::Duration::from_secs(APPROVAL_TIMEOUT_SECS);
                 let start = std::time::Instant::now();
@@ -240,7 +248,7 @@ mod windows_impl {
                 }
             })
         };
-        let answer = ask(title, body, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+        let answer = ask(&caption, body, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
         answered.store(true, Ordering::SeqCst);
         let _ = timer.join();
         if answer == IDYES {
@@ -880,7 +888,19 @@ pub use linux_impl::{
 
 #[cfg(test)]
 mod tests {
-    use super::{approval_audit_reason, ApprovalOutcome, KILL_SWITCH_EFFECTS};
+    use super::{approval_audit_reason, unique_caption, ApprovalOutcome, KILL_SWITCH_EFFECTS};
+
+    // M-02: two open approval boxes must not share a caption.
+    /// **Validates: Requirements 2.1**
+    #[test]
+    fn two_approval_captions_differ_and_keep_the_base() {
+        let base = "Rusty Muse computer use approval";
+        let first = unique_caption(base);
+        let second = unique_caption(base);
+        assert!(first.starts_with(base), "{first}");
+        assert!(second.starts_with(base), "{second}");
+        assert_ne!(first, second);
+    }
 
     // N-13: a timed out approval is audited as a timeout, not as a denial.
     /// **Validates: Requirements 9.1, 9.3**

@@ -484,6 +484,14 @@ pub fn command_is_denied(command: &str, denied: &[String]) -> bool {
     app_matches_list(&basename_lower(command), denied)
 }
 
+/// Why an elevated launch of `command` with `args` must be refused, if it
+/// must. A `.bat` or `.cmd` target is reparsed by `cmd.exe`, which treats
+/// some characters as syntax even though the approved arguments were quoted
+/// for the C runtime.
+pub fn elevated_batch_refusal(_command: &str, _args: &[String]) -> Option<&'static str> {
+    None
+}
+
 /// Quotes `s` as one PowerShell single-quoted literal. PowerShell treats the
 /// ASCII apostrophe and the four Unicode single quotes alike, so each is doubled.
 #[cfg(any(windows, test))]
@@ -1115,6 +1123,21 @@ pub fn call_tool_with_auth(
                     "command is on the denied apps list",
                 );
                 return Err("command refused: it is on the denied apps list".to_string());
+            }
+            let refusal = if elevated {
+                elevated_batch_refusal(command, &cmd_args)
+            } else {
+                None
+            };
+            if let Some(reason) = refusal {
+                audit::record(
+                    "computer_use",
+                    "computer_run_command",
+                    "denied",
+                    command,
+                    reason,
+                );
+                return Err(reason.to_string());
             }
             let summary = approval_summary(command, &cmd_args, cwd, elevated);
             gate_input("computer_run_command", &summary, cfg, auth, elevated)?;
@@ -2072,6 +2095,54 @@ mod tests {
         assert!(implies_elevation("powershell", &joined));
         assert!(!implies_elevation("notepad.exe", &[]));
         assert!(!implies_elevation("ls", &strings(&["-la"])));
+    }
+
+    /// **Validates: Requirements 3.1**
+    #[test]
+    fn elevated_batch_examples() {
+        let meta = strings(&["a&calc"]);
+        assert!(elevated_batch_refusal("C:\\x\\run.bat", &meta).is_some());
+        assert!(elevated_batch_refusal("run.cmd", &strings(&["plain"])).is_none());
+        assert!(elevated_batch_refusal("tool.exe", &strings(&["a&b"])).is_none());
+    }
+
+    // Feature: beta7-reaudit-fixes, Property 2: Elevated batch files with metacharacters are refused
+    /// **Validates: Requirements 3.1**
+    #[test]
+    fn elevated_batch_files_with_metacharacters_are_refused() {
+        use crate::test_support::{for_each_case, ITERATIONS, SEEDS};
+
+        const PREFIXES: [&str; 5] = ["", "C:\\x\\", "/usr/bin/", "..\\tools/", "a b\\"];
+        const STEMS: [&str; 4] = ["run", "Setup", "x", "tool"];
+        const EXTS: [&str; 9] = [
+            ".bat", ".BAT", ".Cmd", ".cmd", ".exe", ".ps1", "", ".txt", ".cmd.exe",
+        ];
+        const TAILS: [&str; 4] = ["", " ", ".", " ."];
+        const META: [char; 7] = ['&', '|', '<', '>', '^', '%', '!'];
+        const WORDS: [&str; 4] = ["plain", "--flag", "two words", "a=b"];
+
+        for_each_case(&SEEDS, ITERATIONS, |rng| {
+            let command = format!(
+                "{}{}{}{}",
+                rng.pick(&PREFIXES),
+                rng.pick(&STEMS),
+                rng.pick(&EXTS),
+                rng.pick(&TAILS)
+            );
+            let args = rng.vec_of(6, |r| match r.int_in(0, 2) {
+                0 => r.any_string(12),
+                1 => format!("{}{}{}", r.pick(&WORDS), r.pick(&META), r.pick(&WORDS)),
+                _ => r.pick(&WORDS).to_string(),
+            });
+            rng.note("command", &command);
+            rng.note("args", &args);
+            let leaf = command.rsplit(['/', '\\']).next().unwrap_or_default();
+            let leaf = leaf.trim_end_matches([' ', '.']).to_lowercase();
+            let is_batch = leaf.ends_with(".bat") || leaf.ends_with(".cmd");
+            let has_meta = args.iter().any(|a| a.contains(META));
+            let result = elevated_batch_refusal(&command, &args);
+            assert_eq!(result.is_some(), is_batch && has_meta, "{result:?}");
+        });
     }
 
     /// **Validates: Requirements 8.4**
