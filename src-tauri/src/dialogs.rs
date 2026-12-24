@@ -36,8 +36,6 @@ pub enum DownloadAnswer {
 }
 
 /// How an approval dialog ended.
-// Wired into `ask_bridge_approval` by task 8.3; only the tests use it until then.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalOutcome {
     Approved,
@@ -46,12 +44,11 @@ pub enum ApprovalOutcome {
 }
 
 /// The audit reason recorded for an approval outcome.
-// Stub: beta.5 audits a timeout as a denial. Task 8.3 gives it its own reason.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn approval_audit_reason(outcome: ApprovalOutcome) -> &'static str {
     match outcome {
         ApprovalOutcome::Approved => "approved",
-        ApprovalOutcome::Denied | ApprovalOutcome::TimedOut => "user denied approval dialog",
+        ApprovalOutcome::Denied => "user denied approval dialog",
+        ApprovalOutcome::TimedOut => "approval timed out after 120 s",
     }
 }
 
@@ -69,12 +66,15 @@ mod windows_impl {
         TDN_TIMER,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, SendMessageW, IDNO, IDOK, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION,
-        MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
-        MB_YESNOCANCEL, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
+        FindWindowW, MessageBoxW, PostMessageW, SendMessageW, IDNO, IDOK, IDRETRY, IDYES,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_RETRYCANCEL,
+        MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MB_YESNOCANCEL, MESSAGEBOX_RESULT,
+        MESSAGEBOX_STYLE, WM_COMMAND,
     };
 
-    use super::{Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS};
+    use super::{
+        ApprovalOutcome, Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS,
+    };
 
     const UPDATE_NOW: i32 = 1000;
     const LATER: i32 = 1001;
@@ -155,7 +155,7 @@ mod windows_impl {
 
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
-    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> ApprovalOutcome {
         // Blocks AI input and screenshots while the dialog is open.
         let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from(title);
@@ -191,16 +191,65 @@ mod windows_impl {
         let mut pressed = 0i32;
         match unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) } {
             Ok(()) => {
-                if timed_out.load(Ordering::SeqCst) {
+                if pressed == BRIDGE_APPROVE {
+                    ApprovalOutcome::Approved
+                } else if timed_out.load(Ordering::SeqCst) {
                     log::info!("approval timed out after {APPROVAL_TIMEOUT_SECS} s; denied");
+                    ApprovalOutcome::TimedOut
+                } else {
+                    ApprovalOutcome::Denied
                 }
-                pressed == BRIDGE_APPROVE
             }
             Err(error) => {
                 log::warn!("bridge approval dialog failed, using message box fallback: {error}");
                 let fallback = format!("{heading}\n\n{detail}");
-                ask(title, &fallback, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
+                approval_message_box(title, &fallback)
             }
+        }
+    }
+
+    /// The message box fallback for the approval dialog. A helper thread
+    /// presses No once the box has been open for the timeout. A Yes/No box
+    /// ignores `WM_CLOSE`, so the helper posts the No command instead.
+    fn approval_message_box(title: &str, body: &str) -> ApprovalOutcome {
+        let answered = Arc::new(AtomicBool::new(false));
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let timer = {
+            let answered = answered.clone();
+            let timed_out = timed_out.clone();
+            let caption = title.to_string();
+            std::thread::spawn(move || {
+                let limit = std::time::Duration::from_secs(APPROVAL_TIMEOUT_SECS);
+                let start = std::time::Instant::now();
+                while start.elapsed() < limit {
+                    if answered.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                if answered.load(Ordering::SeqCst) {
+                    return;
+                }
+                // Message boxes use the standard dialog window class.
+                let class = HSTRING::from("#32770");
+                let caption = HSTRING::from(caption);
+                if let Ok(hwnd) = unsafe { FindWindowW(&class, &caption) } {
+                    timed_out.store(true, Ordering::SeqCst);
+                    let wparam = WPARAM(IDNO.0 as usize);
+                    let _ = unsafe { PostMessageW(Some(hwnd), WM_COMMAND, wparam, LPARAM(0)) };
+                }
+            })
+        };
+        let answer = ask(title, body, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+        answered.store(true, Ordering::SeqCst);
+        let _ = timer.join();
+        if answer == IDYES {
+            ApprovalOutcome::Approved
+        } else if timed_out.load(Ordering::SeqCst) {
+            log::info!("approval timed out after {APPROVAL_TIMEOUT_SECS} s; denied");
+            ApprovalOutcome::TimedOut
+        } else {
+            ApprovalOutcome::Denied
         }
     }
 
@@ -513,7 +562,9 @@ mod linux_impl {
 
     use gtk::prelude::*;
 
-    use super::{Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS};
+    use super::{
+        ApprovalOutcome, Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS,
+    };
 
     /// Runs the work on the GTK main loop and waits for its answer. A dialog
     /// created on a worker thread would not be safe to touch GTK, and the
@@ -683,7 +734,7 @@ mod linux_impl {
 
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
-    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> bool {
+    pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> ApprovalOutcome {
         // Blocks AI input and screenshots while the dialog is open.
         let _modal = crate::own_ui::dialog_guard();
         let title = title.to_string();
@@ -704,13 +755,18 @@ mod linux_impl {
             let approved = run(dialog, None) == other(2);
             if timed_out.load(Ordering::SeqCst) {
                 log::info!("approval timed out after {APPROVAL_TIMEOUT_SECS} s; denied");
+                ApprovalOutcome::TimedOut
             } else {
                 // The timer has not fired, so it is still registered.
                 timer.remove();
+                if approved {
+                    ApprovalOutcome::Approved
+                } else {
+                    ApprovalOutcome::Denied
+                }
             }
-            approved
         })
-        .unwrap_or(false)
+        .unwrap_or(ApprovalOutcome::Denied)
     }
 
     /// Confirmation dialog for the Kill Switch listing exact effects.

@@ -833,19 +833,23 @@ fn gate_input(
                 "Action: {action}\nChat: {chat_tag}\nTarget app: {app_label}\nElevated: {elev_note}\nDetails: {summary}\n\nApprove this action?"
             );
             let epoch = kill_epoch();
-            let ok = dialogs::ask_bridge_approval(
+            let outcome = dialogs::ask_bridge_approval(
                 "Rusty Muse computer use approval",
                 "Allow local computer action?",
                 &detail,
             );
-            if !ok {
+            if outcome != dialogs::ApprovalOutcome::Approved {
+                let reason = dialogs::approval_audit_reason(outcome);
                 audit::record(
                     "computer_use",
                     action,
                     "denied",
                     app_label,
-                    &format!("chat={chat_tag} user denied approval dialog"),
+                    &format!("chat={chat_tag} {reason}"),
                 );
+                if outcome == dialogs::ApprovalOutcome::TimedOut {
+                    return Err(reason.to_string());
+                }
                 return Err("user denied computer use action".to_string());
             }
             if !approval_still_valid(epoch, kill_epoch()) {
@@ -1268,12 +1272,11 @@ fn backend_key_press(combo: &str) -> Result<(), String> {
     crate::computer_linux::key_press(combo)
 }
 
-/// Largest screenshot payload, counted as uncompressed RGBA plus PNG filter bytes.
+/// Largest encoded screenshot PNG, in bytes.
 pub const SCREENSHOT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// Smallest integer downscale factor that keeps a `width` x `height` capture
-/// within `max_bytes`, measured as uncompressed RGBA plus one filter byte per
-/// row so it bounds the stored PNG the encoder writes.
+/// Smallest integer downscale factor that keeps the PNG of a `width` x
+/// `height` capture within `max_bytes`, measured by `png_size_bound`.
 pub fn screenshot_scale(width: u32, height: u32, max_bytes: usize) -> u32 {
     let longest = width.max(height).max(1);
     let mut factor = 1;
@@ -1289,11 +1292,14 @@ pub fn screenshot_scale(width: u32, height: u32, max_bytes: usize) -> u32 {
 }
 
 /// Upper bound on the size of the PNG `encode_rgba_png` writes for a
-/// `width` x `height` image.
-// Stub: the beta.5 raw estimate, without the PNG and zlib overhead. Task 8.3
-// adds the per-block and fixed overhead.
+/// `width` x `height` image: the filtered rows, five bytes per stored
+/// DEFLATE block, and the signature, chunk, zlib and Adler-32 overhead.
 pub fn png_size_bound(width: u32, height: u32) -> usize {
-    width as usize * height as usize * 4 + height as usize
+    let raw = (width as usize * 4 + 1) * height as usize;
+    let blocks = raw.div_ceil(65_535).max(1);
+    // Signature 8, IHDR chunk 25, IDAT length, type and CRC 12, zlib header 2,
+    // Adler-32 4, IEND chunk 12.
+    8 + 25 + 12 + 2 + 5 * blocks + raw + 4 + 12
 }
 
 /// Nearest-neighbour downscale of a tightly packed RGBA buffer by `factor`,
@@ -2111,7 +2117,7 @@ mod tests {
                 screenshot_payload(scaled_w, scaled_h) <= SCREENSHOT_MAX_BYTES,
                 "{width}x{height} scaled 1/{factor} is {scaled_w}x{scaled_h}"
             );
-            if screenshot_payload(width, height) <= SCREENSHOT_MAX_BYTES {
+            if png_size_bound(width, height) <= SCREENSHOT_MAX_BYTES {
                 assert_eq!(factor, 1, "{width}x{height} already fits");
             }
         });

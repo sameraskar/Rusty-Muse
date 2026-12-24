@@ -749,19 +749,17 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                     data.len()
                 );
                 let epoch = crate::computer_use::kill_epoch();
-                let approved = dialogs::ask_bridge_approval(
+                let outcome = dialogs::ask_bridge_approval(
                     "Rusty Muse file write approval",
                     "Allow local file write?",
                     &detail,
                 );
-                if !approved {
-                    audit::record(
-                        "file_access",
-                        "fs_write_file",
-                        "denied",
-                        rel,
-                        "user denied approval dialog",
-                    );
+                if outcome != dialogs::ApprovalOutcome::Approved {
+                    let reason = dialogs::approval_audit_reason(outcome);
+                    audit::record("file_access", "fs_write_file", "denied", rel, reason);
+                    if outcome == dialogs::ApprovalOutcome::TimedOut {
+                        return Err(reason.to_string());
+                    }
                     return Err("user denied file write".to_string());
                 }
                 let current = crate::computer_use::kill_epoch();
