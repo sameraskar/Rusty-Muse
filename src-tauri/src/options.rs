@@ -255,7 +255,10 @@ pub fn kill_switch_toast(report: &computer_use::KillReport) -> String {
     }
     if report.stuck > 0 {
         let pids = format_pids(&report.stuck_pids);
-        text.push_str(&format!("{} process(es){pids} did not stop; ", report.stuck));
+        text.push_str(&format!(
+            "{} process(es){pids} did not stop; ",
+            report.stuck
+        ));
         text.push_str("close them yourself. ");
     }
     text.push_str("30-minute cooldown active.");

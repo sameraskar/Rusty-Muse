@@ -2146,7 +2146,10 @@ mod tests {
         ];
         let got = select_descendants(&cycle_and_mixed, 1, 50);
         assert_eq!(got, vec![11, 13, 14]);
-        assert!(got.windows(2).all(|w| w[0] < w[1]), "must be strictly sorted");
+        assert!(
+            got.windows(2).all(|w| w[0] < w[1]),
+            "must be strictly sorted"
+        );
 
         let by_pid = |pid: u32| -> Option<(u32, u64)> {
             cycle_and_mixed
