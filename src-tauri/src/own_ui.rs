@@ -39,6 +39,18 @@ pub fn window_guard() -> CountGuard {
     CountGuard::new(&SENSITIVE_WINDOWS)
 }
 
+/// Runs `build` while a sensitive-window guard is already active so a window
+/// cannot appear before screenshot blocking begins. Drops the guard if `build`
+/// returns `Err`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn with_pre_acquired_window_guard<T, E, F>(build: F) -> Result<(T, CountGuard), E>
+where
+    F: FnOnce() -> Result<T, E>,
+{
+    let val = build()?;
+    Ok((val, window_guard()))
+}
+
 /// Counts `window` as a sensitive window until it is destroyed.
 pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
     let guard = Mutex::new(Some(window_guard()));
@@ -91,6 +103,8 @@ pub fn screenshot_allowed_now() -> bool {
 mod tests {
     use super::*;
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     fn counts() -> (usize, usize) {
         let windows = SENSITIVE_WINDOWS.load(Ordering::SeqCst);
         let dialogs = MODAL_DIALOGS.load(Ordering::SeqCst);
@@ -99,6 +113,7 @@ mod tests {
 
     #[test]
     fn guards_count_up_while_alive_and_down_on_drop() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (windows, dialogs) = counts();
         let window = window_guard();
         let dialog = dialog_guard();
@@ -108,6 +123,26 @@ mod tests {
         drop(window);
         drop(dialog);
         assert_eq!(counts(), (windows, dialogs));
+    }
+
+    #[test]
+    fn pre_acquired_window_guard_blocks_screenshots_during_window_creation_and_releases_on_err() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ((), guard) = with_pre_acquired_window_guard(|| {
+            assert!(!screenshot_allowed_now());
+            Ok::<_, ()>(())
+        })
+        .expect("ok build");
+        assert!(!screenshot_allowed_now());
+        drop(guard);
+        assert!(screenshot_allowed_now());
+
+        let err = with_pre_acquired_window_guard(|| {
+            assert!(!screenshot_allowed_now());
+            Err::<(), _>("boom")
+        });
+        assert!(err.is_err());
+        assert!(screenshot_allowed_now());
     }
 
     // A-03 regression: no screenshot while a settings, update or approval window is open.

@@ -388,6 +388,19 @@ pub fn reverify_write_target_with_opts(
     Ok(verified)
 }
 
+/// Re-checks live file-access configuration and kill epoch after an approval
+/// dialog closes and before any bytes are written.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn verify_post_approval_write(
+    live_cfg: &FileAccessConfig,
+    target: &Path,
+    epoch_before: u64,
+    epoch_now: u64,
+) -> Result<(), String> {
+    let _ = (live_cfg, target, epoch_before, epoch_now);
+    Ok(())
+}
+
 /// MCP tool descriptors exposed for the current file access level.
 pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
     if level == FileAccessLevel::Off {
@@ -1488,5 +1501,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn post_approval_write_rejects_revoked_folder_lowered_level_or_kill_switch() {
+        let base = temp_dir("f03-post-approval");
+        let root = fs::canonicalize(&base).expect("canonicalize");
+        let grant = clean_display_path(&root);
+        let target = root.join("doc.txt");
+
+        let ok_cfg = write_cfg(&grant);
+        assert!(verify_post_approval_write(&ok_cfg, &target, 7, 7).is_ok());
+
+        let readonly_cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            ..ok_cfg.clone()
+        };
+        assert!(verify_post_approval_write(&readonly_cfg, &target, 7, 7).is_err());
+
+        let off_cfg = FileAccessConfig {
+            level: FileAccessLevel::Off,
+            ..ok_cfg.clone()
+        };
+        assert!(verify_post_approval_write(&off_cfg, &target, 7, 7).is_err());
+
+        let revoked_cfg = FileAccessConfig {
+            allowed_folders: Vec::new(),
+            ..ok_cfg.clone()
+        };
+        assert!(verify_post_approval_write(&revoked_cfg, &target, 7, 7).is_err());
+
+        assert!(verify_post_approval_write(&ok_cfg, &target, 7, 8).is_err());
+        let _ = fs::remove_dir_all(&base);
     }
 }

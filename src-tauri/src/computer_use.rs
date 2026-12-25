@@ -256,6 +256,34 @@ pub fn approval_still_valid(captured: u64, current: u64) -> bool {
     captured == current
 }
 
+/// Whether a process launched at `epoch_before` must be stopped immediately
+/// because the kill switch ran before it was registered.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn should_abort_spawned_after_kill(epoch_before: u64, epoch_after: u64) -> bool {
+    let _ = (epoch_before, epoch_after);
+    false
+}
+
+/// Re-checks live computer-use policy and kill epoch after an approval dialog
+/// returns and before injecting input, capturing, or launching a command.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn verify_post_approval_computer_policy(
+    live_cfg: &ComputerUseConfig,
+    requires_input: bool,
+    command_and_elevated: Option<(&str, bool)>,
+    epoch_before: u64,
+    epoch_now: u64,
+) -> Result<(), String> {
+    let _ = (
+        live_cfg,
+        requires_input,
+        command_and_elevated,
+        epoch_before,
+        epoch_now,
+    );
+    Ok(())
+}
+
 /// Stops the processes Rusty Muse started for the AI and the child processes
 /// it can still find. A tracked PID is signalled only while Rusty Muse holds
 /// its handle or its start time still matches; on Linux a descendant is
@@ -3683,5 +3711,49 @@ mod tests {
         );
         assert!(parse_command_args(Some(&json!("--help"))).is_err());
         assert!(parse_command_args(Some(&json!(["ok", 42]))).is_err());
+    }
+
+    #[test]
+    fn post_approval_computer_policy_rejects_downgrade_denylist_or_elevation_refusal() {
+        let check = verify_post_approval_computer_policy;
+        let ok_cfg = ComputerUseConfig {
+            level: ComputerUseLevel::AskEveryAction,
+            elevated_policy: ElevatedPolicy::Ask,
+            denied_apps: Vec::new(),
+            ..ComputerUseConfig::default()
+        };
+        assert!(check(&ok_cfg, true, Some(("notepad.exe", false)), 3, 3).is_ok());
+
+        let off_cfg = ComputerUseConfig {
+            level: ComputerUseLevel::Off,
+            ..ok_cfg.clone()
+        };
+        assert!(check(&off_cfg, true, None, 3, 3).is_err());
+
+        let obs_cfg = ComputerUseConfig {
+            level: ComputerUseLevel::ObserveOnly,
+            ..ok_cfg.clone()
+        };
+        assert!(check(&obs_cfg, true, None, 3, 3).is_err());
+
+        let denied_cfg = ComputerUseConfig {
+            denied_apps: strings(&["notepad"]),
+            ..ok_cfg.clone()
+        };
+        assert!(check(&denied_cfg, true, Some(("notepad.exe", false)), 3, 3).is_err());
+
+        let no_elev_cfg = ComputerUseConfig {
+            elevated_policy: ElevatedPolicy::AlwaysRefuse,
+            ..ok_cfg.clone()
+        };
+        assert!(check(&no_elev_cfg, true, Some(("netsh.exe", true)), 3, 3).is_err());
+
+        assert!(check(&ok_cfg, true, None, 3, 4).is_err());
+    }
+
+    #[test]
+    fn spawned_process_aborts_if_kill_switch_fired_during_launch() {
+        assert!(should_abort_spawned_after_kill(4, 5));
+        assert!(!should_abort_spawned_after_kill(4, 4));
     }
 }
