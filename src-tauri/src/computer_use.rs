@@ -1409,21 +1409,6 @@ fn gate_command(
 const SCREENSHOT_REFUSED: &str =
     "screenshot refused while a Rusty Muse settings, update or approval window is open";
 
-#[cfg(test)]
-pub fn call_tool_with_live_denied(
-    name: &str,
-    args: &Value,
-    cfg: &ComputerUseConfig,
-    auth: &AuthContext,
-    live_denied: &dyn Fn() -> Vec<String>,
-) -> Result<ToolOutput, String> {
-    let live_cfg = || ComputerUseConfig {
-        denied_apps: live_denied(),
-        ..cfg.clone()
-    };
-    call_tool_with_live_config(name, args, cfg, auth, &live_cfg)
-}
-
 pub fn call_tool_with_live_config(
     name: &str,
     args: &Value,

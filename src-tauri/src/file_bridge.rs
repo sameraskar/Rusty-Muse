@@ -486,6 +486,7 @@ pub fn handles_tool(name: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Value, String> {
     call_tool_with_live_config(name, args, cfg, &|| cfg.clone())
 }

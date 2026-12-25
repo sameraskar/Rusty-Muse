@@ -65,12 +65,6 @@ pub fn attach_guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>, guard
     });
 }
 
-/// Counts `window` as a sensitive window until it is destroyed.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
-    attach_guard_until_destroyed(window, window_guard());
-}
-
 /// Held for the lifetime of a modal approval or kill switch dialog.
 pub fn dialog_guard() -> CountGuard {
     // Wait for any input injection in progress, then count the dialog while
