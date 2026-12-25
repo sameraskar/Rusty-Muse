@@ -3,6 +3,53 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.10] - 2026-12-25
+Beta update fixing every finding F-01 to F-13 from `AUDIT-beta9-carbon.md`.
+Stable Windows `1.1.6` and `latest.json` remain untouched.
+- F-01: file bridge rejects dangling symlinks on missing-leaf resolution and
+  refuses opening symlink/reparse targets directly in non-atomic chunk writes.
+- F-02: `basename_lower` trims trailing spaces and dots (closing
+  `powershell.exe.` / `runas.exe.` bypasses); `elevated_batch_refusal_with_env`
+  resolves dot-in-stem and relative paths through `cwd` and `PATHEXT` (failing
+  closed when relative paths lack `cwd`, preserving explicit `.exe`/`.com`/
+  `.ps1` handling).
+- F-03: `file_bridge::call_tool_with_live_config` and
+  `computer_use::call_tool_with_live_config` re-check live levels, folder
+  grants, dotfile policy, `denied_apps`, `elevated_policy`, and kill epoch
+  after approval closes (outside `INPUT_LOCK` for input injection).
+- F-04: resolved symlink targets are checked against `show_dotfiles: false`
+  and `fs_list_dir` hides symlinks pointing to secrets or disabled dotfiles.
+- F-05: `is_denied_grant_path` blocks home-directory ancestors, `/run`,
+  `/.local/share/keyrings`, `/.local/share/kwalletd`, `/.password-store`, and
+  `/.var/app`.
+- F-06: Linux `kill_pid_tree` verifies the root process start time before
+  scanning and before signalling `-TERM` / `-KILL`.
+- F-07: Linux X11 `type_text` resolves characters through `XDisplayKeycodes`
+  and `XkbKeycodeToKeysym` with `ISO_Level3_Shift` (AltGr) and `Shift_L`,
+  falling back cleanly when unavailable.
+- F-08: `options`, `reconnect`, and `update` windows build hidden under a
+  pre-acquired `own_ui` guard attached before `.show()`; native modal dialogs
+  and folder pickers acquire `dialog_guard()`; `spawn_tracked_command` aborts
+  and kills tracked AI processes if the kill switch ran during launch.
+- F-09: `Save log for support` zips redacted `muse*.log` files only (excluding
+  `audit.log` and `audit.1.log`); `mask_home_paths` redacts spaced Windows
+  usernames without a trailing slash; Linux creates `muse.log`, `audit.log`,
+  and support zips with mode `0600`.
+- F-10: updated `README.md`, `SECURITY.md`, `TESTING-LINUX.md`, and
+  `dialogs.rs` comments to match actual side-chat token cooldown/revocation
+  behaviour, tray menu entries (**Rusty Options** and **Kill Switch**),
+  support zip contents, and Linux updater wiring.
+- F-11: manual update checks focus an open `update` popup instead of saying
+  "already checking"; `updater::offer` saves the reconnect marker when
+  `tunnel_enabled && bridge_running` even if the tunnel is in `"error"` phase.
+- F-12: `options::request_kill_switch` uses generation-tagged `KillDialogState`
+  so stale closes and repeat presses cannot mis-trigger bypasses;
+  `record_tree_survivors` keeps surviving descendants of elevated roots in
+  `elevated_pids` with `elevated: true`.
+- F-13: Linux `ACTIVE_LINUX_DOWNLOADS` matches the exact finished path first
+  (falling back to `rposition`); `parse_command_args` rejects non-array or
+  non-string `args` elements.
+
 ## [1.2.0-beta.9] - 2026-12-24
 Beta update allowing `computer_run_command` while Rusty Muse's chat window is
 foreground and fixing Q-01 to Q-03 from `REAUDIT-beta8.md`. Stable Windows

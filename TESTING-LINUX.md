@@ -249,6 +249,19 @@ only after running them.
 | beta.9-L2 (`computer_run_command` with Rusty Muse foreground, X11): keep Rusty Muse chat focused and run a non-elevated command at `trusted_chat` | Command runs while Rusty Muse is focused; clicks on Rusty Muse stay refused | not run |
 | beta.9-L3 (Q-03 elevated `pkexec` with quotes/parens): ask AI to run `pkexec sh -c "echo \"hi\" && (id)"` | Not blocked by Windows `cmd.exe` batch refusal; follows `elevated_policy` and polkit prompt | not run |
 
+### 18. Owner machine tests for 1.2.0-beta.10 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.10-Linux-x64.AppImage` or `.deb` and record results
+only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.10-L1 (F-07 X11 non-US layout typing): on an X11 German QWERTZ or French AZERTY layout, type `@`, `/`, `{`, `}` via `computer_type_text` | Characters match active layout via XKB + AltGr/Shift | not run |
+| beta.10-L2 (F-01 / F-04 symlink & dotfile enforcement): create a dangling symlink and a symlink to `.env` inside a grant, set `show_dotfiles: false`, call `fs_list_dir`, `fs_read_file`, and `fs_write_file` | Dangling symlink write fails; symlink to `.env` or dotdir hidden and refused | not run |
+| beta.10-L3 (F-09 `0600` log permissions): start Rusty Muse, trigger one audit entry, save a support zip, run `stat -c '%a %n'` on `muse.log`, `audit.log`, and the zip | All three report `600`, and zip excludes `audit.log` | not run |
+| beta.10-L4 (F-13 parallel same-URL downloads): start two concurrent downloads of the same URL and cancel the second | Only the second download's filename reservation is released; first finishes intact | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |

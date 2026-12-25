@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.9` (`Rusty-Muse-1.2.0-beta.9-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.10` (`Rusty-Muse-1.2.0-beta.10-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.10
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.10-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.9, beta.8, beta.7, beta.6, beta.5 and beta.4
+rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.10-A (F-02 trailing dot / dot-in-stem / relative cwd) | Add `powershell` to `denied_apps` and try `powershell.exe.`; test elevated `deploy.v2` with `deploy.v2.bat` in cwd and `a&b` arg | Both refused before launch | not run |
+| beta.10-B (F-03 live policy re-check during approval) | Trigger a file write or `computer_run_command` approval dialog, lower level / revoke folder / add command to `denied_apps` in Rusty Options, then click Approve | Action aborts with live-policy denial and is audited | not run |
+| beta.10-C (F-08 own-UI guard during open & dialogs) | While opening Rusty Options or showing a native folder picker / update dialog, request `computer_screenshot` | Screenshot is refused immediately | not run |
+| beta.10-D (F-09 support zip & redaction) | Click **Save log for support** after a file-bridge action and check the zip entries | Zip contains redacted `muse*.log` only, never `audit.log` or `audit.1.log` | not run |
+| beta.10-E (F-11 / F-12 updater & kill switch dialog) | Minimize an automatic update popup and click **Check for updates**; press Kill Switch twice to bypass, then re-enable and press once | Manual check focuses existing update popup; repeat/stale kill dialog does not trigger unconfirmed bypass | not run |
 
 ## Owner machine tests for 1.2.0-beta.9
 
@@ -246,7 +261,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.9-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.10-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
