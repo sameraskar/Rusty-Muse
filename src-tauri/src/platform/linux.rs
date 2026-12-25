@@ -615,6 +615,7 @@ fn report_download_done(app: &AppHandle, name: &str) {
 
 /// Native GTK3 folder picker for Rusty Options scoped folder grants.
 pub fn pick_folder() -> Option<PathBuf> {
+    let _modal = crate::own_ui::dialog_guard();
     on_main(|| {
         let dialog = gtk::FileChooserDialog::with_buttons(
             Some("Select folder for Rusty Muse"),

@@ -390,14 +390,29 @@ pub fn reverify_write_target_with_opts(
 
 /// Re-checks live file-access configuration and kill epoch after an approval
 /// dialog closes and before any bytes are written.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify_post_approval_write(
     live_cfg: &FileAccessConfig,
     target: &Path,
     epoch_before: u64,
     epoch_now: u64,
 ) -> Result<(), String> {
-    let _ = (live_cfg, target, epoch_before, epoch_now);
+    if !crate::computer_use::approval_still_valid(epoch_before, epoch_now) {
+        return Err("approval voided by the kill switch".to_string());
+    }
+    if live_cfg.level != FileAccessLevel::ReadWriteAsk {
+        return Err("file write was disabled during approval".to_string());
+    }
+    let allowed = live_cfg.allowed_folders.iter().any(|entry| {
+        fs::canonicalize(entry)
+            .map(|granted| {
+                target.starts_with(&granted)
+                    && !path_has_hidden_segment(&granted, target, live_cfg.show_dotfiles)
+            })
+            .unwrap_or(false)
+    });
+    if !allowed {
+        return Err("folder grant or dotfile policy changed during approval".to_string());
+    }
     Ok(())
 }
 
@@ -472,6 +487,15 @@ pub fn handles_tool(name: &str) -> bool {
 }
 
 pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Value, String> {
+    call_tool_with_live_config(name, args, cfg, &|| cfg.clone())
+}
+
+pub fn call_tool_with_live_config(
+    name: &str,
+    args: &Value,
+    cfg: &FileAccessConfig,
+    live_cfg: &dyn Fn() -> FileAccessConfig,
+) -> Result<Value, String> {
     if cfg.level == FileAccessLevel::Off {
         audit::record("file_access", name, "denied", "", "file access is off");
         return Err("file access is disabled".to_string());
@@ -788,13 +812,13 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
             } else {
                 "create new file"
             };
+            let epoch_before = crate::computer_use::kill_epoch();
             if cfg.approval_default == ApprovalDefault::Ask {
                 let detail = format!(
                     "Path: {}\nAction: {mode}\nOffset: {offset}\nSize: {} bytes ({encoding})\n\nApprove this write?",
                     target.display(),
                     data.len()
                 );
-                let epoch = crate::computer_use::kill_epoch();
                 let outcome = dialogs::ask_bridge_approval(
                     "Rusty Muse file write approval",
                     "Allow local file write?",
@@ -808,25 +832,24 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                     }
                     return Err("user denied file write".to_string());
                 }
-                let current = crate::computer_use::kill_epoch();
-                if !crate::computer_use::approval_still_valid(epoch, current) {
-                    audit::record(
-                        "file_access",
-                        "fs_write_file",
-                        "denied",
-                        rel,
-                        "kill switch ran while approval was pending",
-                    );
-                    return Err("approval voided by the kill switch".to_string());
-                }
+            }
+            let fresh_cfg = live_cfg();
+            if let Err(error) = verify_post_approval_write(
+                &fresh_cfg,
+                &target,
+                epoch_before,
+                crate::computer_use::kill_epoch(),
+            ) {
+                audit::record("file_access", "fs_write_file", "denied", rel, &error);
+                return Err(error);
             }
             let verified = match reverify_write_target_with_opts(
                 root,
                 rel,
-                &cfg.allowed_folders,
+                &fresh_cfg.allowed_folders,
                 &target,
-                cfg.show_dotfiles,
-                cfg.follow_symlinks,
+                fresh_cfg.show_dotfiles,
+                fresh_cfg.follow_symlinks,
             ) {
                 Ok(path) => path,
                 Err(error) => {

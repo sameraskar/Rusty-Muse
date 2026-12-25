@@ -42,18 +42,19 @@ pub fn window_guard() -> CountGuard {
 /// Runs `build` while a sensitive-window guard is already active so a window
 /// cannot appear before screenshot blocking begins. Drops the guard if `build`
 /// returns `Err`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn with_pre_acquired_window_guard<T, E, F>(build: F) -> Result<(T, CountGuard), E>
 where
     F: FnOnce() -> Result<T, E>,
 {
+    let guard = window_guard();
     let val = build()?;
-    Ok((val, window_guard()))
+    Ok((val, guard))
 }
 
-/// Counts `window` as a sensitive window until it is destroyed.
-pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
-    let guard = Mutex::new(Some(window_guard()));
+/// Transfers a pre-acquired `CountGuard` onto `window` so it stays active
+/// until the window is destroyed.
+pub fn attach_guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>, guard: CountGuard) {
+    let guard = Mutex::new(Some(guard));
     window.on_window_event(move |event| {
         if !matches!(event, WindowEvent::Destroyed) {
             return;
@@ -62,6 +63,12 @@ pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
             *slot = None;
         }
     });
+}
+
+/// Counts `window` as a sensitive window until it is destroyed.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn guard_until_destroyed<R: Runtime>(window: &WebviewWindow<R>) {
+    attach_guard_until_destroyed(window, window_guard());
 }
 
 /// Held for the lifetime of a modal approval or kill switch dialog.

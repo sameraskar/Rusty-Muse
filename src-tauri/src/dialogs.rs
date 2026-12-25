@@ -99,6 +99,7 @@ mod windows_impl {
     /// buttons on a task dialog; a machine where that call fails falls back to
     /// the message box so the update can still be offered.
     pub fn ask_install_update(version: &str, notes: &str) -> Choice {
+        let _modal = crate::own_ui::dialog_guard();
         let title = HSTRING::from("Rusty Muse update");
         let heading = HSTRING::from(format!("Rusty Muse {version} is ready to install"));
         let body = HSTRING::from(notes.trim().to_string());
@@ -340,11 +341,13 @@ mod windows_impl {
 
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
+        let _modal = crate::own_ui::dialog_guard();
         let _ = ask(title, body, MB_OK | MB_ICONINFORMATION);
     }
 
     /// Offered when the webview process dies under the window.
     pub fn ask_reload() -> bool {
+        let _modal = crate::own_ui::dialog_guard();
         ask(
             "Rusty Muse",
             "The page stopped responding. Reload it now?",
@@ -359,6 +362,7 @@ mod windows_impl {
     /// Retry or Close for a manual check that could not reach the release server.
     /// Closing the dialog counts as Close.
     pub fn ask_retry(title: &str, body: &str) -> bool {
+        let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from(title);
         let text = HSTRING::from(body);
         let labels = [HSTRING::from("Retry"), HSTRING::from("Close")];
@@ -396,6 +400,7 @@ mod windows_impl {
     /// closes itself as soon as `done` is set, so the outcome dialog can follow
     /// without the two stacking. Closing it by hand leaves the check running.
     pub fn checking(title: &str, heading: &str, body: &str, done: &Arc<AtomicBool>) {
+        let _modal = crate::own_ui::dialog_guard();
         let caption = HSTRING::from(title);
         let heading = HSTRING::from(heading);
         let text = HSTRING::from(body);
@@ -488,6 +493,7 @@ mod windows_impl {
         if OPEN.swap(true, Ordering::SeqCst) {
             return None;
         }
+        let _modal = crate::own_ui::dialog_guard();
         let answer = download_complete_inner(file_name, folder);
         OPEN.store(false, Ordering::SeqCst);
         log::info!("download dialog: {file_name}: {answer:?}");
@@ -700,6 +706,7 @@ mod linux_impl {
     /// Update now, Later, or read the release notes. Closing the dialog counts
     /// as Later.
     pub fn ask_install_update(version: &str, notes: &str) -> Choice {
+        let _modal = crate::own_ui::dialog_guard();
         let heading = format!("Rusty Muse {version} is ready to install");
         let body = notes.trim().to_string();
         on_main(move || {
@@ -722,6 +729,7 @@ mod linux_impl {
     /// Manual update notice for Linux `.deb` installs (no self-overwrite).
     /// Returns `true` when the user chooses to open the release download page.
     pub fn ask_manual_update(version: &str, notes: &str) -> bool {
+        let _modal = crate::own_ui::dialog_guard();
         let heading = format!("Rusty Muse {version} is available");
         let extra = "This copy was installed from a .deb package, so updates are downloaded and installed manually.";
         let body = if notes.trim().is_empty() {
@@ -798,6 +806,7 @@ mod linux_impl {
 
     /// One line of information with an OK button.
     pub fn tell(title: &str, body: &str) {
+        let _modal = crate::own_ui::dialog_guard();
         let title = title.to_string();
         let body = body.to_string();
         let _ = on_main(move || {
@@ -810,6 +819,7 @@ mod linux_impl {
     // The only caller is the WebView2 process-failed hook, which is Windows only.
     #[allow(dead_code)]
     pub fn ask_reload() -> bool {
+        let _modal = crate::own_ui::dialog_guard();
         on_main(|| {
             let dialog = build(
                 "Rusty Muse",
@@ -826,6 +836,7 @@ mod linux_impl {
     /// Retry or Close for a manual check that could not reach the release
     /// server. Closing the dialog counts as Close.
     pub fn ask_retry(title: &str, body: &str) -> bool {
+        let _modal = crate::own_ui::dialog_guard();
         let title = title.to_string();
         let body = body.to_string();
         on_main(move || {
@@ -839,6 +850,7 @@ mod linux_impl {
     /// itself as soon as `done` is set, so the outcome dialog can follow
     /// without the two stacking. Closing or hiding it leaves the check running.
     pub fn checking(title: &str, heading: &str, body: &str, done: &Arc<AtomicBool>) {
+        let _modal = crate::own_ui::dialog_guard();
         let title = title.to_string();
         let heading = heading.to_string();
         let body = body.to_string();
@@ -859,6 +871,7 @@ mod linux_impl {
         if OPEN.swap(true, Ordering::SeqCst) {
             return None;
         }
+        let _modal = crate::own_ui::dialog_guard();
         let name = file_name.to_string();
         let folder_text = folder.to_string();
         let body = format!("{name} has finished downloading to {folder_text}.");

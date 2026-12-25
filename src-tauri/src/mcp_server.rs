@@ -1058,7 +1058,13 @@ pub fn handle_jsonrpc_with_live_config(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             if file_bridge::handles_tool(name) {
-                let outcome = file_bridge::call_tool(name, &args, &config.file_access);
+                let live_file_cfg = || config_provider().file_access;
+                let outcome = file_bridge::call_tool_with_live_config(
+                    name,
+                    &args,
+                    &config.file_access,
+                    &live_file_cfg,
+                );
                 id.map(|id| match outcome {
                     Ok(value) => json!({
                         "jsonrpc": "2.0",
@@ -1078,13 +1084,13 @@ pub fn handle_jsonrpc_with_live_config(
                     }),
                 })
             } else if computer_use::handles_tool(name) {
-                let live_denied = || config_provider().computer_use.denied_apps;
-                let outcome = computer_use::call_tool_with_live_denied(
+                let live_comp_cfg = || config_provider().computer_use;
+                let outcome = computer_use::call_tool_with_live_config(
                     name,
                     &args,
                     &config.computer_use,
                     auth,
-                    &live_denied,
+                    &live_comp_cfg,
                 );
                 id.map(|id| match outcome {
                     Ok(computer_use::ToolOutput::Text(text)) => json!({

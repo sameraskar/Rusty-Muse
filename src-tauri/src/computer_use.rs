@@ -258,15 +258,12 @@ pub fn approval_still_valid(captured: u64, current: u64) -> bool {
 
 /// Whether a process launched at `epoch_before` must be stopped immediately
 /// because the kill switch ran before it was registered.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn should_abort_spawned_after_kill(epoch_before: u64, epoch_after: u64) -> bool {
-    let _ = (epoch_before, epoch_after);
-    false
+    epoch_after != epoch_before
 }
 
 /// Re-checks live computer-use policy and kill epoch after an approval dialog
 /// returns and before injecting input, capturing, or launching a command.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify_post_approval_computer_policy(
     live_cfg: &ComputerUseConfig,
     requires_input: bool,
@@ -274,13 +271,23 @@ pub(crate) fn verify_post_approval_computer_policy(
     epoch_before: u64,
     epoch_now: u64,
 ) -> Result<(), String> {
-    let _ = (
-        live_cfg,
-        requires_input,
-        command_and_elevated,
-        epoch_before,
-        epoch_now,
-    );
+    if !approval_still_valid(epoch_before, epoch_now) {
+        return Err("approval voided by the kill switch".to_string());
+    }
+    if live_cfg.level == ComputerUseLevel::Off {
+        return Err("computer use was disabled during approval".to_string());
+    }
+    if requires_input && live_cfg.level == ComputerUseLevel::ObserveOnly {
+        return Err("computer use changed to observe-only during approval".to_string());
+    }
+    if let Some((command, elevated)) = command_and_elevated {
+        if command_is_denied(command, &live_cfg.denied_apps) {
+            return Err("command refused: it is on the denied apps list".to_string());
+        }
+        if elevated && live_cfg.elevated_policy == ElevatedPolicy::AlwaysRefuse {
+            return Err("elevated or root action refused by policy".to_string());
+        }
+    }
     Ok(())
 }
 
@@ -962,10 +969,19 @@ fn inject_guarded<T>(
     action: &str,
     gated_pid: Option<u32>,
     snapshot_denied: &[String],
-    live_denied: &dyn Fn() -> Vec<String>,
+    epoch_before: u64,
+    live_cfg: &dyn Fn() -> ComputerUseConfig,
     inject: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let denied_now = live_denied();
+    // Read live config BEFORE taking INPUT_LOCK so we never nest config + input locks.
+    let fresh_cfg = live_cfg();
+    if let Err(reason) =
+        verify_post_approval_computer_policy(&fresh_cfg, true, None, epoch_before, kill_epoch())
+    {
+        audit::record("computer_use", action, "denied", "policy", &reason);
+        return Err(reason);
+    }
+    let denied_now = fresh_cfg.denied_apps;
     let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fg = backend_foreground_app().ok();
     let own_pid = std::process::id();
@@ -1393,6 +1409,7 @@ fn gate_command(
 const SCREENSHOT_REFUSED: &str =
     "screenshot refused while a Rusty Muse settings, update or approval window is open";
 
+#[cfg(test)]
 pub fn call_tool_with_live_denied(
     name: &str,
     args: &Value,
@@ -1400,6 +1417,21 @@ pub fn call_tool_with_live_denied(
     auth: &AuthContext,
     live_denied: &dyn Fn() -> Vec<String>,
 ) -> Result<ToolOutput, String> {
+    let live_cfg = || ComputerUseConfig {
+        denied_apps: live_denied(),
+        ..cfg.clone()
+    };
+    call_tool_with_live_config(name, args, cfg, auth, &live_cfg)
+}
+
+pub fn call_tool_with_live_config(
+    name: &str,
+    args: &Value,
+    cfg: &ComputerUseConfig,
+    auth: &AuthContext,
+    live_cfg: &dyn Fn() -> ComputerUseConfig,
+) -> Result<ToolOutput, String> {
+    let epoch_before = kill_epoch();
     if cfg.level == ComputerUseLevel::Off {
         audit::record("computer_use", name, "denied", "", "computer use is off");
         return Err("computer use is disabled".to_string());
@@ -1468,7 +1500,8 @@ pub fn call_tool_with_live_denied(
                 "computer_mouse_move",
                 fg.pid,
                 &cfg.denied_apps,
-                live_denied,
+                epoch_before,
+                live_cfg,
                 mv,
             )?;
             audit::record(
@@ -1503,7 +1536,8 @@ pub fn call_tool_with_live_denied(
                 "computer_mouse_click",
                 fg.pid,
                 &cfg.denied_apps,
-                live_denied,
+                epoch_before,
+                live_cfg,
                 click,
             )?;
             audit::record(
@@ -1534,7 +1568,8 @@ pub fn call_tool_with_live_denied(
                 "computer_mouse_scroll",
                 fg.pid,
                 &cfg.denied_apps,
-                live_denied,
+                epoch_before,
+                live_cfg,
                 scroll,
             )?;
             audit::record(
@@ -1567,7 +1602,8 @@ pub fn call_tool_with_live_denied(
                 "computer_type_text",
                 fg.pid,
                 &cfg.denied_apps,
-                live_denied,
+                epoch_before,
+                live_cfg,
                 typed,
             )?;
             // Never write typed text contents to the audit log.
@@ -1597,7 +1633,8 @@ pub fn call_tool_with_live_denied(
                 "computer_key_press",
                 fg.pid,
                 &cfg.denied_apps,
-                live_denied,
+                epoch_before,
+                live_cfg,
                 press,
             )?;
             audit::record(
@@ -1650,15 +1687,21 @@ pub fn call_tool_with_live_denied(
             }
             let summary = approval_summary(command, &cmd_args, cwd, elevated);
             gate_command(command, &summary, cfg, auth, elevated)?;
-            if command_is_denied(command, &live_denied()) {
+            if let Err(reason) = verify_post_approval_computer_policy(
+                &live_cfg(),
+                true,
+                Some((command, elevated)),
+                epoch_before,
+                kill_epoch(),
+            ) {
                 audit::record(
                     "computer_use",
                     "computer_run_command",
                     "denied",
                     command,
-                    "command added to denylist during approval",
+                    &reason,
                 );
-                return Err("command refused: it is on the denied apps list".to_string());
+                return Err(reason);
             }
             let pid = spawn_tracked_command(command, &cmd_args, elevated, cwd)?;
             // Never log command arguments (could contain secrets).
@@ -1707,6 +1750,7 @@ fn spawn_tracked_command(
     elevated: bool,
     cwd: Option<&str>,
 ) -> Result<Option<u32>, String> {
+    let spawn_epoch = kill_epoch();
     if elevated {
         #[cfg(windows)]
         {
@@ -1752,6 +1796,10 @@ fn spawn_tracked_command(
                     started: process_start_time(p),
                 });
             }
+            if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
+                let _ = kill_ai_processes();
+                return Err("kill switch ran during command launch".to_string());
+            }
             return Ok(pid);
         }
         #[cfg(target_os = "linux")]
@@ -1775,6 +1823,10 @@ fn spawn_tracked_command(
                 elevated: true,
                 started: process_start_time(pid),
             });
+            if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
+                let _ = kill_ai_processes();
+                return Err("kill switch ran during command launch".to_string());
+            }
             return Ok(Some(pid));
         }
     }
@@ -1797,6 +1849,10 @@ fn spawn_tracked_command(
         elevated: false,
         started: process_start_time(pid),
     });
+    if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
+        let _ = kill_ai_processes();
+        return Err("kill switch ran during command launch".to_string());
+    }
     Ok(Some(pid))
 }
 

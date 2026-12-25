@@ -186,30 +186,33 @@ pub fn open(app: &AppHandle, version: String) {
         return;
     }
 
-    let built = WebviewWindowBuilder::new(
-        app,
-        RECONNECT_WINDOW_LABEL,
-        WebviewUrl::App("reconnect.html".into()),
-    )
-    .title(POPUP_TITLE)
-    .inner_size(560.0, 480.0)
-    .min_inner_size(460.0, 400.0)
-    .center()
-    .on_navigation(|url| {
-        if is_reconnect_url(url) {
-            true
-        } else {
-            log::warn!(
-                "blocked navigation from reconnect popup to {}",
-                crate::navigation::origin_label(url)
-            );
-            false
-        }
-    })
-    .build();
+    let built = crate::own_ui::with_pre_acquired_window_guard(|| {
+        WebviewWindowBuilder::new(
+            app,
+            RECONNECT_WINDOW_LABEL,
+            WebviewUrl::App("reconnect.html".into()),
+        )
+        .title(POPUP_TITLE)
+        .visible(false)
+        .inner_size(560.0, 480.0)
+        .min_inner_size(460.0, 400.0)
+        .center()
+        .on_navigation(|url| {
+            if is_reconnect_url(url) {
+                true
+            } else {
+                log::warn!(
+                    "blocked navigation from reconnect popup to {}",
+                    crate::navigation::origin_label(url)
+                );
+                false
+            }
+        })
+        .build()
+    });
 
-    let window = match built {
-        Ok(window) => window,
+    let (window, guard) = match built {
+        Ok(pair) => pair,
         Err(error) => {
             log::warn!("could not open the reconnect popup ({error}), using a native dialog");
             fallback(app, &version);
@@ -217,7 +220,7 @@ pub fn open(app: &AppHandle, version: String) {
         }
     };
 
-    crate::own_ui::guard_until_destroyed(&window);
+    crate::own_ui::attach_guard_until_destroyed(&window, guard);
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {

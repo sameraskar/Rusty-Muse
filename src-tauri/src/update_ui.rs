@@ -89,30 +89,33 @@ pub fn ask_update(app: &AppHandle, offer: UpdateOffer) -> Option<Choice> {
         return None;
     }
 
-    let built = WebviewWindowBuilder::new(
-        app,
-        UPDATE_WINDOW_LABEL,
-        WebviewUrl::App("update.html".into()),
-    )
-    .title(&title)
-    .inner_size(560.0, 540.0)
-    .min_inner_size(460.0, 420.0)
-    .center()
-    .on_navigation(|url| {
-        if is_update_url(url) {
-            true
-        } else {
-            log::warn!(
-                "blocked navigation from update popup to {}",
-                crate::navigation::origin_label(url)
-            );
-            false
-        }
-    })
-    .build();
+    let built = crate::own_ui::with_pre_acquired_window_guard(|| {
+        WebviewWindowBuilder::new(
+            app,
+            UPDATE_WINDOW_LABEL,
+            WebviewUrl::App("update.html".into()),
+        )
+        .title(&title)
+        .visible(false)
+        .inner_size(560.0, 540.0)
+        .min_inner_size(460.0, 420.0)
+        .center()
+        .on_navigation(|url| {
+            if is_update_url(url) {
+                true
+            } else {
+                log::warn!(
+                    "blocked navigation from update popup to {}",
+                    crate::navigation::origin_label(url)
+                );
+                false
+            }
+        })
+        .build()
+    });
 
-    let window = match built {
-        Ok(win) => win,
+    let (window, guard) = match built {
+        Ok(pair) => pair,
         Err(error) => {
             log::warn!("could not open redesigned update popup ({error}), using native dialog");
             if let Ok(mut slot) = PENDING.lock() {
@@ -122,7 +125,7 @@ pub fn ask_update(app: &AppHandle, offer: UpdateOffer) -> Option<Choice> {
         }
     };
 
-    crate::own_ui::guard_until_destroyed(&window);
+    crate::own_ui::attach_guard_until_destroyed(&window, guard);
     window.on_window_event(|event| {
         if matches!(event, WindowEvent::Destroyed) {
             finish_pending(Choice::Later);

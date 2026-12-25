@@ -213,29 +213,34 @@ pub fn open(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let result = WebviewWindowBuilder::new(
-        app,
-        OPTIONS_WINDOW_LABEL,
-        WebviewUrl::App("options.html".into()),
-    )
-    .title("Rusty Options")
-    .inner_size(780.0, 700.0)
-    .min_inner_size(620.0, 520.0)
-    .on_navigation(|url| {
-        if is_options_url(url) {
-            true
-        } else {
-            log::warn!(
-                "blocked navigation from Rusty Options to {}",
-                crate::navigation::origin_label(url)
-            );
-            false
-        }
-    })
-    .build();
+    let result = crate::own_ui::with_pre_acquired_window_guard(|| {
+        WebviewWindowBuilder::new(
+            app,
+            OPTIONS_WINDOW_LABEL,
+            WebviewUrl::App("options.html".into()),
+        )
+        .title("Rusty Options")
+        .visible(false)
+        .inner_size(780.0, 700.0)
+        .min_inner_size(620.0, 520.0)
+        .on_navigation(|url| {
+            if is_options_url(url) {
+                true
+            } else {
+                log::warn!(
+                    "blocked navigation from Rusty Options to {}",
+                    crate::navigation::origin_label(url)
+                );
+                false
+            }
+        })
+        .build()
+    });
     match result {
-        Ok(window) => {
-            crate::own_ui::guard_until_destroyed(&window);
+        Ok((window, guard)) => {
+            crate::own_ui::attach_guard_until_destroyed(&window, guard);
+            let _ = window.show();
+            let _ = window.set_focus();
             log::info!("Rusty Options window opened");
         }
         Err(error) => log::warn!("could not open Rusty Options window: {error}"),

@@ -42,6 +42,7 @@ pub fn capture_screenshot_to_clipboard() -> Result<(), String> {
 /// Native Windows folder picker executed on a dedicated STA thread so COM
 /// apartment initialization never collides with WebView2.
 pub fn pick_folder() -> Option<PathBuf> {
+    let _modal = crate::own_ui::dialog_guard();
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("muse-folder-picker".to_string())
