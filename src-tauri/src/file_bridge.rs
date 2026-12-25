@@ -1311,4 +1311,144 @@ mod tests {
             );
         });
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_write_cannot_escape_grant_or_create_secret() {
+        let base = temp_dir("f01-dangling");
+        let grant_dir = base.join("grant");
+        let outside_dir = base.join("outside");
+        fs::create_dir_all(&grant_dir).expect("grant dir");
+        fs::create_dir_all(&outside_dir).expect("outside dir");
+        let root = fs::canonicalize(&grant_dir).expect("canonicalize grant");
+        let outside = fs::canonicalize(&outside_dir).expect("canonicalize outside");
+        let grant = clean_display_path(&root);
+
+        let escaped = outside.join("escaped.txt");
+        let secret = root.join(".env");
+        plant_link(&escaped, &root.join("dangling.txt"));
+        plant_link(&secret, &root.join("env_alias.txt"));
+
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadWriteAsk,
+            approval_default: ApprovalDefault::Allow,
+            follow_symlinks: true,
+            show_dotfiles: true,
+            allowed_folders: vec![grant.clone()],
+            ..FileAccessConfig::default()
+        };
+
+        reset_rate_limit();
+        let res_escape = call_tool(
+            "fs_write_file",
+            &json!({
+                "root": grant,
+                "path": "dangling.txt",
+                "content": "escaped",
+                "truncate": false
+            }),
+            &cfg,
+        );
+        let res_secret = call_tool(
+            "fs_write_file",
+            &json!({
+                "root": grant,
+                "path": "env_alias.txt",
+                "content": "TOKEN=1",
+                "truncate": false
+            }),
+            &cfg,
+        );
+
+        assert!(
+            res_escape.is_err(),
+            "dangling symlink write must fail, got {res_escape:?}"
+        );
+        assert!(
+            res_secret.is_err(),
+            "dangling secret symlink write must fail, got {res_secret:?}"
+        );
+        assert!(!escaped.exists(), "outside target must not be created");
+        assert!(!secret.exists(), "secret target must not be created");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_respect_show_dotfiles_false_and_hide_secret_targets_in_list_dir() {
+        let base = temp_dir("f04-dot-link");
+        let grant_dir = base.join("grant");
+        let hidden_dir = grant_dir.join(".hidden");
+        fs::create_dir_all(&hidden_dir).expect("hidden dir");
+        fs::write(grant_dir.join(".env"), "SECRET=1").expect("write .env");
+        fs::write(hidden_dir.join("note.txt"), "private").expect("write note");
+        let root = fs::canonicalize(&grant_dir).expect("canonicalize grant");
+        let grant = clean_display_path(&root);
+
+        plant_link(&root.join(".env"), &root.join("env_link"));
+        plant_link(&root.join(".hidden"), &root.join("dot_link"));
+
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            show_dotfiles: false,
+            follow_symlinks: true,
+            allowed_folders: vec![grant.clone()],
+            ..FileAccessConfig::default()
+        };
+
+        reset_rate_limit();
+        let listed = call_tool("fs_list_dir", &json!({"root": grant, "path": ""}), &cfg)
+            .expect("list dir");
+        let names: Vec<&str> = listed["entries"]
+            .as_array()
+            .expect("entries array")
+            .iter()
+            .filter_map(|e| e.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(
+            !names.contains(&"env_link"),
+            "symlink to .env must be hidden in list_dir, got {names:?}"
+        );
+        assert!(
+            !names.contains(&"dot_link"),
+            "symlink to .hidden must be hidden in list_dir, got {names:?}"
+        );
+
+        let read_res = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "dot_link/note.txt"}),
+            &cfg,
+        );
+        assert!(
+            read_res.is_err(),
+            "reading through symlink into dotdir must fail when show_dotfiles is false"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_denied_grant_path_blocks_run_keyrings_and_home_ancestors() {
+        for path in [
+            "/run/user/1000",
+            "/home/alice/.local/share/keyrings",
+            "/home/alice/.local/share/kwalletd",
+            "/home/alice/.password-store",
+            "/home/alice/.var/app/org.mozilla.firefox",
+        ] {
+            assert!(
+                is_denied_grant_path(Path::new(path), &[]).is_some(),
+                "path must be denied: {path}"
+            );
+        }
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            let home_path = PathBuf::from(home);
+            if let Some(parent) = home_path.parent() {
+                assert!(
+                    is_denied_grant_path(parent, &[]).is_some(),
+                    "home ancestor must be denied: {}",
+                    parent.display()
+                );
+            }
+        }
+    }
 }
