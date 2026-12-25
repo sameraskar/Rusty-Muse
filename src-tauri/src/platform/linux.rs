@@ -229,10 +229,14 @@ fn record_linux_download(url: &Url, target: &Path) {
 }
 
 fn take_linux_download(url: &Url, finished_path: Option<&Path>) -> Option<PathBuf> {
-    let _ = finished_path;
     let key = url.to_string();
     let mut list = ACTIVE_LINUX_DOWNLOADS.lock().ok()?;
-    let index = list.iter().position(|(seen, _)| seen == &key)?;
+    let index = finished_path
+        .and_then(|target| {
+            list.iter()
+                .position(|(seen, path)| seen == &key && path == target)
+        })
+        .or_else(|| list.iter().rposition(|(seen, _)| seen == &key))?;
     Some(list.remove(index).1)
 }
 

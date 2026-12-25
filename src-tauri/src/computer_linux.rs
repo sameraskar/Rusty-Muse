@@ -85,6 +85,8 @@ type XGetWindowPropertyFn = unsafe extern "C" fn(
 type XFreeFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type XStringToKeysymFn = unsafe extern "C" fn(*const c_char) -> c_ulong;
 type XKeysymToKeycodeFn = unsafe extern "C" fn(*mut c_void, c_ulong) -> c_uchar;
+type XDisplayKeycodesFn = unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_int;
+type XkbKeycodeToKeysymFn = unsafe extern "C" fn(*mut c_void, c_uchar, c_uint, c_uint) -> c_ulong;
 type XTestFakeMotionEventFn =
     unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int;
 type XTestFakeButtonEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
@@ -451,7 +453,6 @@ pub fn ascii_keysym(ch: char) -> Option<(&'static str, bool)> {
 
 /// Modifiers required to produce a keysym on the active X11 layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct X11KeyMods {
     pub shift: bool,
     pub altgr: bool,
@@ -459,7 +460,6 @@ pub(crate) struct X11KeyMods {
 
 /// Resolves `target_keysym` against a `[level0, level1, level2, level3]`
 /// keymap table where level 1 uses Shift and levels 2/3 use AltGr.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn resolve_x11_key_chord(
     table: &[(u8, [u64; 4])],
     target_keysym: u64,
@@ -467,20 +467,30 @@ pub(crate) fn resolve_x11_key_chord(
     if target_keysym == 0 {
         return None;
     }
-    for level in 0..2 {
+    for level in 0..4 {
         for &(keycode, syms) in table {
             if syms[level] == target_keysym {
                 return Some((
                     keycode,
                     X11KeyMods {
-                        shift: level == 1,
-                        altgr: false,
+                        shift: level == 1 || level == 3,
+                        altgr: level == 2 || level == 3,
                     },
                 ));
             }
         }
     }
     None
+}
+
+fn char_to_x11_keysym(ch: char) -> Option<u64> {
+    match ch {
+        '\n' => Some(0xff0d),
+        '\t' => Some(0xff09),
+        c if (' '..='~').contains(&c) => Some(c as u64),
+        c if !c.is_ascii() => Some(0x0100_0000 | (c as u64)),
+        _ => None,
+    }
 }
 
 /// Lowercase hexadecimal Unicode code point digits for `Ctrl+Shift+U` input.
@@ -494,11 +504,59 @@ pub fn type_text(text: &str) -> Result<(), String> {
         let sym_to_code: XKeysymToKeycodeFn = x11.sym("XKeysymToKeycode")?;
         let fake_key: XTestFakeKeyEventFn = xtst.sym("XTestFakeKeyEvent")?;
         let shift_code = sym_to_code(display, str_to_sym(c"Shift_L".as_ptr()));
+        let altgr_code = sym_to_code(display, 0xfe03);
         let ctrl_code = sym_to_code(display, str_to_sym(c"Control_L".as_ptr()));
         let u_code = sym_to_code(display, str_to_sym(c"u".as_ptr()));
         let return_code = sym_to_code(display, str_to_sym(c"Return".as_ptr()));
 
+        let keymap = match (
+            x11.sym::<XDisplayKeycodesFn>("XDisplayKeycodes"),
+            x11.sym::<XkbKeycodeToKeysymFn>("XkbKeycodeToKeysym"),
+        ) {
+            (Ok(display_keycodes), Ok(xkb_to_sym)) => {
+                let mut min_kc: c_int = 0;
+                let mut max_kc: c_int = 0;
+                display_keycodes(display, &mut min_kc, &mut max_kc);
+                let lo = min_kc.clamp(8, 255) as u8;
+                let hi = max_kc.clamp(lo as c_int, 255) as u8;
+                let mut table = Vec::with_capacity((hi - lo) as usize + 1);
+                for kc in lo..=hi {
+                    #[allow(clippy::unnecessary_cast)]
+                    let syms = [
+                        xkb_to_sym(display, kc, 0, 0) as u64,
+                        xkb_to_sym(display, kc, 0, 1) as u64,
+                        xkb_to_sym(display, kc, 0, 2) as u64,
+                        xkb_to_sym(display, kc, 0, 3) as u64,
+                    ];
+                    table.push((kc, syms));
+                }
+                table
+            }
+            _ => Vec::new(),
+        };
+
         for ch in text.chars() {
+            if let Some((code, mods)) =
+                char_to_x11_keysym(ch).and_then(|sym| resolve_x11_key_chord(&keymap, sym))
+            {
+                let use_altgr = mods.altgr && altgr_code != 0;
+                let use_shift = mods.shift && shift_code != 0;
+                if use_altgr {
+                    fake_key(display, altgr_code as c_uint, 1, 0);
+                }
+                if use_shift {
+                    fake_key(display, shift_code as c_uint, 1, 0);
+                }
+                fake_key(display, code as c_uint, 1, 0);
+                fake_key(display, code as c_uint, 0, 0);
+                if use_shift {
+                    fake_key(display, shift_code as c_uint, 0, 0);
+                }
+                if use_altgr {
+                    fake_key(display, altgr_code as c_uint, 0, 0);
+                }
+                continue;
+            }
             if let Some((sym_name, needs_shift)) = ascii_keysym(ch) {
                 let Ok(csym) = CString::new(sym_name) else {
                     continue;

@@ -20,54 +20,66 @@ use crate::{
     updater, windowing, zoom,
 };
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-static KILL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
-static KILL_BYPASSED: AtomicBool = AtomicBool::new(false);
+static KILL_DIALOG: KillDialogState = KillDialogState::new();
 
 /// Generation-tagged state for the Kill Switch confirmation dialog.
-#[cfg_attr(not(test), allow(dead_code))]
 struct KillDialogState {
-    open: AtomicBool,
-    bypassed: AtomicBool,
+    active_gen: AtomicU64,
+    bypassed_gen: AtomicU64,
+    next_gen: AtomicU64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl KillDialogState {
     const fn new() -> Self {
         Self {
-            open: AtomicBool::new(false),
-            bypassed: AtomicBool::new(false),
+            active_gen: AtomicU64::new(0),
+            bypassed_gen: AtomicU64::new(0),
+            next_gen: AtomicU64::new(1),
         }
     }
 
     fn begin(&self) -> u64 {
-        self.bypassed
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
-        1
+        let generation = self.next_gen.fetch_add(1, Ordering::SeqCst);
+        self.active_gen.store(generation, Ordering::SeqCst);
+        generation
     }
 
     fn try_bypass(&self) -> bool {
-        let was_open = self.open.load(std::sync::atomic::Ordering::SeqCst);
-        if was_open {
-            self.bypassed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+        let active = self.active_gen.load(Ordering::SeqCst);
+        if active == 0 {
+            return false;
         }
-        was_open
+        if self
+            .active_gen
+            .compare_exchange(active, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            self.bypassed_gen.store(active, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
     }
 
-    fn was_bypassed(&self, _gen: u64) -> bool {
-        self.bypassed
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    fn was_bypassed(&self, generation: u64) -> bool {
+        generation != 0
+            && self
+                .bypassed_gen
+                .compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
     }
 
-    fn finish(&self, _gen: u64) {
-        self.open.store(false, std::sync::atomic::Ordering::SeqCst);
+    fn finish(&self, generation: u64) {
+        let _ = self
+            .active_gen
+            .compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum KillSwitchPressAction {
     OpenConfirmDialog,
     EmergencyBypassNow,
@@ -75,6 +87,7 @@ pub enum KillSwitchPressAction {
 
 /// Pure state transition: first press opens confirmation; second press while
 /// confirmation is open bypasses it immediately.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn kill_switch_action_on_press(dialog_already_open: bool) -> KillSwitchPressAction {
     if dialog_already_open {
         KillSwitchPressAction::EmergencyBypassNow
@@ -247,19 +260,17 @@ pub fn notify_changed(app: &AppHandle) {
 /// exact effects. Pressing again while the dialog is open bypasses confirmation
 /// immediately so a continuing action is stopped at once.
 pub fn request_kill_switch(app: &AppHandle, source: &str) {
-    let was_open = KILL_DIALOG_OPEN.swap(true, std::sync::atomic::Ordering::SeqCst);
-    if kill_switch_action_on_press(was_open) == KillSwitchPressAction::EmergencyBypassNow {
-        KILL_BYPASSED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if KILL_DIALOG.try_bypass() {
         execute_kill_switch(app, &format!("{source}_emergency_bypass"));
         return;
     }
-    KILL_BYPASSED.store(false, std::sync::atomic::Ordering::SeqCst);
+    let generation = KILL_DIALOG.begin();
     let app_clone = app.clone();
     let src = source.to_string();
     std::thread::spawn(move || {
         let confirmed = dialogs::ask_kill_switch_confirmation();
-        let bypassed = KILL_BYPASSED.swap(false, std::sync::atomic::Ordering::SeqCst);
-        KILL_DIALOG_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        let bypassed = KILL_DIALOG.was_bypassed(generation);
+        KILL_DIALOG.finish(generation);
         if confirmed && !bypassed {
             execute_kill_switch(&app_clone, &src);
         } else if !bypassed {

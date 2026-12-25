@@ -85,22 +85,27 @@ fn record_tree_survivors(
     descendants: &[(u32, u64)],
     parent_elevated: bool,
 ) {
-    let _ = parent_elevated;
     for &(dpid, dstart) in descendants {
-        if !report.stuck_pids.contains(&dpid) && !report.elevated_pids.contains(&dpid) {
-            report.stuck_pids.push(dpid);
+        if parent_elevated {
+            push_unique_pid(&mut report.elevated_pids, dpid);
+            report.elevated_survivors = report.elevated_pids.len();
+        } else if !report.elevated_pids.contains(&dpid) {
+            push_unique_pid(&mut report.stuck_pids, dpid);
+            report.stuck = report.stuck_pids.len();
         }
-        if !survivors.iter().any(|entry| entry.pid == dpid) {
+        if let Some(existing) = survivors.iter_mut().find(|entry| entry.pid == dpid) {
+            if parent_elevated {
+                existing.elevated = true;
+            }
+        } else {
             survivors.push(Tracked {
                 child: None,
                 pid: dpid,
-                elevated: false,
+                elevated: parent_elevated,
                 started: Some(dstart),
             });
         }
     }
-    report.stuck_pids.sort_unstable();
-    report.stuck = report.stuck_pids.len();
 }
 
 fn push_unique_pid(list: &mut Vec<u32>, pid: u32) {
@@ -464,12 +469,15 @@ fn descendant_still_matches(pid: u32, ppid: u32, start: u64) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<(u32, u64)> {
+fn kill_pid_tree(pid: u32, recorded_start: Option<u64>) -> Vec<(u32, u64)> {
+    if recorded_start.is_some_and(|expected| process_start_time(pid) != Some(expected)) {
+        return Vec::new();
+    }
     let mut descendants = Vec::new();
     collect_descendants(pid, &mut descendants);
     let mut surviving = Vec::new();
     // Descendants are signalled only while they still match the scan; the
-    // root is pinned by the caller (held handle or matching start time).
+    // root is pinned by its recorded start time when known.
     let targets = descendants
         .into_iter()
         .map(|(child, ppid, start)| (child, Some((ppid, start))))
@@ -477,7 +485,7 @@ fn kill_pid_tree(pid: u32, _recorded_start: Option<u64>) -> Vec<(u32, u64)> {
     for (target, scanned) in targets {
         let still_ours = || match scanned {
             Some((ppid, start)) => descendant_still_matches(target, ppid, start),
-            None => true,
+            None => recorded_start.is_none_or(|start| process_start_time(target) == Some(start)),
         };
         if !still_ours() {
             continue;
@@ -599,18 +607,30 @@ pub fn approval_summary(
     summary
 }
 
-/// Lowercase executable name of `command`, without folders or a trailing `.exe`.
+/// Lowercase executable name of `command`, without folders, trailing spaces/dots,
+/// or a trailing `.exe`.
 fn basename_lower(command: &str) -> String {
     let leaf = command
         .trim()
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
+        .trim_end_matches([' ', '.'])
         .to_lowercase();
     match leaf.strip_suffix(".exe") {
         Some(stem) => stem.to_string(),
         None => leaf,
     }
+}
+
+fn looks_absolute_windows(p: &str) -> bool {
+    let bytes = p.as_bytes();
+    p.starts_with('/')
+        || p.starts_with('\\')
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'))
 }
 
 /// Audit detail for `computer_run_command`. Never contains argument text.
@@ -691,8 +711,7 @@ pub fn elevated_batch_refusal_with_env(
     if leaf.ends_with(".bat") || leaf.ends_with(".cmd") {
         return Some(REFUSAL);
     }
-    let has_extension = leaf.contains('.') && !leaf.starts_with('.');
-    if has_extension {
+    if leaf.ends_with(".exe") || leaf.ends_with(".com") || leaf.ends_with(".ps1") {
         return None;
     }
 
@@ -709,8 +728,21 @@ pub fn elevated_batch_refusal_with_env(
 
     let find_first = || -> Option<String> {
         if command.contains(['/', '\\']) {
+            let base = if looks_absolute_windows(trimmed) {
+                PathBuf::from(trimmed)
+            } else {
+                let dir = cwd?;
+                let mut joined = dir.to_path_buf();
+                for part in trimmed.split(['/', '\\']) {
+                    if !part.is_empty() && part != "." {
+                        joined.push(part);
+                    }
+                }
+                joined
+            };
+            let base_str = base.to_string_lossy();
             for ext in &exts {
-                let candidate = PathBuf::from(format!("{trimmed}{ext}"));
+                let candidate = PathBuf::from(format!("{base_str}{ext}"));
                 if candidate.is_file() {
                     return Some(ext.clone());
                 }
@@ -1620,17 +1652,25 @@ pub fn call_tool_with_live_denied(
     }
 }
 
-/// Parses `args` for `computer_run_command`.
+/// Parses `args` for `computer_run_command`, rejecting non-array or non-string values.
 pub(crate) fn parse_command_args(raw: Option<&Value>) -> Result<Vec<String>, String> {
-    Ok(raw
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default())
+    let Some(value) = raw else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(arr) = value.as_array() else {
+        return Err("args must be an array of strings".to_string());
+    };
+    let mut parsed = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(text) = item.as_str() else {
+            return Err("args must be an array of strings".to_string());
+        };
+        parsed.push(text.to_string());
+    }
+    Ok(parsed)
 }
 
 fn spawn_tracked_command(
@@ -2588,8 +2628,9 @@ mod tests {
         }
         let first = kill_ai_processes_with(|_| (true, vec![(pid, started)]));
         assert_eq!(first.killed, 1, "root stopped");
-        assert_eq!(first.stuck, 1, "descendant survived");
-        assert_eq!(first.stuck_pids, vec![pid]);
+        assert_eq!(first.elevated_survivors, 1, "elevated descendant survived");
+        assert_eq!(first.elevated_pids, vec![pid]);
+        assert_eq!(first.stuck, 0);
         assert!(
             spawned_contains(pid),
             "surviving descendant must stay tracked for retry"
@@ -2600,8 +2641,9 @@ mod tests {
             assert_eq!(entry.started, Some(started));
             (false, Vec::new())
         });
-        assert_eq!(second.stuck, 1);
-        assert_eq!(second.stuck_pids, vec![pid]);
+        assert_eq!(second.elevated_survivors, 1);
+        assert_eq!(second.elevated_pids, vec![pid]);
+        assert_eq!(second.stuck, 0);
         assert!(spawned_contains(pid));
 
         let third = kill_ai_processes_with(|entry| {
@@ -2609,6 +2651,7 @@ mod tests {
             (true, Vec::new())
         });
         assert_eq!(third.killed, 1);
+        assert_eq!(third.elevated_survivors, 0);
         assert_eq!(third.stuck, 0);
         assert!(!spawned_contains(pid));
     }
