@@ -2,10 +2,9 @@
 //! download complete and the support log. No HTML, no webview, so a prompt
 //! still works when the page is suspended or the window is destroyed.
 //!
-//! Windows uses task dialogs and message boxes, unchanged. Linux uses GTK
-//! dialogs on the main loop; the update prompts are never raised there in the
-//! beta because the updater is not wired for Linux yet, but the code exists so
-//! the two platforms share one interface.
+//! Windows uses task dialogs and message boxes. Linux uses GTK dialogs on the
+//! main loop, including the update prompts for both AppImage auto-update and
+//! `.deb` manual update notices.
 
 /// An approval dialog left unanswered this long answers Deny by itself.
 const APPROVAL_TIMEOUT_SECS: u64 = 120;

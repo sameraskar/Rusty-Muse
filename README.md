@@ -94,11 +94,13 @@ local MCP bridges, both **off by default**:
   `Ctrl+Shift+U` hex input; Wayland returns explicit restriction errors.
 
 **Trusted chat capability tokens.** A side-chat token skips approval only
-while the computer use level is `trusted_chat`. At any other level a request
-made with it is treated like any other request and asks again. Changing the
-level away from `trusted_chat` deletes every side-chat token and writes one
-audit line with the number revoked. A side-chat token also authorizes the file
-access tools, the same as the main bearer token.
+while the computer use level is `trusted_chat`. Changing the level away from
+`trusted_chat` deletes every side-chat token and writes one `drop_trusted_chats`
+audit line with the count, so any request using a deleted token receives HTTP
+`401 Unauthorized`. While `trusted_chat` is active and not in cooldown, a
+side-chat token also authorizes the file access tools; during the 30-minute
+kill-switch cooldown, side-chat tokens are rejected with `401` even for file
+tools while the main bearer token remains valid.
 
 **Approvals.** An approval dialog left unanswered for 120 seconds closes
 itself as Deny and is audited. The `computer_run_command` approval shows the
@@ -475,12 +477,19 @@ it yourself.
   steps down and `Ctrl+0` returns to 100 percent. The choice is saved, so a
   window rebuilt after the destroy threshold, or after a restart, comes back at
   the same zoom.
-- **Save log for support**: zips the log files into the support folder, opens
-  that folder and opens a prefilled GitHub issue so you can attach the zip.
+- **Save log for support**: zips the redacted `muse*.log` files (excluding
+  `audit.log` and `audit.1.log`) into the support folder, opens that folder
+  and opens a prefilled GitHub issue so you can attach the zip.
 - **Open Downloads folder**.
 - **Destroy now**: destroys the window and the WebView immediately instead of
   waiting for the hidden threshold. The tray icon stays, and summoning recreates
   the window.
+- **Rusty Options**: opens the isolated local settings window alongside the tray
+  toggles and `config.json`.
+- **Kill Switch (Confirm; 2x Emergency Stop)**: stops the MCP bridge, tunnel,
+  and Trusted chat sessions, stops AI-started processes, and starts a 30-minute
+  trust cooldown (first press confirms, pressing again while open bypasses
+  confirmation immediately).
 - **Quit Rusty Muse**: saves state and ends the process.
 
 A second launch of Rusty Muse does not start a second copy: it summons the window that
@@ -741,9 +750,8 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 - The installer and the exe are not Authenticode signed, so SmartScreen may warn
   on first install. The update itself is signed with the project's updater key
   and checked before it runs.
-- No Microsoft Store listing. On `1.2.0-beta.3`, **Rusty Options** in the
-  tray menu opens an isolated local settings window alongside the tray toggles
-  and `config.json`.
+- No Microsoft Store listing. **Rusty Options** in the tray menu opens an
+  isolated local settings window alongside the tray toggles and `config.json`.
 - No watched folder, no screenshot region selection, no configurable hotkeys.
 - Toasts need a registered app identity and Windows notifications on; when a
   toast is refused Rusty Muse logs the reason and the download completion still arrives

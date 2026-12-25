@@ -80,7 +80,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 
 | Step | Expect | Result |
 | --- | --- | --- |
-| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Check for updates, Download complete dialog, Check for updates automatically, Zoom, Save log for support, Open Downloads folder, Destroy now, Quit Rusty Muse | |
+| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Download complete dialog, Zoom, Check for updates, Check for updates automatically, Save log for support, Open Downloads folder, Destroy now, Rusty Options, Kill Switch (Confirm; 2x Emergency Stop), Quit Rusty Muse | |
 | Close the window with X | App keeps running, stays in the tray | |
 | Left click the tray icon (AppIndicator) | Under AppIndicator on Linux, left-clicking opens the tray menu (unlike Windows where it toggles visibility). Use **Open Rusty Muse** or `Ctrl+Alt+M` on X11 to show/hide | |
 | On GNOME without the AppIndicator extension | Intended behaviour (checked via D-Bus `StatusNotifierWatcher` at startup), pending this hardware check: no tray icon appears, the log notes no `StatusNotifierWatcher` on D-Bus, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward | |

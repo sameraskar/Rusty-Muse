@@ -111,12 +111,14 @@ is useful, but read it first and remove anything personal.
   - **Trusted chat capability tokens** are named side-chat tokens stored in
     `config.json` under `computer_use.trusted_chats`, separate from the main
     bearer token. They skip approval only while `computer_use.level` is
-    `trusted_chat`; at any other level a request made with one is not
-    trusted. Changing the level away from `trusted_chat`, or loading a config
-    with a lower level, deletes them all and writes one `drop_trusted_chats`
-    audit line with the count. They also authorize the file access
-    tools. The main bearer token is never saved; it is generated at every
-    bridge start.
+    `trusted_chat`. Changing the level away from `trusted_chat`, or loading a
+    config with a lower level, deletes them all and writes one
+    `drop_trusted_chats` audit line with the count, so any request using a
+    deleted token receives HTTP `401 Unauthorized`. While active and not in
+    cooldown they also authorize the file access tools; during the 30-minute
+    kill-switch cooldown side-chat tokens are rejected with `401` even for file
+    tools while the main bearer token stays valid. The main bearer token is
+    never saved; it is generated at every bridge start.
   - **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
     downloads official pinned `cloudflared 2026.12.2` only when enabled in
     **Rusty Options**, verifies exact byte size and a pure-Rust FIPS 180-4
@@ -248,8 +250,11 @@ is useful, but read it first and remove anything personal.
   bootstrap into every WebView it creates; that code belongs to Tauri, not to
   Rusty Muse.
 - Log redaction masks URL paths, query strings, fragments, emails, long
-  alphanumeric secrets, Windows profile user names (including spaces), and
-  Linux `/home/<user>` paths before lines reach disk.
+  alphanumeric secrets, Windows profile user names (including spaces, with or
+  without a trailing slash), and Linux `/home/<user>` paths before lines reach
+  disk. **Save log for support** bundles redacted `muse*.log` files only and
+  excludes `audit.log` and `audit.1.log`. On Linux, `muse.log`, `audit.log`, and
+  generated support zips are created with owner-only `0600` permissions.
 - Updates are only installed when the signature on the installer matches the
   public key compiled into the app (`plugins.updater.pubkey` in
   `src-tauri/tauri.conf.json`). A tampered installer is refused before anything

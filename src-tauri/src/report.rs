@@ -106,6 +106,11 @@ fn write_archive(app: &AppHandle) -> Result<PathBuf, String> {
     let archive = build_zip(&entries);
     let path = folder.join(format!("muse-support-{}.zip", stamp()));
     fs::write(&path, archive).map_err(|error| format!("could not write the zip: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
     Ok(path)
 }
 
@@ -114,7 +119,11 @@ fn collect_entries(dir: &Path) -> Vec<(String, Vec<u8>)> {
         Ok(entries) => entries
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.path())
-            .filter(|path| path.extension().map(|ext| ext == "log").unwrap_or(false))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("muse.") && name.ends_with(".log"))
+            })
             .collect(),
         Err(error) => {
             log::warn!("could not read the log folder: {error}");

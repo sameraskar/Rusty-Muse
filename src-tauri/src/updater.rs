@@ -271,26 +271,36 @@ pub fn start(app: AppHandle) {
 }
 
 /// Whether `offer` should save the reconnect marker before installing an update.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn should_save_reconnect_marker(
     tunnel_active: bool,
     tunnel_enabled: bool,
     bridge_running: bool,
 ) -> bool {
-    let _ = (tunnel_enabled, bridge_running);
-    tunnel_active
+    tunnel_active || (tunnel_enabled && bridge_running)
 }
 
 /// Action taken when a manual update check arrives while `CHECK_RUNNING` is set.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn manual_check_when_running_action(update_window_exists: bool) -> &'static str {
-    let _ = update_window_exists;
-    "tell_already_checking"
+    if update_window_exists {
+        "focus_existing"
+    } else {
+        "tell_already_checking"
+    }
 }
 
 /// Tray: Check for updates. Always answers with a native dialog.
 pub fn check_from_menu(app: &AppHandle) {
     if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+        let existing = app.get_webview_window(crate::update_ui::UPDATE_WINDOW_LABEL);
+        if manual_check_when_running_action(existing.is_some()) == "focus_existing" {
+            if let Some(window) = existing {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+                log::info!("manual update check focused existing update popup");
+                return;
+            }
+        }
         log::info!("a manual update check arrived while one is running");
         let _ = thread::spawn(|| {
             dialogs::tell(
@@ -634,7 +644,12 @@ fn offer(app: &AppHandle, update: Update) {
     match decision {
         Choice::Install => {
             log::info!("installing update {version}");
-            let was_active = crate::tunnel::is_active();
+            let cfg = app.state::<AppCore>().config_snapshot();
+            let was_active = should_save_reconnect_marker(
+                crate::tunnel::is_active(),
+                cfg.tunnel_enabled,
+                crate::mcp_server::status().0,
+            );
             for step in install_plan(was_active) {
                 match step {
                     InstallStep::StopTunnel => crate::tunnel::stop(),

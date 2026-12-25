@@ -25,11 +25,19 @@ struct FileLogger {
 fn open_sink(dir: &Path) -> Sink {
     let path = dir.join(LOG_NAME);
     let written = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .ok();
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&path).ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
     Sink {
         dir: dir.to_path_buf(),
         file,
@@ -71,7 +79,13 @@ fn rotate_files(dir: &Path) {
     for (from, to) in rotation_plan(dir) {
         let _ = fs::rename(from, to);
     }
-    let _ = File::create(dir.join(LOG_NAME));
+    let fresh = dir.join(LOG_NAME);
+    let _ = File::create(&fresh);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&fresh, fs::Permissions::from_mode(0o600));
+    }
 }
 
 impl Log for FileLogger {
@@ -310,9 +324,9 @@ fn mask_home_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
-        let matched_len = if starts_with_ignore_ascii_case(&text[i..], "users\\")
-            || starts_with_ignore_ascii_case(&text[i..], "users/")
-        {
+        let is_windows_users = starts_with_ignore_ascii_case(&text[i..], "users\\")
+            || starts_with_ignore_ascii_case(&text[i..], "users/");
+        let matched_len = if is_windows_users {
             let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
             if boundary_ok {
                 Some(6)
@@ -339,6 +353,18 @@ fn mask_home_paths(text: &str) -> String {
                         .any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | ':' | ',' | ';')) =>
                 {
                     sep
+                }
+                _ if is_windows_users => {
+                    let raw_end = rest
+                        .find(|c: char| {
+                            matches!(
+                                c,
+                                '\\' | '/' | '\r' | '\n' | '"' | '\'' | ':' | ',' | ';'
+                            ) || matches!(c, ')' | ']' | '}' | '=' | '\t')
+                        })
+                        .unwrap_or(rest.len());
+                    let double_space = rest[..raw_end].find("  ").unwrap_or(raw_end);
+                    rest[..double_space].trim_end_matches(' ').len()
                 }
                 _ => rest
                     .find(|c: char| {
