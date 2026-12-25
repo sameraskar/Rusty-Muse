@@ -539,4 +539,30 @@ mod tests {
         assert_eq!(files, MAX_LOG_FILES);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn redaction_masks_spaced_windows_user_without_trailing_slash() {
+        assert_eq!(redact(r"C:\Users\Jane Doe"), r"C:\Users\<user>");
+        assert_eq!(
+            redact(r#"path="C:\Users\Jane Doe" done"#),
+            r#"path="C:\Users\<user>" done"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_file_created_with_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("muse-log-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let _sink = open_sink(&dir);
+        let mode = fs::metadata(dir.join(LOG_NAME))
+            .expect("log metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(mode, 0o600, "muse.log must be 0600, got {mode:o}");
+    }
 }

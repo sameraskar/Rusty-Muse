@@ -67,6 +67,12 @@ fn rotate_if_needed(path: &Path) {
     }
 }
 
+fn write_line_to(path: &Path, line: &str) {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 /// Appends one sanitized audit record to `audit.log`.
 pub fn record(subsystem: &str, action: &str, decision: &str, target: &str, detail: &str) {
     let Some(path) = audit_path() else {
@@ -87,9 +93,7 @@ pub fn record(subsystem: &str, action: &str, decision: &str, target: &str, detai
         let _ = fs::create_dir_all(dir);
     }
     rotate_if_needed(&path);
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = file.write_all(line.as_bytes());
-    }
+    write_line_to(&path, &line);
 }
 
 /// Reads the newest `max_lines` entries from `audit.log`, oldest first.
@@ -147,5 +151,23 @@ mod tests {
             vec!["line 7", "line 8", "line 9"]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audit_log_created_with_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("muse-audit-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join(AUDIT_LOG_NAME);
+        write_line_to(&path, "ok\n");
+        let mode = fs::metadata(&path)
+            .expect("audit metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(mode, 0o600, "audit.log must be 0600, got {mode:o}");
     }
 }

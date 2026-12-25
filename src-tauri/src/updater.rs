@@ -270,6 +270,24 @@ pub fn start(app: AppHandle) {
     });
 }
 
+/// Whether `offer` should save the reconnect marker before installing an update.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn should_save_reconnect_marker(
+    tunnel_active: bool,
+    tunnel_enabled: bool,
+    bridge_running: bool,
+) -> bool {
+    let _ = (tunnel_enabled, bridge_running);
+    tunnel_active
+}
+
+/// Action taken when a manual update check arrives while `CHECK_RUNNING` is set.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn manual_check_when_running_action(update_window_exists: bool) -> &'static str {
+    let _ = update_window_exists;
+    "tell_already_checking"
+}
+
 /// Tray: Check for updates. Always answers with a native dialog.
 pub fn check_from_menu(app: &AppHandle) {
     if CHECK_RUNNING.swap(true, Ordering::SeqCst) {
@@ -983,5 +1001,22 @@ mod tests {
             assert_eq!(marker.is_some(), was_active, "{plan:?}");
             assert!(!marker.is_some_and(|i| i >= install), "{plan:?}");
         });
+    }
+
+    #[test]
+    fn reconnect_marker_saved_when_tunnel_enabled_even_in_error_phase() {
+        assert!(should_save_reconnect_marker(false, true, true));
+        assert!(should_save_reconnect_marker(true, false, true));
+        assert!(!should_save_reconnect_marker(false, false, true));
+        assert!(!should_save_reconnect_marker(false, true, false));
+    }
+
+    #[test]
+    fn manual_check_focuses_open_update_window() {
+        assert_eq!(manual_check_when_running_action(true), "focus_existing");
+        assert_eq!(
+            manual_check_when_running_action(false),
+            "tell_already_checking"
+        );
     }
 }

@@ -307,4 +307,22 @@ mod tests {
         assert_eq!(name_len, 5);
         assert_eq!(size as usize, data.len());
     }
+
+    #[test]
+    fn collect_entries_excludes_audit_logs() {
+        let dir = std::env::temp_dir().join(format!("muse-report-f09-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        fs::write(dir.join("muse.log"), "app").expect("muse.log");
+        fs::write(dir.join("muse.1.log"), "app1").expect("muse.1.log");
+        fs::write(dir.join("audit.log"), "audit").expect("audit.log");
+        fs::write(dir.join("audit.1.log"), "audit1").expect("audit.1.log");
+
+        let names: Vec<String> = collect_entries(&dir)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(names, vec!["muse.1.log", "muse.log"]);
+    }
 }

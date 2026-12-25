@@ -1101,4 +1101,40 @@ mod tests {
         assert!(state.was_bypassed(g2));
         state.finish(g2);
     }
+
+    #[test]
+    fn docs_match_tray_menu_and_side_chat_token_behaviour() {
+        let readme = include_str!("../../README.md");
+        let testing_linux = include_str!("../../TESTING-LINUX.md");
+        let dialogs_src = include_str!("dialogs.rs");
+
+        assert!(
+            !readme.contains("treated like any other request and asks again"),
+            "README must not claim side-chat tokens ask again outside trusted_chat"
+        );
+        assert!(
+            !readme.contains("On `1.2.0-beta.3`"),
+            "README must not keep stale 1.2.0-beta.3 wording"
+        );
+        let readme_tray = readme
+            .split("## Tray menu")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("README tray section");
+        assert!(readme_tray.contains("Rusty Options"));
+        assert!(readme_tray.contains("Kill Switch"));
+
+        let linux_tray = testing_linux
+            .split("### 3. Tray and close to tray")
+            .nth(1)
+            .and_then(|rest| rest.split("\n### ").next())
+            .expect("TESTING-LINUX tray section");
+        assert!(linux_tray.contains("Rusty Options"));
+        assert!(linux_tray.contains("Kill Switch"));
+
+        assert!(
+            !dialogs_src.contains("updater is not wired for Linux yet"),
+            "dialogs.rs doc comment must reflect Linux updater wiring"
+        );
+    }
 }
