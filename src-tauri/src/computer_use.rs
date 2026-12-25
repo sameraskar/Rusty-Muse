@@ -2559,7 +2559,12 @@ mod tests {
     fn surviving_descendant_pids_are_counted_and_named_in_report() {
         let mut report = KillReport::default();
         let mut survivors = Vec::new();
-        record_tree_survivors(&mut report, &mut survivors, &[(7001, 10), (7002, 20)], false);
+        record_tree_survivors(
+            &mut report,
+            &mut survivors,
+            &[(7001, 10), (7002, 20)],
+            false,
+        );
         assert_eq!(report.stuck, 2);
         assert_eq!(report.stuck_pids, vec![7001, 7002]);
         assert_eq!(survivors.len(), 2);
@@ -3528,7 +3533,10 @@ mod tests {
 
     #[test]
     fn trailing_dot_dot_in_stem_and_relative_cwd_cannot_bypass_command_guards() {
-        assert!(command_is_denied("powershell.exe.", &strings(&["powershell"])));
+        assert!(command_is_denied(
+            "powershell.exe.",
+            &strings(&["powershell"])
+        ));
         assert!(command_is_denied(
             r"C:\Windows\System32\cmd.exe.",
             &strings(&["cmd.exe"])
@@ -3547,8 +3555,14 @@ mod tests {
         let pathext = strings(&[".com", ".exe", ".bat", ".cmd"]);
         let meta = strings(&["a&b"]);
 
-        let dot_in_stem =
-            elevated_batch_refusal_with_env("deploy.v2", &meta, true, Some(&bat_cwd), &[], &pathext);
+        let dot_in_stem = elevated_batch_refusal_with_env(
+            "deploy.v2",
+            &meta,
+            true,
+            Some(&bat_cwd),
+            &[],
+            &pathext,
+        );
         let rel_with_cwd = elevated_batch_refusal_with_env(
             r".\sub\tool",
             &meta,

@@ -1078,7 +1078,10 @@ mod tests {
         let g2 = state.begin();
         assert_ne!(g1, g2, "each dialog must receive a distinct generation");
         state.finish(g1);
-        assert!(state.try_bypass(), "stale finish(g1) must not clear active g2");
+        assert!(
+            state.try_bypass(),
+            "stale finish(g1) must not clear active g2"
+        );
         assert!(state.was_bypassed(g2));
         state.finish(g2);
     }

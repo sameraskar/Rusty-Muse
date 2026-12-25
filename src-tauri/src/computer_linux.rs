@@ -628,9 +628,21 @@ mod tests {
             (16, [0x0037, 0x002f, 0x007b, 0]), // 7, /, {
             (19, [0x0030, 0x003d, 0x007d, 0]), // 0, =, }
         ];
-        assert_eq!(resolve_x11_key_chord(&table, 0x0040), chord(24, false, true));
-        assert_eq!(resolve_x11_key_chord(&table, 0x002f), chord(16, true, false));
-        assert_eq!(resolve_x11_key_chord(&table, 0x007b), chord(16, false, true));
-        assert_eq!(resolve_x11_key_chord(&table, 0x007d), chord(19, false, true));
+        assert_eq!(
+            resolve_x11_key_chord(&table, 0x0040),
+            chord(24, false, true)
+        );
+        assert_eq!(
+            resolve_x11_key_chord(&table, 0x002f),
+            chord(16, true, false)
+        );
+        assert_eq!(
+            resolve_x11_key_chord(&table, 0x007b),
+            chord(16, false, true)
+        );
+        assert_eq!(
+            resolve_x11_key_chord(&table, 0x007d),
+            chord(19, false, true)
+        );
     }
 }
