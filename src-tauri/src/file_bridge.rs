@@ -60,12 +60,12 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
     for var in ["HOME", "USERPROFILE"] {
         if let Some(home) = std::env::var_os(var) {
             let home_path = PathBuf::from(home);
-            if home_path == canonical {
-                return Some("home root directory cannot be granted");
+            if home_path == canonical || home_path.starts_with(canonical) {
+                return Some("home root directory or its ancestor cannot be granted");
             }
             if let Ok(home_canon) = fs::canonicalize(&home_path) {
-                if home_canon == canonical {
-                    return Some("home root directory cannot be granted");
+                if home_canon == canonical || home_canon.starts_with(canonical) {
+                    return Some("home root directory or its ancestor cannot be granted");
                 }
             }
         }
@@ -79,7 +79,7 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
     }
 
     let exact_or_under_unix = [
-        "/etc", "/usr", "/bin", "/sbin", "/var", "/proc", "/sys", "/dev", "/boot", "/root",
+        "/etc", "/usr", "/bin", "/sbin", "/var", "/proc", "/sys", "/dev", "/boot", "/root", "/run",
     ];
     for prefix in exact_or_under_unix {
         if slash_norm == prefix || slash_norm.starts_with(&format!("{prefix}/")) {
@@ -93,6 +93,10 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
         "/.aws",
         "/.kube",
         "/.config",
+        "/.local/share/keyrings",
+        "/.local/share/kwalletd",
+        "/.password-store",
+        "/.var/app",
         "/appdata",
         "/localappdata",
         "/google/chrome",
@@ -194,6 +198,23 @@ pub fn is_component_hidden(name: &str, show_dotfiles: bool) -> bool {
     !show_dotfiles && name.starts_with('.')
 }
 
+/// True when any segment of `resolved` beneath `canon_root` is a secret name
+/// or (when `show_dotfiles` is false) a dotfile/dotdir.
+fn path_has_hidden_segment(canon_root: &Path, resolved: &Path, show_dotfiles: bool) -> bool {
+    let Ok(rel_canon) = resolved.strip_prefix(canon_root) else {
+        return true;
+    };
+    for component in rel_canon.components() {
+        if let Component::Normal(part) = component {
+            let text = part.to_string_lossy();
+            if is_denied_secret_component(&text) || (!show_dotfiles && text.starts_with('.')) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -281,6 +302,9 @@ pub fn resolve_scoped_path_with_opts(
     let resolved = if candidate.exists() {
         fs::canonicalize(&candidate).map_err(|_| "could not resolve path".to_string())?
     } else if allow_missing_leaf {
+        if fs::symlink_metadata(&candidate).is_ok() {
+            return Err("dangling symlink target is forbidden".to_string());
+        }
         let parent = candidate
             .parent()
             .ok_or_else(|| "invalid parent directory".to_string())?;
@@ -300,7 +324,8 @@ pub fn resolve_scoped_path_with_opts(
     if !resolved.starts_with(&canonical_root) {
         return Err("resolved path escapes granted folder".to_string());
     }
-    // Re-check resolved segments inside the grant so a symlink cannot alias a secret file.
+    // Re-check resolved segments inside the grant so a symlink cannot alias a
+    // secret file or bypass `show_dotfiles: false`.
     if let Ok(rel_canon) = resolved.strip_prefix(&canonical_root) {
         for component in rel_canon.components() {
             if let Component::Normal(part) = component {
@@ -308,6 +333,11 @@ pub fn resolve_scoped_path_with_opts(
                 if is_denied_secret_component(&text) {
                     return Err(format!(
                         "resolved path hits blocked secret component: {text}"
+                    ));
+                }
+                if !show_dotfiles && text.starts_with('.') {
+                    return Err(format!(
+                        "resolved path hits hidden dotfile component: {text}"
                     ));
                 }
             }
@@ -495,6 +525,9 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                         continue;
                     };
                     if !resolved.starts_with(&canon_root) {
+                        continue;
+                    }
+                    if path_has_hidden_segment(&canon_root, &resolved, cfg.show_dotfiles) {
                         continue;
                     }
                     if let Ok(rmeta) = fs::metadata(&resolved) {
@@ -794,6 +827,11 @@ pub fn call_tool(name: &str, args: &Value, cfg: &FileAccessConfig) -> Result<Val
                     .map_err(|e| format!("atomic write failed: {e}"))?;
                 data.len() as u64
             } else {
+                if let Ok(meta) = fs::symlink_metadata(&verified) {
+                    if is_symlink_or_reparse(&meta) {
+                        return Err("refusing to open symlink target directly".to_string());
+                    }
+                }
                 let mut file = OpenOptions::new()
                     .create(true)
                     .read(true)
