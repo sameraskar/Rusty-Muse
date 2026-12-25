@@ -357,10 +357,8 @@ fn mask_home_paths(text: &str) -> String {
                 _ if is_windows_users => {
                     let raw_end = rest
                         .find(|c: char| {
-                            matches!(
-                                c,
-                                '\\' | '/' | '\r' | '\n' | '"' | '\'' | ':' | ',' | ';'
-                            ) || matches!(c, ')' | ']' | '}' | '=' | '\t')
+                            matches!(c, '\\' | '/' | '\r' | '\n' | '"' | '\'' | ':' | ',' | ';')
+                                || matches!(c, ')' | ']' | '}' | '=' | '\t')
                         })
                         .unwrap_or(rest.len());
                     let double_space = rest[..raw_end].find("  ").unwrap_or(raw_end);
