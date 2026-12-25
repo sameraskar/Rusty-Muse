@@ -228,7 +228,8 @@ fn record_linux_download(url: &Url, target: &Path) {
     }
 }
 
-fn take_linux_download(url: &Url) -> Option<PathBuf> {
+fn take_linux_download(url: &Url, finished_path: Option<&Path>) -> Option<PathBuf> {
+    let _ = finished_path;
     let key = url.to_string();
     let mut list = ACTIVE_LINUX_DOWNLOADS.lock().ok()?;
     let index = list.iter().position(|(seen, _)| seen == &key)?;
@@ -303,7 +304,7 @@ pub fn add_webview_handlers<M: Manager<tauri::Wry>>(
             true
         }
         DownloadEvent::Finished { url, path, success } => {
-            let tracked = take_linux_download(&url);
+            let tracked = take_linux_download(&url, path.as_deref());
             if let Some(path) = path.as_ref() {
                 crate::downloads::release(path);
             }
@@ -841,8 +842,21 @@ mod tests {
         let url = parse("https://muse.ai/blob/cancel-test");
         let target = PathBuf::from("/tmp/cancel-test.mp4");
         record_linux_download(&url, &target);
-        assert_eq!(take_linux_download(&url), Some(target));
-        assert_eq!(take_linux_download(&url), None);
+        assert_eq!(take_linux_download(&url, None), Some(target));
+        assert_eq!(take_linux_download(&url, None), None);
+    }
+
+    #[test]
+    fn parallel_same_url_downloads_release_matching_target_without_dropping_other() {
+        clear_download_tracking();
+        let url = parse("https://muse.ai/blob/same-url");
+        let p1 = PathBuf::from("/tmp/first.bin");
+        let p2 = PathBuf::from("/tmp/second.bin");
+        record_linux_download(&url, &p1);
+        record_linux_download(&url, &p2);
+        assert_eq!(take_linux_download(&url, Some(&p2)), Some(p2));
+        assert_eq!(take_linux_download(&url, Some(&p1)), Some(p1));
+        assert_eq!(take_linux_download(&url, None), None);
     }
 
     #[test]

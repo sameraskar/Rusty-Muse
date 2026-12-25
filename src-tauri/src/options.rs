@@ -25,6 +25,48 @@ use std::sync::atomic::AtomicBool;
 static KILL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static KILL_BYPASSED: AtomicBool = AtomicBool::new(false);
 
+/// Generation-tagged state for the Kill Switch confirmation dialog.
+#[cfg_attr(not(test), allow(dead_code))]
+struct KillDialogState {
+    open: AtomicBool,
+    bypassed: AtomicBool,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl KillDialogState {
+    const fn new() -> Self {
+        Self {
+            open: AtomicBool::new(false),
+            bypassed: AtomicBool::new(false),
+        }
+    }
+
+    fn begin(&self) -> u64 {
+        self.bypassed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        1
+    }
+
+    fn try_bypass(&self) -> bool {
+        let was_open = self.open.load(std::sync::atomic::Ordering::SeqCst);
+        if was_open {
+            self.bypassed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        was_open
+    }
+
+    fn was_bypassed(&self, _gen: u64) -> bool {
+        self.bypassed
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn finish(&self, _gen: u64) {
+        self.open.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KillSwitchPressAction {
     OpenConfirmDialog,
@@ -1022,5 +1064,22 @@ mod tests {
             },
         );
         assert!(!saved_enabled.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn kill_switch_dialog_generation_prevents_stale_close_and_repeat_bypass() {
+        let state = KillDialogState::new();
+        let g1 = state.begin();
+        assert!(state.try_bypass(), "first bypass while g1 is open succeeds");
+        assert!(
+            !state.try_bypass(),
+            "repeat press after bypass must not bypass a closed dialog"
+        );
+        let g2 = state.begin();
+        assert_ne!(g1, g2, "each dialog must receive a distinct generation");
+        state.finish(g1);
+        assert!(state.try_bypass(), "stale finish(g1) must not clear active g2");
+        assert!(state.was_bypassed(g2));
+        state.finish(g2);
     }
 }

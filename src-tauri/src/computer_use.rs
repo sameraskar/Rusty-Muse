@@ -83,7 +83,9 @@ fn record_tree_survivors(
     report: &mut KillReport,
     survivors: &mut Vec<Tracked>,
     descendants: &[(u32, u64)],
+    parent_elevated: bool,
 ) {
+    let _ = parent_elevated;
     for &(dpid, dstart) in descendants {
         if !report.stuck_pids.contains(&dpid) && !report.elevated_pids.contains(&dpid) {
             report.stuck_pids.push(dpid);
@@ -279,7 +281,7 @@ fn kill_ai_processes_with(
             None if entry.elevated || entry.started.is_some() => stop_elevated(&entry),
             None => continue,
         };
-        record_tree_survivors(&mut report, &mut survivors, &desc_survivors);
+        record_tree_survivors(&mut report, &mut survivors, &desc_survivors, entry.elevated);
         if stopped {
             report.killed += 1;
             continue;
@@ -1554,16 +1556,7 @@ pub fn call_tool_with_live_denied(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "missing command".to_string())?;
-            let cmd_args: Vec<String> = args
-                .get("args")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(ToOwned::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let cmd_args = parse_command_args(args.get("args"))?;
             let requested = args
                 .get("elevated")
                 .and_then(Value::as_bool)
@@ -1625,6 +1618,19 @@ pub fn call_tool_with_live_denied(
         }
         _ => Err(format!("unknown computer use tool: {name}")),
     }
+}
+
+/// Parses `args` for `computer_run_command`.
+pub(crate) fn parse_command_args(raw: Option<&Value>) -> Result<Vec<String>, String> {
+    Ok(raw
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 fn spawn_tracked_command(
@@ -2553,7 +2559,7 @@ mod tests {
     fn surviving_descendant_pids_are_counted_and_named_in_report() {
         let mut report = KillReport::default();
         let mut survivors = Vec::new();
-        record_tree_survivors(&mut report, &mut survivors, &[(7001, 10), (7002, 20)]);
+        record_tree_survivors(&mut report, &mut survivors, &[(7001, 10), (7002, 20)], false);
         assert_eq!(report.stuck, 2);
         assert_eq!(report.stuck_pids, vec![7001, 7002]);
         assert_eq!(survivors.len(), 2);
@@ -3518,5 +3524,107 @@ mod tests {
             rng.note("line", &line);
             assert_eq!(parse_windows_cmdline(&line), args, "{line:?}");
         });
+    }
+
+    #[test]
+    fn trailing_dot_dot_in_stem_and_relative_cwd_cannot_bypass_command_guards() {
+        assert!(command_is_denied("powershell.exe.", &strings(&["powershell"])));
+        assert!(command_is_denied(
+            r"C:\Windows\System32\cmd.exe.",
+            &strings(&["cmd.exe"])
+        ));
+        assert!(implies_elevation("runas.exe.", &[]));
+
+        let base = std::env::temp_dir().join(format!("muse-f02-test-{}", std::process::id()));
+        let bat_cwd = base.join("bat_cwd");
+        let exe_cwd = base.join("exe_cwd");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(bat_cwd.join("sub")).expect("bat sub");
+        std::fs::create_dir_all(exe_cwd.join("sub")).expect("exe sub");
+        std::fs::write(bat_cwd.join("deploy.v2.bat"), b"bat").expect("seed deploy.v2.bat");
+        std::fs::write(bat_cwd.join("sub").join("tool.bat"), b"bat").expect("seed tool.bat");
+        std::fs::write(exe_cwd.join("sub").join("tool.exe"), b"exe").expect("seed tool.exe");
+        let pathext = strings(&[".com", ".exe", ".bat", ".cmd"]);
+        let meta = strings(&["a&b"]);
+
+        let dot_in_stem =
+            elevated_batch_refusal_with_env("deploy.v2", &meta, true, Some(&bat_cwd), &[], &pathext);
+        let rel_with_cwd = elevated_batch_refusal_with_env(
+            r".\sub\tool",
+            &meta,
+            true,
+            Some(&bat_cwd),
+            std::slice::from_ref(&exe_cwd),
+            &pathext,
+        );
+        let rel_no_cwd = elevated_batch_refusal_with_env(
+            r".\sub\tool",
+            &meta,
+            true,
+            None,
+            std::slice::from_ref(&exe_cwd),
+            &pathext,
+        );
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(
+            dot_in_stem.is_some(),
+            "dot-in-stem batch target must be refused: {dot_in_stem:?}"
+        );
+        assert!(
+            rel_with_cwd.is_some(),
+            "relative target resolving to .bat in cwd must be refused: {rel_with_cwd:?}"
+        );
+        assert!(
+            rel_no_cwd.is_some(),
+            "relative target without cwd must fail closed: {rel_no_cwd:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_kill_pid_tree_respects_recorded_start_time() {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let start = process_start_time(pid).expect("sleep start time");
+        let survivors = kill_pid_tree(pid, Some(start.wrapping_add(1)));
+        let still_alive = child.try_wait().expect("try_wait").is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(survivors.is_empty(), "mismatched root must not be scanned");
+        assert!(
+            still_alive,
+            "kill_pid_tree must not kill a process whose start time mismatches"
+        );
+    }
+
+    #[test]
+    fn surviving_descendant_of_elevated_root_stays_classified_as_elevated() {
+        let mut report = KillReport::default();
+        let mut survivors = Vec::new();
+        record_tree_survivors(&mut report, &mut survivors, &[(200, 999)], true);
+        assert_eq!(report.elevated_pids, vec![200]);
+        assert_eq!(report.elevated_survivors, 1);
+        assert_eq!(report.stuck, 0);
+        assert!(report.stuck_pids.is_empty());
+        assert_eq!(survivors.len(), 1);
+        assert!(survivors[0].elevated);
+    }
+
+    #[test]
+    fn run_command_rejects_non_string_args() {
+        assert_eq!(parse_command_args(None), Ok(Vec::new()));
+        assert_eq!(
+            parse_command_args(Some(&json!(["--version"]))),
+            Ok(vec!["--version".to_string()])
+        );
+        assert!(parse_command_args(Some(&json!("--help"))).is_err());
+        assert!(parse_command_args(Some(&json!(["ok", 42]))).is_err());
     }
 }

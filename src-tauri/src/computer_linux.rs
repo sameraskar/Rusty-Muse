@@ -449,6 +449,40 @@ pub fn ascii_keysym(ch: char) -> Option<(&'static str, bool)> {
     }
 }
 
+/// Modifiers required to produce a keysym on the active X11 layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct X11KeyMods {
+    pub shift: bool,
+    pub altgr: bool,
+}
+
+/// Resolves `target_keysym` against a `[level0, level1, level2, level3]`
+/// keymap table where level 1 uses Shift and levels 2/3 use AltGr.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resolve_x11_key_chord(
+    table: &[(u8, [u64; 4])],
+    target_keysym: u64,
+) -> Option<(u8, X11KeyMods)> {
+    if target_keysym == 0 {
+        return None;
+    }
+    for level in 0..2 {
+        for &(keycode, syms) in table {
+            if syms[level] == target_keysym {
+                return Some((
+                    keycode,
+                    X11KeyMods {
+                        shift: level == 1,
+                        altgr: false,
+                    },
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Lowercase hexadecimal Unicode code point digits for `Ctrl+Shift+U` input.
 pub fn unicode_hex_digits(ch: char) -> Vec<char> {
     format!("{:x}", ch as u32).chars().collect()
@@ -584,5 +618,19 @@ mod tests {
             "test binary name should exceed comm length"
         );
         assert_eq!(process_identity(std::process::id()), expected);
+    }
+
+    #[test]
+    fn resolve_x11_key_chord_supports_german_qwertz_altgr_and_shift() {
+        let chord = |kc, shift, altgr| Some((kc, X11KeyMods { shift, altgr }));
+        let table: [(u8, [u64; 4]); 3] = [
+            (24, [0x0071, 0x0051, 0x0040, 0]), // q, Q, @
+            (16, [0x0037, 0x002f, 0x007b, 0]), // 7, /, {
+            (19, [0x0030, 0x003d, 0x007d, 0]), // 0, =, }
+        ];
+        assert_eq!(resolve_x11_key_chord(&table, 0x0040), chord(24, false, true));
+        assert_eq!(resolve_x11_key_chord(&table, 0x002f), chord(16, true, false));
+        assert_eq!(resolve_x11_key_chord(&table, 0x007b), chord(16, false, true));
+        assert_eq!(resolve_x11_key_chord(&table, 0x007d), chord(19, false, true));
     }
 }
