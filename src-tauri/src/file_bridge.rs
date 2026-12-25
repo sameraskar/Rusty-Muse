@@ -1397,8 +1397,8 @@ mod tests {
         };
 
         reset_rate_limit();
-        let listed = call_tool("fs_list_dir", &json!({"root": grant, "path": ""}), &cfg)
-            .expect("list dir");
+        let listed =
+            call_tool("fs_list_dir", &json!({"root": grant, "path": ""}), &cfg).expect("list dir");
         let names: Vec<&str> = listed["entries"]
             .as_array()
             .expect("entries array")
