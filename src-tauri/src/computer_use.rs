@@ -642,11 +642,34 @@ pub fn approval_summary(
     summary
 }
 
-/// Lowercase executable name of `command`, without folders, trailing spaces/dots,
-/// or a trailing `.exe`.
+/// Strips a leading Windows drive prefix (`C:`) from a path or command.
+fn strip_windows_drive_prefix(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        &s[2..]
+    } else {
+        s
+    }
+}
+
+/// True for Windows drive-relative paths (`C:tool`, `C:sub\tool`, `\tool`,
+/// `/tool`) whose resolution depends on per-drive working directories rather
+/// than `cwd`.
+fn is_drive_relative_windows(p: &str) -> bool {
+    let bytes = p.as_bytes();
+    let drive_no_sep = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && !matches!(bytes.get(2), Some(b'\\' | b'/'));
+    let single_root = (p.starts_with('\\') && !p.starts_with(r"\\"))
+        || (p.starts_with('/') && !p.starts_with("//"));
+    drive_no_sep || single_root
+}
+
+/// Lowercase executable name of `command`, without folders, drive prefixes,
+/// trailing spaces/dots, or a trailing `.exe`.
 fn basename_lower(command: &str) -> String {
-    let leaf = command
-        .trim()
+    let leaf = strip_windows_drive_prefix(command.trim())
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
@@ -660,8 +683,8 @@ fn basename_lower(command: &str) -> String {
 
 fn looks_absolute_windows(p: &str) -> bool {
     let bytes = p.as_bytes();
-    p.starts_with('/')
-        || p.starts_with('\\')
+    p.starts_with(r"\\")
+        || p.starts_with("//")
         || (bytes.len() >= 3
             && bytes[0].is_ascii_alphabetic()
             && bytes[1] == b':'
@@ -737,8 +760,8 @@ pub fn elevated_batch_refusal_with_env(
     if !is_windows || !args.iter().any(|arg| arg.contains(META)) {
         return None;
     }
-    let trimmed = command.trim_end_matches([' ', '.']);
-    let leaf = trimmed
+    let trimmed = command.trim().trim_end_matches([' ', '.']);
+    let leaf = strip_windows_drive_prefix(trimmed)
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
@@ -748,6 +771,9 @@ pub fn elevated_batch_refusal_with_env(
     }
     if leaf.ends_with(".exe") || leaf.ends_with(".com") || leaf.ends_with(".ps1") {
         return None;
+    }
+    if is_drive_relative_windows(trimmed) {
+        return Some(REFUSAL);
     }
 
     let default_exts = [".com", ".exe", ".bat", ".cmd"];

@@ -38,6 +38,41 @@ pub const RATE_LIMIT_MAX: usize = 60;
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
 static FILE_RATE: Mutex<Option<RateLimiter>> = Mutex::new(None);
+static APP_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Records Rusty Muse's own directories so runtime file-bridge resolution and
+/// config sanitization always reject them even if a grant is swapped later.
+pub fn set_app_dirs(dirs: Vec<PathBuf>) {
+    if let Ok(mut slot) = APP_DIRS.lock() {
+        *slot = dirs;
+    }
+}
+
+/// Returns Rusty Muse's own registered directories for grant-denylist checks.
+pub fn current_app_dirs() -> Vec<PathBuf> {
+    APP_DIRS.lock().map(|slot| slot.clone()).unwrap_or_default()
+}
+
+/// True when a saved `allowed_folders` entry is non-empty, not forbidden raw
+/// syntax, not a symlink/reparse point, and not a denied grant path.
+pub(crate) fn grant_entry_allowed(entry: &str, app_dirs: &[PathBuf]) -> bool {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let cleaned = clean_display_path(Path::new(trimmed));
+    if has_forbidden_raw_syntax(&cleaned).is_some() {
+        return false;
+    }
+    let path = Path::new(&cleaned);
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if is_symlink_or_reparse(&meta) {
+            return false;
+        }
+    }
+    let check_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    is_denied_grant_path(&check_path, app_dirs).is_none()
+}
 
 fn check_rate_limit() -> Result<(), String> {
     let mut slot = FILE_RATE.lock().expect("file rate limiter lock");
@@ -282,13 +317,28 @@ pub fn resolve_scoped_path_with_opts(
         return Err(reason.to_string());
     }
     let root_input = Path::new(&cleaned_root);
+    let root_meta =
+        fs::symlink_metadata(root_input).map_err(|_| "granted folder does not exist".to_string())?;
+    if is_symlink_or_reparse(&root_meta) {
+        return Err("granted folder cannot be a symlink or reparse point".to_string());
+    }
     let canonical_root =
         fs::canonicalize(root_input).map_err(|_| "granted folder does not exist".to_string())?;
+    let app_dirs = current_app_dirs();
+    if let Some(reason) = is_denied_grant_path(&canonical_root, &app_dirs) {
+        return Err(reason.to_string());
+    }
 
     let is_granted = allowed_roots.iter().any(|entry| {
-        fs::canonicalize(entry)
-            .map(|granted| granted == canonical_root)
-            .unwrap_or(false)
+        let entry_clean = clean_display_path(Path::new(entry));
+        let entry_path = Path::new(&entry_clean);
+        let non_link = fs::symlink_metadata(entry_path)
+            .map(|meta| !is_symlink_or_reparse(&meta))
+            .unwrap_or(false);
+        non_link
+            && fs::canonicalize(entry_path)
+                .map(|granted| granted == canonical_root)
+                .unwrap_or(false)
     });
     if !is_granted {
         return Err("requested folder is not in the granted allowlist".to_string());
@@ -402,13 +452,21 @@ pub(crate) fn verify_post_approval_write(
     if live_cfg.level != FileAccessLevel::ReadWriteAsk {
         return Err("file write was disabled during approval".to_string());
     }
+    let app_dirs = current_app_dirs();
     let allowed = live_cfg.allowed_folders.iter().any(|entry| {
-        fs::canonicalize(entry)
-            .map(|granted| {
-                target.starts_with(&granted)
-                    && !path_has_hidden_segment(&granted, target, live_cfg.show_dotfiles)
-            })
-            .unwrap_or(false)
+        let entry_clean = clean_display_path(Path::new(entry));
+        let entry_path = Path::new(&entry_clean);
+        let non_link = fs::symlink_metadata(entry_path)
+            .map(|meta| !is_symlink_or_reparse(&meta))
+            .unwrap_or(false);
+        non_link
+            && fs::canonicalize(entry_path)
+                .map(|granted| {
+                    is_denied_grant_path(&granted, &app_dirs).is_none()
+                        && target.starts_with(&granted)
+                        && !path_has_hidden_segment(&granted, target, live_cfg.show_dotfiles)
+                })
+                .unwrap_or(false)
     });
     if !allowed {
         return Err("folder grant or dotfile policy changed during approval".to_string());
@@ -909,16 +967,37 @@ pub fn call_tool_with_live_config(
     }
 }
 
+/// Creates a temporary directory outside denied grant markers (such as
+/// Windows `AppData\Local\Temp`) so file-bridge tests run with real denylist
+/// enforcement on both Windows and Linux.
+#[cfg(test)]
+pub(crate) fn safe_test_dir(label: &str) -> PathBuf {
+    #[cfg(windows)]
+    let base = std::env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .filter(|p| is_denied_grant_path(p, &[]).is_none())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(Path::to_path_buf))
+                .filter(|p| is_denied_grant_path(p, &[]).is_none())
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(windows))]
+    let base = std::env::temp_dir();
+    let dir = base.join(format!("muse-fb-test-{label}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::{for_each_case, Rng, SEEDS};
 
     fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("muse-fb-test-{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        safe_test_dir(label)
     }
 
     #[test]

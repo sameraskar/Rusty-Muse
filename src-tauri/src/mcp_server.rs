@@ -1302,9 +1302,7 @@ mod tests {
 
     #[test]
     fn tcp_flow_initialize_notify_list_and_read_over_keepalive() {
-        let dir = std::env::temp_dir().join(format!("muse-mcp-it-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = file_bridge::safe_test_dir("mcp-it");
         let root = std::fs::canonicalize(&dir).expect("canon");
         let root_str = file_bridge::clean_display_path(&root);
         std::fs::write(root.join("note.txt"), "hello-tunnel").expect("write");

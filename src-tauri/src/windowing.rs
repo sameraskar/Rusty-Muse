@@ -52,13 +52,6 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(&config_dir)?;
         config_dir.join("config.json")
     };
-    let config = config::load(&config_file);
-    if !config_file.exists() {
-        if let Err(error) = config::save(&config_file, &config) {
-            log::warn!("could not write the default config: {error}");
-        }
-    }
-
     #[cfg(windows)]
     let profile_gpu_on = local.join("webview2");
     #[cfg(windows)]
@@ -67,6 +60,25 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let profile_gpu_on = local.join("webkit-profile");
     #[cfg(target_os = "linux")]
     let profile_gpu_off = local.join("webkit-profile-gpu-off");
+
+    let mut app_dirs = vec![
+        profile_gpu_on.clone(),
+        profile_gpu_off.clone(),
+        local.join("tunnel"),
+        log_dir.clone(),
+    ];
+    if let Some(cfg_dir) = config_file.parent() {
+        app_dirs.push(cfg_dir.to_path_buf());
+    }
+    crate::file_bridge::set_app_dirs(app_dirs);
+
+    let config = config::load(&config_file);
+    if !config_file.exists() {
+        if let Err(error) = config::save(&config_file, &config) {
+            log::warn!("could not write the default config: {error}");
+        }
+    }
+
     let gpu_profile = profile_gpu_off.clone();
     if !config.gpu_acceleration {
         log::info!(

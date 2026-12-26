@@ -382,9 +382,10 @@ impl Config {
         if !(MIN_MCP_PORT..=MAX_MCP_PORT).contains(&self.mcp_port) {
             self.mcp_port = DEFAULT_MCP_PORT;
         }
+        let app_dirs = crate::file_bridge::current_app_dirs();
         self.file_access
             .allowed_folders
-            .retain(|entry| !entry.trim().is_empty());
+            .retain(|entry| crate::file_bridge::grant_entry_allowed(entry, &app_dirs));
         self.file_access.max_file_bytes = self
             .file_access
             .max_file_bytes
