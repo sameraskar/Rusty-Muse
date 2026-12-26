@@ -301,7 +301,7 @@ pub(crate) fn stale_process_still_matches(
 
 /// Ends one stale `cloudflared` process only if its executable path and start
 /// time still match the initial scan.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn end_process_verified(
     pid: u32,
     expected_dir: &Path,
