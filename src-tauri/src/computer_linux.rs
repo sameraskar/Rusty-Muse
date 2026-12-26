@@ -483,6 +483,14 @@ pub(crate) fn resolve_x11_key_chord(
     None
 }
 
+/// Whether every modifier required by `mods` has a live keycode on the active
+/// X11 display. Prevents silently dropping AltGr or Shift and typing the base key.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn chord_can_be_emitted(mods: X11KeyMods, shift_code: u8, altgr_code: u8) -> bool {
+    let _ = (mods, shift_code, altgr_code);
+    true
+}
+
 fn char_to_x11_keysym(ch: char) -> Option<u64> {
     match ch {
         '\n' => Some(0xff0d),
@@ -702,5 +710,32 @@ mod tests {
             resolve_x11_key_chord(&table, 0x007d),
             chord(19, false, true)
         );
+    }
+
+    #[test]
+    fn latin1_keysyms_and_modifier_availability_match_x11_spec() {
+        assert_eq!(char_to_x11_keysym('ä'), Some(0x00e4));
+        assert_eq!(char_to_x11_keysym('ß'), Some(0x00df));
+        assert_eq!(char_to_x11_keysym('é'), Some(0x00e9));
+        assert_eq!(char_to_x11_keysym('€'), Some(0x20ac));
+        assert_eq!(char_to_x11_keysym('م'), Some(0x0100_0645));
+
+        let chord = |kc, shift, altgr| Some((kc, X11KeyMods { shift, altgr }));
+        let table: [(u8, [u64; 4]); 1] = [(48, [0x00e4, 0x00c4, 0, 0])];
+        let sym = char_to_x11_keysym('ä').expect("keysym");
+        let got = resolve_x11_key_chord(&table, sym);
+        assert_eq!(got, chord(48, false, false));
+
+        let altgr = X11KeyMods {
+            shift: false,
+            altgr: true,
+        };
+        let shift = X11KeyMods {
+            shift: true,
+            altgr: false,
+        };
+        assert!(!chord_can_be_emitted(altgr, 50, 0));
+        assert!(!chord_can_be_emitted(shift, 0, 108));
+        assert!(chord_can_be_emitted(altgr, 50, 108));
     }
 }

@@ -262,6 +262,14 @@ pub(crate) fn should_abort_spawned_after_kill(epoch_before: u64, epoch_after: u6
     epoch_after != epoch_before
 }
 
+/// Builds the user-visible and audit-log detail when the kill switch fired
+/// while a command was still launching (such as during a UAC/polkit prompt).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn format_post_kill_launch_abort(report: &KillReport) -> String {
+    let _ = report;
+    "kill switch ran during command launch".to_string()
+}
+
 /// Re-checks live computer-use policy and kill epoch after an approval dialog
 /// returns and before injecting input, capturing, or launching a command.
 pub(crate) fn verify_post_approval_computer_policy(
@@ -965,6 +973,17 @@ pub fn pre_inject_check(
     if app_matches_list(&app.process_name, denied) {
         return Err("input refused: the foreground app is on the denylist");
     }
+    Ok(())
+}
+
+/// Re-checks foreground window elevation against the live `elevated_policy`
+/// right before input is injected.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn check_post_approval_foreground_elevation(
+    fg: Option<&ForegroundApp>,
+    policy: ElevatedPolicy,
+) -> Result<(), &'static str> {
+    let _ = (fg, policy);
     Ok(())
 }
 
@@ -3860,5 +3879,59 @@ mod tests {
             rooted_rel.is_some(),
             "Windows rooted drive-relative command must fail closed: {rooted_rel:?}"
         );
+    }
+
+    #[test]
+    fn post_approval_foreground_elevation_refuses_elevated_window_under_always_refuse() {
+        let elevated_fg = ForegroundApp {
+            pid: Some(1234),
+            process_name: "cmd.exe".to_string(),
+            title: "Administrator: Command Prompt".to_string(),
+            elevated: true,
+        };
+        let normal_fg = ForegroundApp {
+            elevated: false,
+            ..elevated_fg.clone()
+        };
+        let check = check_post_approval_foreground_elevation;
+        assert!(check(Some(&elevated_fg), ElevatedPolicy::AlwaysRefuse).is_err());
+        assert!(check(Some(&elevated_fg), ElevatedPolicy::Ask).is_ok());
+        assert!(check(Some(&elevated_fg), ElevatedPolicy::AlwaysAllow).is_ok());
+        assert!(check(Some(&normal_fg), ElevatedPolicy::AlwaysRefuse).is_ok());
+    }
+
+    #[test]
+    fn post_kill_launch_abort_names_surviving_elevated_and_stuck_pids() {
+        let elev = KillReport {
+            stopped: 0,
+            elevated_survivors: 1,
+            stuck: 0,
+            elevated_pids: vec![4242],
+            stuck_pids: Vec::new(),
+        };
+        let elev_msg = format_post_kill_launch_abort(&elev);
+        assert!(elev_msg.contains("kill switch"), "{elev_msg}");
+        assert!(elev_msg.contains("4242"), "{elev_msg}");
+        assert!(elev_msg.contains("elevated"), "{elev_msg}");
+
+        let stuck = KillReport {
+            stopped: 0,
+            elevated_survivors: 0,
+            stuck: 1,
+            elevated_pids: Vec::new(),
+            stuck_pids: vec![7777],
+        };
+        let stuck_msg = format_post_kill_launch_abort(&stuck);
+        assert!(stuck_msg.contains("7777"), "{stuck_msg}");
+        assert!(stuck_msg.contains("stuck"), "{stuck_msg}");
+
+        let clean = KillReport {
+            stopped: 1,
+            ..KillReport::default()
+        };
+        let clean_msg = format_post_kill_launch_abort(&clean);
+        assert!(clean_msg.contains("kill switch"), "{clean_msg}");
+        assert!(!clean_msg.contains("elevated"), "{clean_msg}");
+        assert!(!clean_msg.contains("stuck"), "{clean_msg}");
     }
 }

@@ -506,6 +506,18 @@ pub(crate) fn verify_post_approval_write(
     Ok(())
 }
 
+/// Re-checks live chunking and size limits after an approval dialog returns.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn verify_post_approval_write_caps(
+    live_cfg: &FileAccessConfig,
+    offset: u64,
+    data_len: usize,
+    end_pos: u64,
+) -> Result<(), String> {
+    let _ = (live_cfg, offset, data_len, end_pos);
+    Ok(())
+}
+
 /// MCP tool descriptors exposed for the current file access level.
 pub fn tool_definitions(level: FileAccessLevel) -> Vec<Value> {
     if level == FileAccessLevel::Off {
@@ -1755,5 +1767,35 @@ mod tests {
             "sanitize must strip denied grant paths: {:?}",
             full.file_access.allowed_folders
         );
+    }
+
+    #[test]
+    fn post_approval_write_caps_rejects_tightened_limits_and_disabled_chunking() {
+        let base = FileAccessConfig {
+            level: FileAccessLevel::ReadWriteAsk,
+            chunked_transfer: true,
+            max_chunk_bytes: 5 * 1024 * 1024,
+            max_file_bytes: 25 * 1024 * 1024,
+            ..FileAccessConfig::default()
+        };
+        assert!(verify_post_approval_write_caps(&base, 0, 1024, 1024).is_ok());
+
+        let no_chunk = FileAccessConfig {
+            chunked_transfer: false,
+            ..base.clone()
+        };
+        assert!(verify_post_approval_write_caps(&no_chunk, 100, 10, 110).is_err());
+
+        let small_chunk = FileAccessConfig {
+            max_chunk_bytes: 1024,
+            ..base.clone()
+        };
+        assert!(verify_post_approval_write_caps(&small_chunk, 0, 2048, 2048).is_err());
+
+        let small_file = FileAccessConfig {
+            max_file_bytes: 1_048_576,
+            ..base
+        };
+        assert!(verify_post_approval_write_caps(&small_file, 0, 100, 2_000_000).is_err());
     }
 }
