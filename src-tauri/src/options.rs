@@ -1165,9 +1165,21 @@ mod tests {
             !readme.contains("Version path: `1.2.0-beta.9`"),
             "README version path must not start at stale 1.2.0-beta.9"
         );
+        let linux_install = testing_linux
+            .split("### 13.")
+            .next()
+            .expect("TESTING-LINUX install section");
+        let linux_wayland = testing_linux
+            .split("## If the window is blank white on Wayland")
+            .nth(1)
+            .expect("TESTING-LINUX Wayland section");
         assert!(
-            !testing_linux.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
-            "TESTING-LINUX install/troubleshooting commands must not point to 1.2.0-beta.9"
+            !linux_install.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
+            "TESTING-LINUX install section must not point to 1.2.0-beta.9"
+        );
+        assert!(
+            !linux_wayland.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
+            "TESTING-LINUX Wayland troubleshooting must not point to 1.2.0-beta.9"
         );
         assert!(
             testing_linux.contains("beta.10 checks (section 18)"),

@@ -1697,17 +1697,31 @@ mod tests {
         });
 
         let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect slow");
-        let _ = client.set_read_timeout(Some(Duration::from_millis(500)));
-        for byte in b"POST /mcp HTTP/1" {
+        let _ = client.set_read_timeout(Some(Duration::from_millis(45)));
+        let mut reply = String::new();
+        let mut rx = [0u8; 512];
+        for byte in b"POST /mcp HTTP/1.1\r\n" {
             if client.write_all(&[*byte]).is_err() {
                 break;
             }
             let _ = client.flush();
-            thread::sleep(Duration::from_millis(45));
+            match client.read(&mut rx) {
+                Ok(0) => break,
+                Ok(n) => {
+                    reply.push_str(&String::from_utf8_lossy(&rx[..n]));
+                    if reply.starts_with("HTTP/1.1 408") {
+                        break;
+                    }
+                }
+                Err(err) if is_retryable_read_err(err.kind()) => {}
+                Err(_) => break,
+            }
         }
         let _ = client.shutdown(std::net::Shutdown::Write);
-        let mut reply = String::new();
-        let _ = client.read_to_string(&mut reply);
+        if !reply.starts_with("HTTP/1.1 408") {
+            let _ = client.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = client.read_to_string(&mut reply);
+        }
         let _ = server.join();
         assert!(
             reply.starts_with("HTTP/1.1 408"),
