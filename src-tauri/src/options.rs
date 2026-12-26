@@ -1148,6 +1148,27 @@ mod tests {
     }
 
     fn check_docs_for_version(ver: &str, readme: &str, testing_linux: &str) -> Result<(), String> {
+        if !ver.contains("-beta.") {
+            let expected_exe = format!("Muse_{ver}_x64-setup.exe");
+            let expected_deb = format!("Muse_{ver}_amd64.deb");
+            let expected_appimage = format!("Muse_{ver}_amd64.AppImage");
+            let wrong_beta = format!("The current beta version is `{ver}`");
+            if !readme.contains(&expected_exe) {
+                return Err(format!("README must list {expected_exe}"));
+            }
+            if !readme.contains(&expected_deb) || !readme.contains(&expected_appimage) {
+                return Err(format!(
+                    "README must list {expected_deb} and {expected_appimage}"
+                ));
+            }
+            if readme.contains(&wrong_beta) {
+                return Err(format!(
+                    "README must not claim stable {ver} is a beta version"
+                ));
+            }
+            return Ok(());
+        }
+
         let expected_beta = format!("The current beta version is `{ver}`");
         let expected_deb = format!("Rusty-Muse-{ver}-Linux-x64.deb");
         let expected_appimage = format!("Rusty-Muse-{ver}-Linux-x64.AppImage");
