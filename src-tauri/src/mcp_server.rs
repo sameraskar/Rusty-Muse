@@ -610,7 +610,10 @@ impl Read for BoundedStream<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             if self.stop_flag.load(Ordering::SeqCst) {
-                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "server_stopped"));
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "server_stopped",
+                ));
             }
             let Some(rem) = self.deadline.checked_duration_since(Instant::now()) else {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "request_deadline"));
