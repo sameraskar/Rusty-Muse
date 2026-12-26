@@ -317,8 +317,8 @@ pub fn resolve_scoped_path_with_opts(
         return Err(reason.to_string());
     }
     let root_input = Path::new(&cleaned_root);
-    let root_meta =
-        fs::symlink_metadata(root_input).map_err(|_| "granted folder does not exist".to_string())?;
+    let root_meta = fs::symlink_metadata(root_input)
+        .map_err(|_| "granted folder does not exist".to_string())?;
     if is_symlink_or_reparse(&root_meta) {
         return Err("granted folder cannot be a symlink or reparse point".to_string());
     }
