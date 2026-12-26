@@ -3820,22 +3820,10 @@ mod tests {
         let pathext = strings(&[".com", ".exe", ".bat", ".cmd"]);
         let meta = strings(&["a&b"]);
 
-        let drive_rel = elevated_batch_refusal_with_env(
-            "C:whoami",
-            &meta,
-            true,
-            Some(&bat_cwd),
-            &[],
-            &pathext,
-        );
-        let rooted_rel = elevated_batch_refusal_with_env(
-            r"\whoami",
-            &meta,
-            true,
-            Some(&bat_cwd),
-            &[],
-            &pathext,
-        );
+        let drive_rel =
+            elevated_batch_refusal_with_env("C:whoami", &meta, true, Some(&bat_cwd), &[], &pathext);
+        let rooted_rel =
+            elevated_batch_refusal_with_env(r"\whoami", &meta, true, Some(&bat_cwd), &[], &pathext);
         let _ = std::fs::remove_dir_all(&base);
 
         assert!(
