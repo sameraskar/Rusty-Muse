@@ -1200,4 +1200,140 @@ mod tests {
             "mcp_server.rs must not keep stale side-chat token comment"
         );
     }
+
+    #[test]
+    fn rusty_muse_icon_set_uses_new_orange_r_artwork_and_full_sizes() {
+        fn read_png_ihdr(path: &std::path::Path) -> (u32, u32, u8) {
+            let bytes = std::fs::read(path)
+                .unwrap_or_else(|e| panic!("missing icon {}: {e}", path.display()));
+            assert!(
+                bytes.len() >= 26
+                    && &bytes[..8] == b"\x89PNG\r\n\x1a\n"
+                    && &bytes[12..16] == b"IHDR",
+                "invalid PNG header in {}",
+                path.display()
+            );
+            let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            let color_type = bytes[25];
+            (width, height, color_type)
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source_path = root.join("icon-source.png");
+        let source_bytes = std::fs::read(&source_path).expect("read src-tauri/icon-source.png");
+        assert_eq!(
+            read_png_ihdr(&source_path),
+            (1024, 1024, 6),
+            "icon-source.png must be a 1024x1024 RGBA PNG"
+        );
+        assert_ne!(
+            source_bytes.len(),
+            16_295,
+            "icon-source.png must be updated from the old white-M placeholder"
+        );
+        assert!(
+            !root.join("icon-source.svg").exists(),
+            "obsolete white-M icon-source.svg must be removed"
+        );
+
+        let icons_dir = root.join("icons");
+        for (file, expected) in [
+            ("16x16.png", (16, 16, 6)),
+            ("32x32.png", (32, 32, 6)),
+            ("64x64.png", (64, 64, 6)),
+            ("128x128.png", (128, 128, 6)),
+            ("128x128@2x.png", (256, 256, 6)),
+            ("icon.png", (512, 512, 6)),
+        ] {
+            assert_eq!(
+                read_png_ihdr(&icons_dir.join(file)),
+                expected,
+                "unexpected dimensions or color type for icons/{file}"
+            );
+        }
+
+        let ico = std::fs::read(icons_dir.join("icon.ico")).expect("read icons/icon.ico");
+        assert!(
+            ico.len() >= 6
+                && u16::from_le_bytes([ico[0], ico[1]]) == 0
+                && u16::from_le_bytes([ico[2], ico[3]]) == 1,
+            "invalid ICO header in icons/icon.ico"
+        );
+        let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+        assert!(
+            ico.len() >= 6 + count * 16,
+            "truncated ICO directory in icons/icon.ico"
+        );
+        let mut ico_sizes = Vec::with_capacity(count);
+        for i in 0..count {
+            let entry = &ico[6 + i * 16..6 + (i + 1) * 16];
+            let w = if entry[0] == 0 { 256u32 } else { u32::from(entry[0]) };
+            let h = if entry[1] == 0 { 256u32 } else { u32::from(entry[1]) };
+            assert_eq!(w, h, "ICO entry {i} must be square");
+            ico_sizes.push(w);
+        }
+        for required in [16u32, 24, 32, 48, 64, 256] {
+            assert!(
+                ico_sizes.contains(&required),
+                "icons/icon.ico missing {required}x{required} frame (found {ico_sizes:?})"
+            );
+        }
+
+        let win_raw = include_str!("../tauri.conf.json");
+        let win_conf: serde_json::Value =
+            serde_json::from_str(win_raw).expect("parse tauri.conf.json");
+        let win_icons: Vec<&str> = win_conf["bundle"]["icon"]
+            .as_array()
+            .expect("tauri.conf.json bundle.icon array")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert_eq!(
+            win_icons.first().copied(),
+            Some("icons/32x32.png"),
+            "tauri.conf.json must keep icons/32x32.png first for default_window_icon"
+        );
+        for req in [
+            "icons/16x16.png",
+            "icons/32x32.png",
+            "icons/64x64.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.ico",
+        ] {
+            assert!(
+                win_icons.contains(&req),
+                "tauri.conf.json missing {req} in bundle.icon"
+            );
+        }
+
+        let linux_raw = include_str!("../tauri.linux.conf.json");
+        let linux_conf: serde_json::Value =
+            serde_json::from_str(linux_raw).expect("parse tauri.linux.conf.json");
+        let linux_icons: Vec<&str> = linux_conf["bundle"]["icon"]
+            .as_array()
+            .expect("tauri.linux.conf.json bundle.icon array")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert_eq!(
+            linux_icons.first().copied(),
+            Some("icons/32x32.png"),
+            "tauri.linux.conf.json must keep icons/32x32.png first for default_window_icon"
+        );
+        for req in [
+            "icons/16x16.png",
+            "icons/32x32.png",
+            "icons/64x64.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.png",
+        ] {
+            assert!(
+                linux_icons.contains(&req),
+                "tauri.linux.conf.json missing {req} in bundle.icon"
+            );
+        }
+    }
 }
