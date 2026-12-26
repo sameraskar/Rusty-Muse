@@ -288,27 +288,19 @@ pub fn select_stale(procs: &[(u32, PathBuf)], dir: &Path) -> Vec<u32> {
 
 /// Confirms a stale `cloudflared` candidate still points at an executable
 /// inside `dir` and carries its original start time before signalling it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn stale_process_still_matches(
     exe_path: Option<&Path>,
     dir: &Path,
     live_start: Option<u64>,
     expected_start: Option<u64>,
 ) -> bool {
-    let _ = (exe_path, dir, live_start, expected_start);
-    true
-}
-
-/// Ends one stale `cloudflared` process only if its executable path and start
-/// time still match the initial scan.
-#[allow(dead_code)]
-pub(crate) fn end_process_verified(
-    pid: u32,
-    expected_dir: &Path,
-    expected_start: Option<u64>,
-) -> bool {
-    let _ = (expected_dir, expected_start);
-    end_process(pid)
+    let Some(exe) = exe_path else {
+        return false;
+    };
+    let (Some(live), Some(expected)) = (live_start, expected_start) else {
+        return false;
+    };
+    live == expected && exe.starts_with(dir)
 }
 
 /// Ends `cloudflared` processes left behind by an earlier run of Rusty Muse
@@ -321,16 +313,32 @@ pub fn cleanup_stale(dir: &Path) {
         return;
     };
     let own = std::process::id();
-    let procs: Vec<(u32, PathBuf)> = list_cloudflared_processes()
+    let scanned: Vec<(u32, PathBuf, Option<u64>)> = list_cloudflared_processes()
         .into_iter()
         .filter(|(pid, _)| *pid != own)
-        .map(|(pid, path)| (pid, fs::canonicalize(&path).unwrap_or(path)))
+        .map(|(pid, path)| {
+            let start = crate::computer_use::process_start_time(pid);
+            (pid, fs::canonicalize(&path).unwrap_or(path), start)
+        })
         .collect();
-    let stale = select_stale(&procs, &dir);
+    let pairs: Vec<(u32, PathBuf)> = scanned
+        .iter()
+        .map(|(pid, path, _)| (*pid, path.clone()))
+        .collect();
+    let stale = select_stale(&pairs, &dir);
     if stale.is_empty() {
         return;
     }
-    let ended = stale.iter().filter(|pid| end_process(**pid)).count();
+    let ended = stale
+        .iter()
+        .filter(|pid| {
+            let expected_start = scanned
+                .iter()
+                .find(|(p, _, _)| p == *pid)
+                .and_then(|(_, _, start)| *start);
+            end_process_verified(**pid, &dir, expected_start)
+        })
+        .count();
     log::info!(
         "ended {ended} of {} stale cloudflared process(es) from an earlier run",
         stale.len()
@@ -415,18 +423,48 @@ fn list_cloudflared_processes() -> Vec<(u32, PathBuf)> {
         .collect()
 }
 
-/// Terminates one stale process. True when it was ended.
+/// Terminates one stale process only after re-verifying its executable path
+/// and start time while holding its process handle. True when it was ended.
 #[cfg(windows)]
-fn end_process(pid: u32) -> bool {
+pub(crate) fn end_process_verified(pid: u32, dir: &Path, expected: Option<u64>) -> bool {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
 
-    // SAFETY: the handle is checked before use and closed afterwards.
+    // SAFETY: the handle is checked before use and closed afterwards; holding it
+    // keeps Windows from reusing the PID between verification and termination.
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+        let Ok(process) = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            pid,
+        ) else {
             log::warn!("could not open stale cloudflared process {pid}");
             return false;
         };
+        let mut buf = [0u16; 1024];
+        let mut size = buf.len() as u32;
+        let exe = if QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut size,
+        )
+        .is_ok()
+        {
+            let raw = PathBuf::from(String::from_utf16_lossy(&buf[..size as usize]));
+            Some(fs::canonicalize(&raw).unwrap_or(raw))
+        } else {
+            None
+        };
+        let live_start = crate::computer_use::process_start_time(pid);
+        if !stale_process_still_matches(exe.as_deref(), dir, live_start, expected) {
+            let _ = CloseHandle(process);
+            log::warn!("skipping stale cloudflared pid {pid}: exe or start time changed");
+            return false;
+        }
         let ok = TerminateProcess(process, 1).is_ok();
         let _ = CloseHandle(process);
         if !ok {
@@ -436,9 +474,20 @@ fn end_process(pid: u32) -> bool {
     }
 }
 
-/// Sends SIGTERM, then SIGKILL after 500 ms if the process is still there.
+/// Sends SIGTERM, then SIGKILL after 500 ms only if `/proc/<pid>/exe` and the
+/// process start time still match the initial scan.
 #[cfg(not(windows))]
-fn end_process(pid: u32) -> bool {
+pub(crate) fn end_process_verified(pid: u32, dir: &Path, expected: Option<u64>) -> bool {
+    let still_matches = || {
+        let exe = fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .map(|p| fs::canonicalize(&p).unwrap_or(p));
+        let live_start = crate::computer_use::process_start_time(pid);
+        stale_process_still_matches(exe.as_deref(), dir, live_start, expected)
+    };
+    if !still_matches() {
+        return false;
+    }
     let signal = |name: &str| {
         Command::new("kill")
             .args([name, &pid.to_string()])
@@ -453,7 +502,7 @@ fn end_process(pid: u32) -> bool {
         return false;
     }
     thread::sleep(Duration::from_millis(500));
-    if Path::new(&format!("/proc/{pid}")).exists() && !signal("-KILL") {
+    if still_matches() && !signal("-KILL") {
         log::warn!("stale cloudflared process {pid} did not end");
         return false;
     }

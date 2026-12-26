@@ -368,10 +368,11 @@
 
     const toggleBtn = document.getElementById("tunnel-toggle");
     const isActive =
-      tunnel.enabled ||
-      TUNNEL_TRANSITIONAL[tunnel.state] ||
-      tunnel.state === "ready" ||
-      tunnel.state === "ready_dns_warning";
+      tunnel.state !== "error" &&
+      (tunnel.enabled ||
+        TUNNEL_TRANSITIONAL[tunnel.state] ||
+        tunnel.state === "ready" ||
+        tunnel.state === "ready_dns_warning");
     toggleBtn.textContent = isActive ? "Stop tunnel" : "Enable tunnel";
     toggleBtn.dataset.action = isActive ? "disable" : "enable";
 

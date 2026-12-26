@@ -154,14 +154,14 @@ fn prune(list: &mut Vec<Tracked>) {
 }
 
 #[cfg(windows)]
-fn process_start_time(pid: u32) -> Option<u64> {
+pub(crate) fn process_start_time(pid: u32) -> Option<u64> {
     crate::computer_windows::process_start_time(pid)
 }
 
 /// Start time of a live process (field 22 of `/proc/<pid>/stat`, clock ticks
 /// since boot), or `None` when it is gone or a zombie.
 #[cfg(target_os = "linux")]
-fn process_start_time(pid: u32) -> Option<u64> {
+pub(crate) fn process_start_time(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, after) = stat.rsplit_once(')')?;
     let mut fields = after.split_whitespace();

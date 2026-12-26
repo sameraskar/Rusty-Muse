@@ -508,9 +508,12 @@ pub(crate) fn verify_post_approval_write(
 
 /// Refuses starting a file write approval dialog while another approval or
 /// kill switch modal is already open, preventing stacked dialogs and pool exhaustion.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn check_write_approval_allowed(modal_open: bool) -> Result<(), &'static str> {
-    let _ = modal_open;
+    if modal_open {
+        return Err(
+            "file write approval refused while another approval or kill switch dialog is already open",
+        );
+    }
     Ok(())
 }
 
@@ -938,6 +941,10 @@ pub fn call_tool_with_live_config(
             };
             let epoch_before = crate::computer_use::kill_epoch();
             if cfg.approval_default == ApprovalDefault::Ask {
+                if let Err(reason) = check_write_approval_allowed(crate::own_ui::modal_open()) {
+                    audit::record("file_access", "fs_write_file", "denied", rel, reason);
+                    return Err(reason.to_string());
+                }
                 let detail = format!(
                     "Path: {}\nAction: {mode}\nOffset: {offset}\nSize: {} bytes ({encoding})\n\nApprove this write?",
                     target.display(),

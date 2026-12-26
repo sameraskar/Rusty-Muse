@@ -20,7 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
@@ -34,6 +34,7 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_KEEPALIVE_REQUESTS: usize = 64;
 const MAX_CONCURRENT_CONNS: usize = 16;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
+const STOP_POLL: Duration = Duration::from_millis(200);
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const ALLOW_METHODS_ALL: &str = "POST, GET, HEAD, OPTIONS";
 const ALLOW_METHODS_NO_GET: &str = "POST, HEAD, OPTIONS";
@@ -590,43 +591,84 @@ fn read_fixed_body(
     Ok(body)
 }
 
-/// Serves one TCP connection with a configurable total request-header deadline.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn serve_connection_with_timeout(
+fn is_retryable_read_err(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::Interrupted | io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
+}
+
+/// Wraps a `TcpStream` with an overall request deadline and periodic `stop_flag`
+/// checks so slow trickling readers cannot hold slots indefinitely or outlive stop.
+struct BoundedStream<'a> {
+    stream: &'a mut TcpStream,
+    stop_flag: &'a AtomicBool,
+    deadline: Instant,
+}
+
+impl Read for BoundedStream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if self.stop_flag.load(Ordering::SeqCst) {
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "server_stopped"));
+            }
+            let Some(rem) = self.deadline.checked_duration_since(Instant::now()) else {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "request_deadline"));
+            };
+            if rem.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "request_deadline"));
+            }
+            let _ = self.stream.set_read_timeout(Some(rem.min(STOP_POLL)));
+            match self.stream.read(buf) {
+                Ok(n) => return Ok(n),
+                Err(err) if is_retryable_read_err(err.kind()) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+/// Serves one TCP connection (with HTTP/1.1 keep-alive support).
+/// Separated from `AppHandle` so real TCP integration tests can cover it.
+pub fn serve_connection(
     stream: TcpStream,
     config_provider: impl Fn() -> Config,
     port: u16,
     expected_token: &str,
     session_id: &str,
     stop_flag: &AtomicBool,
-    _header_timeout: Duration,
 ) {
-    serve_connection(
+    serve_connection_with_timeout(
         stream,
         config_provider,
         port,
         expected_token,
         session_id,
         stop_flag,
+        IO_TIMEOUT,
     );
 }
 
-/// Serves one TCP connection (with HTTP/1.1 keep-alive support).
-/// Separated from `AppHandle` so real TCP integration tests can cover it.
-pub fn serve_connection(
+/// Serves one TCP connection with a configurable total request-header deadline.
+pub(crate) fn serve_connection_with_timeout(
     mut stream: TcpStream,
     config_provider: impl Fn() -> Config,
     port: u16,
     expected_token: &str,
     session_id: &str,
     stop_flag: &AtomicBool,
+    header_timeout: Duration,
 ) {
     let mut buf = Vec::new();
     for _ in 0..MAX_KEEPALIVE_REQUESTS {
         if stop_flag.load(Ordering::SeqCst) {
             return;
         }
+        let header_deadline = Instant::now() + header_timeout;
         let header_end = loop {
+            if stop_flag.load(Ordering::SeqCst) {
+                return;
+            }
             if let Some(pos) = find_header_end(&buf) {
                 break pos;
             }
@@ -642,7 +684,15 @@ pub fn serve_connection(
                 );
                 return;
             }
-            match read_more(&mut stream, &mut buf, MAX_HEADER_BYTES) {
+            let read_res = {
+                let mut bounded = BoundedStream {
+                    stream: &mut stream,
+                    stop_flag,
+                    deadline: header_deadline,
+                };
+                read_more(&mut bounded, &mut buf, MAX_HEADER_BYTES)
+            };
+            match read_res {
                 Ok(0) => {
                     if !buf.is_empty() {
                         log::warn!(
@@ -901,12 +951,20 @@ pub fn serve_connection(
             return;
         }
 
-        let body_result = if meta.chunked {
-            decode_chunked_body(&mut stream, &mut buf, MAX_HTTP_BYTES)
-        } else if let Some(len) = meta.content_length {
-            read_fixed_body(&mut stream, &mut buf, len)
-        } else {
-            Ok(Vec::new())
+        let body_deadline = Instant::now() + IO_TIMEOUT;
+        let body_result = {
+            let mut bounded = BoundedStream {
+                stream: &mut stream,
+                stop_flag,
+                deadline: body_deadline,
+            };
+            if meta.chunked {
+                decode_chunked_body(&mut bounded, &mut buf, MAX_HTTP_BYTES)
+            } else if let Some(len) = meta.content_length {
+                read_fixed_body(&mut bounded, &mut buf, len)
+            } else {
+                Ok(Vec::new())
+            }
         };
 
         let body = match body_result {
@@ -1012,8 +1070,8 @@ pub fn authenticate_token(
             if session.expires_at_epoch.is_some_and(|exp| now >= exp) {
                 return Err("trusted_chat_expired");
             }
-            // The token still authorizes the file tools at any level, but it
-            // only skips computer use approval in Trusted chat.
+            // Sanitized configs drop side-chat tokens whenever the level leaves
+            // TrustedChat; this guard also keeps trust off for unsanitized configs.
             let trusted_active = config.computer_use.level == ComputerUseLevel::TrustedChat;
             return Ok(computer_use::AuthContext {
                 trusted_active,
@@ -1298,7 +1356,7 @@ mod tests {
                 created_at_epoch: 1000,
                 expires_at_epoch: Some(2800),
             });
-        // At level Off the token still authenticates (file tools) but grants no trust.
+        // Unsanitized config at level Off grants no computer-use trust.
         let off = authenticate_token(Some("cap-secret-token"), TEST_TOKEN, &cfg, 1500)
             .expect("cap token authenticates at level Off");
         assert!(!off.trusted_active);
