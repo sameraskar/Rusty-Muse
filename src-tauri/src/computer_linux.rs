@@ -85,8 +85,18 @@ type XGetWindowPropertyFn = unsafe extern "C" fn(
 type XFreeFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type XStringToKeysymFn = unsafe extern "C" fn(*const c_char) -> c_ulong;
 type XKeysymToKeycodeFn = unsafe extern "C" fn(*mut c_void, c_ulong) -> c_uchar;
+#[repr(C)]
+struct XkbStateRec {
+    group: c_uchar,
+    _pad: c_uchar,
+    _rest: [u16; 15],
+}
+
+const XKB_USE_CORE_KBD: c_uint = 0x0100;
+
 type XDisplayKeycodesFn = unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_int;
 type XkbKeycodeToKeysymFn = unsafe extern "C" fn(*mut c_void, c_uchar, c_uint, c_uint) -> c_ulong;
+type XkbGetStateFn = unsafe extern "C" fn(*mut c_void, c_uint, *mut XkbStateRec) -> c_int;
 type XTestFakeMotionEventFn =
     unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_ulong) -> c_int;
 type XTestFakeButtonEventFn = unsafe extern "C" fn(*mut c_void, c_uint, c_int, c_ulong) -> c_int;
@@ -485,17 +495,16 @@ pub(crate) fn resolve_x11_key_chord(
 
 /// Whether every modifier required by `mods` has a live keycode on the active
 /// X11 display. Prevents silently dropping AltGr or Shift and typing the base key.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn chord_can_be_emitted(mods: X11KeyMods, shift_code: u8, altgr_code: u8) -> bool {
-    let _ = (mods, shift_code, altgr_code);
-    true
+    (!mods.shift || shift_code != 0) && (!mods.altgr || altgr_code != 0)
 }
 
 fn char_to_x11_keysym(ch: char) -> Option<u64> {
     match ch {
         '\n' => Some(0xff0d),
         '\t' => Some(0xff09),
-        c if (' '..='~').contains(&c) => Some(c as u64),
+        '€' => Some(0x20ac),
+        c if matches!(c as u32, 0x0020..=0x007e | 0x00a0..=0x00ff) => Some(c as u64),
         c if !c.is_ascii() => Some(0x0100_0000 | (c as u64)),
         _ => None,
     }
@@ -512,10 +521,25 @@ pub fn type_text(text: &str) -> Result<(), String> {
         let sym_to_code: XKeysymToKeycodeFn = x11.sym("XKeysymToKeycode")?;
         let fake_key: XTestFakeKeyEventFn = xtst.sym("XTestFakeKeyEvent")?;
         let shift_code = sym_to_code(display, str_to_sym(c"Shift_L".as_ptr()));
-        let altgr_code = sym_to_code(display, 0xfe03);
+        let altgr_code = match sym_to_code(display, 0xfe03) {
+            0 => sym_to_code(display, 0xff7e),
+            code => code,
+        };
         let ctrl_code = sym_to_code(display, str_to_sym(c"Control_L".as_ptr()));
         let u_code = sym_to_code(display, str_to_sym(c"u".as_ptr()));
         let return_code = sym_to_code(display, str_to_sym(c"Return".as_ptr()));
+
+        let active_group: c_uint = match x11.sym::<XkbGetStateFn>("XkbGetState") {
+            Ok(get_state) => {
+                let mut state: XkbStateRec = std::mem::zeroed();
+                if get_state(display, XKB_USE_CORE_KBD, &mut state) == 0 {
+                    c_uint::from(state.group.min(3))
+                } else {
+                    0
+                }
+            }
+            Err(_) => 0,
+        };
 
         let keymap = match (
             x11.sym::<XDisplayKeycodesFn>("XDisplayKeycodes"),
@@ -531,10 +555,10 @@ pub fn type_text(text: &str) -> Result<(), String> {
                 for kc in lo..=hi {
                     #[allow(clippy::unnecessary_cast)]
                     let syms = [
-                        xkb_to_sym(display, kc, 0, 0) as u64,
-                        xkb_to_sym(display, kc, 0, 1) as u64,
-                        xkb_to_sym(display, kc, 0, 2) as u64,
-                        xkb_to_sym(display, kc, 0, 3) as u64,
+                        xkb_to_sym(display, kc, active_group, 0) as u64,
+                        xkb_to_sym(display, kc, active_group, 1) as u64,
+                        xkb_to_sym(display, kc, active_group, 2) as u64,
+                        xkb_to_sym(display, kc, active_group, 3) as u64,
                     ];
                     table.push((kc, syms));
                 }
@@ -544,28 +568,30 @@ pub fn type_text(text: &str) -> Result<(), String> {
         };
 
         for ch in text.chars() {
-            if let Some((code, mods)) =
-                char_to_x11_keysym(ch).and_then(|sym| resolve_x11_key_chord(&keymap, sym))
+            if let Some((code, mods)) = char_to_x11_keysym(ch)
+                .and_then(|sym| resolve_x11_key_chord(&keymap, sym))
+                .filter(|&(_, mods)| chord_can_be_emitted(mods, shift_code, altgr_code))
             {
-                let use_altgr = mods.altgr && altgr_code != 0;
-                let use_shift = mods.shift && shift_code != 0;
-                if use_altgr {
+                if mods.altgr {
                     fake_key(display, altgr_code as c_uint, 1, 0);
                 }
-                if use_shift {
+                if mods.shift {
                     fake_key(display, shift_code as c_uint, 1, 0);
                 }
                 fake_key(display, code as c_uint, 1, 0);
                 fake_key(display, code as c_uint, 0, 0);
-                if use_shift {
+                if mods.shift {
                     fake_key(display, shift_code as c_uint, 0, 0);
                 }
-                if use_altgr {
+                if mods.altgr {
                     fake_key(display, altgr_code as c_uint, 0, 0);
                 }
                 continue;
             }
             if let Some((sym_name, needs_shift)) = ascii_keysym(ch) {
+                if needs_shift && shift_code == 0 {
+                    continue;
+                }
                 let Ok(csym) = CString::new(sym_name) else {
                     continue;
                 };
@@ -573,12 +599,12 @@ pub fn type_text(text: &str) -> Result<(), String> {
                 if code == 0 {
                     continue;
                 }
-                if needs_shift && shift_code != 0 {
+                if needs_shift {
                     fake_key(display, shift_code as c_uint, 1, 0);
                 }
                 fake_key(display, code as c_uint, 1, 0);
                 fake_key(display, code as c_uint, 0, 0);
-                if needs_shift && shift_code != 0 {
+                if needs_shift {
                     fake_key(display, shift_code as c_uint, 0, 0);
                 }
             } else if !ch.is_ascii()

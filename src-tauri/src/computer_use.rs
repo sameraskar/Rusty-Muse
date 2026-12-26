@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -57,6 +57,13 @@ struct Tracked {
 }
 
 static SPAWNED: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// Stores the `AppHandle` at startup so post-kill elevated launch aborts can
+/// notify the user even from background MCP request threads.
+pub fn set_app_handle(app: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(app);
+}
 
 /// How long the kill switch waits for each signalled process to exit.
 const KILL_WAIT: Duration = Duration::from_millis(500);
@@ -264,10 +271,58 @@ pub(crate) fn should_abort_spawned_after_kill(epoch_before: u64, epoch_after: u6
 
 /// Builds the user-visible and audit-log detail when the kill switch fired
 /// while a command was still launching (such as during a UAC/polkit prompt).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn format_post_kill_launch_abort(report: &KillReport) -> String {
-    let _ = report;
-    "kill switch ran during command launch".to_string()
+    let mut parts = vec!["kill switch ran during command launch".to_string()];
+    if !report.elevated_pids.is_empty() {
+        let pids = report
+            .elevated_pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(format!(
+            "{} elevated process(es) (PID {pids}) may still be running; close them yourself",
+            report.elevated_pids.len()
+        ));
+    }
+    if !report.stuck_pids.is_empty() {
+        let pids = report
+            .stuck_pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(format!(
+            "{} stuck process(es) (PID {pids}) did not stop",
+            report.stuck_pids.len()
+        ));
+    }
+    parts.join("; ")
+}
+
+fn abort_spawned_after_kill(command: &str) -> String {
+    let report = kill_ai_processes();
+    let detail = format_post_kill_launch_abort(&report);
+    log::warn!("post-kill command launch abort for {command}: {detail}");
+    audit::record(
+        "computer_use",
+        "computer_run_command",
+        "denied",
+        command,
+        &detail,
+    );
+    let has_survivors = !report.elevated_pids.is_empty() || !report.stuck_pids.is_empty();
+    if has_survivors {
+        let Some(app) = APP_HANDLE.get() else {
+            return detail;
+        };
+        crate::notify::toast(
+            app,
+            "Rusty Muse Kill Switch: process may still be running",
+            &detail,
+        );
+    }
+    detail
 }
 
 /// Re-checks live computer-use policy and kill epoch after an approval dialog
@@ -978,12 +1033,13 @@ pub fn pre_inject_check(
 
 /// Re-checks foreground window elevation against the live `elevated_policy`
 /// right before input is injected.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn check_post_approval_foreground_elevation(
     fg: Option<&ForegroundApp>,
     policy: ElevatedPolicy,
 ) -> Result<(), &'static str> {
-    let _ = (fg, policy);
+    if fg.is_some_and(|app| app.elevated) && policy == ElevatedPolicy::AlwaysRefuse {
+        return Err("input refused: elevated foreground window is refused by policy");
+    }
     Ok(())
 }
 
@@ -1026,6 +1082,7 @@ fn inject_guarded<T>(
         audit::record("computer_use", action, "denied", "policy", &reason);
         return Err(reason);
     }
+    let elevated_policy_now = fresh_cfg.elevated_policy;
     let denied_now = fresh_cfg.denied_apps;
     let _lock = INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fg = backend_foreground_app().ok();
@@ -1038,6 +1095,8 @@ fn inject_guarded<T>(
         own_pid,
         crate::own_ui::modal_open(),
     );
+    let elev = check_post_approval_foreground_elevation(fg.as_ref(), elevated_policy_now);
+    let check = check.and(elev);
     if let Err(reason) = check {
         let app_label = fg
             .as_ref()
@@ -1827,8 +1886,7 @@ fn spawn_tracked_command(
                 });
             }
             if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
-                let _ = kill_ai_processes();
-                return Err("kill switch ran during command launch".to_string());
+                return Err(abort_spawned_after_kill(command));
             }
             return Ok(pid);
         }
@@ -1854,8 +1912,7 @@ fn spawn_tracked_command(
                 started: process_start_time(pid),
             });
             if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
-                let _ = kill_ai_processes();
-                return Err("kill switch ran during command launch".to_string());
+                return Err(abort_spawned_after_kill(command));
             }
             return Ok(Some(pid));
         }
@@ -1880,8 +1937,7 @@ fn spawn_tracked_command(
         started: process_start_time(pid),
     });
     if should_abort_spawned_after_kill(spawn_epoch, kill_epoch()) {
-        let _ = kill_ai_processes();
-        return Err("kill switch ran during command launch".to_string());
+        return Err(abort_spawned_after_kill(command));
     }
     Ok(Some(pid))
 }

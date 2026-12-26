@@ -71,6 +71,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         app_dirs.push(cfg_dir.to_path_buf());
     }
     crate::file_bridge::set_app_dirs(app_dirs);
+    crate::computer_use::set_app_handle(app.clone());
 
     let config = config::load(&config_file);
     if !config_file.exists() {

@@ -507,14 +507,27 @@ pub(crate) fn verify_post_approval_write(
 }
 
 /// Re-checks live chunking and size limits after an approval dialog returns.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify_post_approval_write_caps(
     live_cfg: &FileAccessConfig,
     offset: u64,
     data_len: usize,
     end_pos: u64,
 ) -> Result<(), String> {
-    let _ = (live_cfg, offset, data_len, end_pos);
+    if offset > 0 && !live_cfg.chunked_transfer {
+        return Err("chunked offset writes were disabled during approval".to_string());
+    }
+    if data_len > live_cfg.max_chunk_bytes {
+        return Err(format!(
+            "chunk exceeds updated {} byte limit",
+            live_cfg.max_chunk_bytes
+        ));
+    }
+    if end_pos > live_cfg.max_file_bytes as u64 {
+        return Err(format!(
+            "write exceeds updated {} byte file limit",
+            live_cfg.max_file_bytes
+        ));
+    }
     Ok(())
 }
 
@@ -943,6 +956,11 @@ pub fn call_tool_with_live_config(
                 epoch_before,
                 crate::computer_use::kill_epoch(),
             ) {
+                audit::record("file_access", "fs_write_file", "denied", rel, &error);
+                return Err(error);
+            }
+            let caps = verify_post_approval_write_caps(&fresh_cfg, offset, data.len(), end_pos);
+            if let Err(error) = caps {
                 audit::record("file_access", "fs_write_file", "denied", rel, &error);
                 return Err(error);
             }
