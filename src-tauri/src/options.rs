@@ -1147,6 +1147,38 @@ mod tests {
         );
     }
 
+    fn check_docs_for_version(ver: &str, readme: &str, testing_linux: &str) -> Result<(), String> {
+        let expected_beta = format!("The current beta version is `{ver}`");
+        let expected_deb = format!("Rusty-Muse-{ver}-Linux-x64.deb");
+        let expected_appimage = format!("Rusty-Muse-{ver}-Linux-x64.AppImage");
+        let expected_path = format!("Version path: `{ver}`");
+        if !readme.contains(&expected_beta) {
+            return Err(format!("README must list current version {ver}"));
+        }
+        if !readme.contains(&expected_deb) || !readme.contains(&expected_appimage) {
+            return Err(format!("README Linux install commands must match {ver}"));
+        }
+        if !readme.contains(&expected_path) {
+            return Err(format!("README version path must start at {ver}"));
+        }
+
+        let linux_install = testing_linux
+            .split("### 13.")
+            .next()
+            .ok_or_else(|| "TESTING-LINUX install section".to_string())?;
+        let linux_wayland = testing_linux
+            .split("## If the window is blank white on Wayland")
+            .nth(1)
+            .ok_or_else(|| "TESTING-LINUX Wayland section".to_string())?;
+        if !linux_install.contains(&expected_deb) || !linux_install.contains(&expected_appimage) {
+            return Err(format!("TESTING-LINUX install section must match {ver}"));
+        }
+        if !linux_wayland.contains(&expected_appimage) {
+            return Err(format!("TESTING-LINUX Wayland troubleshooting must match {ver}"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn docs_and_comments_match_current_beta_version() {
         let ver = env!("CARGO_PKG_VERSION");
@@ -1154,39 +1186,9 @@ mod tests {
         let testing_linux = include_str!("../../TESTING-LINUX.md");
         let mcp_src = include_str!("mcp_server.rs");
 
-        let expected_beta = format!("The current beta version is `{ver}`");
-        let expected_deb = format!("Rusty-Muse-{ver}-Linux-x64.deb");
-        let expected_appimage = format!("Rusty-Muse-{ver}-Linux-x64.AppImage");
-        let expected_path = format!("Version path: `{ver}`");
-        assert!(
-            readme.contains(&expected_beta),
-            "README must list current version {ver}"
-        );
-        assert!(
-            readme.contains(&expected_deb) && readme.contains(&expected_appimage),
-            "README Linux install commands must match {ver}"
-        );
-        assert!(
-            readme.contains(&expected_path),
-            "README version path must start at {ver}"
-        );
-
-        let linux_install = testing_linux
-            .split("### 13.")
-            .next()
-            .expect("TESTING-LINUX install section");
-        let linux_wayland = testing_linux
-            .split("## If the window is blank white on Wayland")
-            .nth(1)
-            .expect("TESTING-LINUX Wayland section");
-        assert!(
-            linux_install.contains(&expected_deb) && linux_install.contains(&expected_appimage),
-            "TESTING-LINUX install section must match {ver}"
-        );
-        assert!(
-            linux_wayland.contains(&expected_appimage),
-            "TESTING-LINUX Wayland troubleshooting must match {ver}"
-        );
+        if let Err(msg) = check_docs_for_version(ver, readme, testing_linux) {
+            panic!("{msg}");
+        }
         assert!(
             testing_linux.contains("beta.10 checks (section 18)"),
             "TESTING-LINUX Results table must include beta.10 checks (section 18)"
@@ -1202,6 +1204,22 @@ mod tests {
         assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),
             "mcp_server.rs must not keep stale side-chat token comment"
+        );
+    }
+
+    #[test]
+    fn docs_version_check_accepts_stable_release_version() {
+        let stable_readme = concat!(
+            "Download `Muse_1.2.0_x64-setup.exe` for Windows, ",
+            "`Muse_1.2.0_amd64.deb` or `Muse_1.2.0_amd64.AppImage` for Linux."
+        );
+        assert!(
+            check_docs_for_version("1.2.0", stable_readme, "").is_ok(),
+            "stable 1.2.0 docs must pass without beta-only strings"
+        );
+        assert!(
+            check_docs_for_version("1.2.0", "stale Muse_1.1.6_x64-setup.exe", "").is_err(),
+            "stable docs missing current version installers must fail"
         );
     }
 
@@ -1319,6 +1337,16 @@ mod tests {
                 "tauri.conf.json missing {req} in bundle.icon"
             );
         }
+        assert_eq!(
+            win_conf["bundle"]["windows"]["nsis"]["installerIcon"].as_str(),
+            Some("icons/icon.ico"),
+            "tauri.conf.json must set bundle.windows.nsis.installerIcon (A12-01)"
+        );
+        assert_eq!(
+            win_conf["bundle"]["windows"]["nsis"]["uninstallerIcon"].as_str(),
+            Some("icons/icon.ico"),
+            "tauri.conf.json must set bundle.windows.nsis.uninstallerIcon (A12-01)"
+        );
 
         let linux_raw = include_str!("../tauri.linux.conf.json");
         let linux_conf: serde_json::Value =
