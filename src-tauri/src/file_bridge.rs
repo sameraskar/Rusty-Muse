@@ -1558,4 +1558,91 @@ mod tests {
         assert!(verify_post_approval_write(&ok_cfg, &target, 7, 8).is_err());
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_replaced_grant_root_cannot_escape_or_bypass_denylist() {
+        let base = temp_dir("a10-01-root-swap");
+        let work = base.join("work");
+        let ssh = base.join(".ssh");
+        fs::create_dir_all(&work).expect("work dir");
+        fs::create_dir_all(&ssh).expect("ssh dir");
+        let auth_keys = ssh.join("authorized_keys");
+        fs::write(&auth_keys, "ssh-ed25519 AAAA").expect("write authorized_keys");
+        let grant_canon = fs::canonicalize(&work).expect("canon work");
+        let grant = clean_display_path(&grant_canon);
+
+        fs::remove_dir(&work).expect("remove work");
+        plant_link(&ssh, &work);
+
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadWriteAsk,
+            approval_default: ApprovalDefault::Allow,
+            show_dotfiles: false,
+            follow_symlinks: false,
+            allowed_folders: vec![grant.clone()],
+            ..FileAccessConfig::default()
+        };
+
+        reset_rate_limit();
+        let read_res = call_tool(
+            "fs_read_file",
+            &json!({"root": grant, "path": "authorized_keys"}),
+            &cfg,
+        );
+        let write_res = call_tool(
+            "fs_write_file",
+            &json!({"root": grant, "path": "authorized_keys", "content": "injected"}),
+            &cfg,
+        );
+
+        assert!(
+            read_res.is_err(),
+            "symlink-replaced grant root must not allow read: {read_res:?}"
+        );
+        assert!(
+            write_res.is_err(),
+            "symlink-replaced grant root must not allow write: {write_res:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(&auth_keys).expect("read authorized_keys"),
+            "ssh-ed25519 AAAA"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn denied_grant_path_in_allowed_folders_is_blocked_at_runtime_and_load() {
+        let denied = if cfg!(windows) {
+            r"C:\Windows".to_string()
+        } else {
+            "/etc".to_string()
+        };
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            allowed_folders: vec![denied.clone()],
+            ..FileAccessConfig::default()
+        };
+        reset_rate_limit();
+        let list_args = json!({"root": denied, "path": ""});
+        let res = call_tool("fs_list_dir", &list_args, &cfg);
+        assert!(
+            res.is_err(),
+            "denied grant path in allowed_folders must fail closed at runtime: {res:?}"
+        );
+
+        let mut full = crate::config::Config {
+            file_access: FileAccessConfig {
+                allowed_folders: vec![denied, "/home/alice/.ssh".to_string()],
+                ..FileAccessConfig::default()
+            },
+            ..crate::config::Config::default()
+        };
+        let _ = full.sanitize();
+        assert!(
+            full.file_access.allowed_folders.is_empty(),
+            "sanitize must strip denied grant paths: {:?}",
+            full.file_access.allowed_folders
+        );
+    }
 }

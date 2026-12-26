@@ -3797,4 +3797,54 @@ mod tests {
         assert!(should_abort_spawned_after_kill(4, 5));
         assert!(!should_abort_spawned_after_kill(4, 4));
     }
+
+    #[test]
+    fn windows_drive_relative_commands_cannot_bypass_guards() {
+        assert!(command_is_denied(
+            "C:powershell.exe",
+            &strings(&["powershell.exe"])
+        ));
+        assert!(command_is_denied("C:cmd.exe.", &strings(&["cmd"])));
+        assert!(implies_elevation("C:runas.exe", &[]));
+        assert!(implies_elevation("C:gsudo.exe", &[]));
+        assert!(!looks_absolute_windows(r"\tool"));
+        assert!(!looks_absolute_windows("/tool"));
+        assert!(looks_absolute_windows(r"C:\Windows\System32\whoami.exe"));
+        assert!(looks_absolute_windows(r"\\server\share\tool.exe"));
+
+        let base = std::env::temp_dir().join(format!("muse-a10-02-{}", std::process::id()));
+        let bat_cwd = base.join("bat_cwd");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&bat_cwd).expect("bat cwd");
+        std::fs::write(bat_cwd.join("whoami.bat"), b"bat").expect("seed whoami.bat");
+        let pathext = strings(&[".com", ".exe", ".bat", ".cmd"]);
+        let meta = strings(&["a&b"]);
+
+        let drive_rel = elevated_batch_refusal_with_env(
+            "C:whoami",
+            &meta,
+            true,
+            Some(&bat_cwd),
+            &[],
+            &pathext,
+        );
+        let rooted_rel = elevated_batch_refusal_with_env(
+            r"\whoami",
+            &meta,
+            true,
+            Some(&bat_cwd),
+            &[],
+            &pathext,
+        );
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(
+            drive_rel.is_some(),
+            "Windows drive-relative command must fail closed: {drive_rel:?}"
+        );
+        assert!(
+            rooted_rel.is_some(),
+            "Windows rooted drive-relative command must fail closed: {rooted_rel:?}"
+        );
+    }
 }
