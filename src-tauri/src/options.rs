@@ -1174,7 +1174,9 @@ mod tests {
             return Err(format!("TESTING-LINUX install section must match {ver}"));
         }
         if !linux_wayland.contains(&expected_appimage) {
-            return Err(format!("TESTING-LINUX Wayland troubleshooting must match {ver}"));
+            return Err(format!(
+                "TESTING-LINUX Wayland troubleshooting must match {ver}"
+            ));
         }
         Ok(())
     }
