@@ -75,9 +75,10 @@ is useful, but read it first and remove anything personal.
   - File access denies filesystem/home roots, Rusty Muse app directories
     (including the optional `tunnel/` binary directory), system, credential
     and browser profile folders at grant selection, on config load
-    (`Config::sanitize`), and on every runtime request; granted folder roots
-    replaced by a symlink or reparse point are rejected before
-    canonicalization. Always blocks `..` traversal, UNC/device
+    (`Config::sanitize`), and on every runtime request; trailing path
+    separators are stripped and every component of a grant root is walked
+    before canonicalization so symlink or junction swaps at the leaf or any
+    ancestor directory are rejected. Always blocks `..` traversal, UNC/device
     prefixes, ADS, NUL and secret/credential dotfiles (such as `.env` and
     `.ssh`). Allowed-maximum defaults (`ApprovalDefault::Allow`,
     `show_dotfiles: true`, `follow_symlinks: true`, `chunked_transfer: true`,
@@ -85,9 +86,11 @@ is useful, but read it first and remove anything personal.
     strictly inside the grant and can be tightened in **Rusty Options** to
     `Ask`, hidden dotfiles/symlinks, or lower limits. Post-approval TOCTOU
     canonical re-verification and live cap checks (`chunked_transfer`,
-    `max_chunk_bytes`, `max_file_bytes`) run before writes, and `fs_write_file`
-    under `Ask` refuses to open a second dialog while another approval or kill
-    switch modal is open.
+    `max_chunk_bytes`, `max_file_bytes`) run before writes, and all native
+    bridge approval dialogs (file writes and computer use) atomically claim a
+    single modal slot via `own_ui::try_dialog_guard` so simultaneous bursts or
+    an open kill switch dialog immediately return `ApprovalOutcome::Busy`
+    instead of stacking dialogs.
     The secret names always blocked are `.env` and `.env.*`, `.ssh`, `.aws`,
     `.gnupg`, `.kube`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `.netrc`,
     `.npmrc`, `.git-credentials`, `.pgpass`, `.envrc`, `.docker`, names

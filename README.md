@@ -202,7 +202,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.11`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.12`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -256,7 +256,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.11`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.12`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -264,10 +264,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.11-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.12-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -277,8 +277,8 @@ section describes Linux beta behavior and the shared beta release downloads.
   Install it over the existing Rusty Muse copy. Do not uninstall first, so the
   sign-in profile and settings stay in place.
 - **Desktop entry**: the package installs a menu entry named Rusty Muse under
-  the Utility category, with icons at 32, 128, 256 and 512 pixels and the
-  declared dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
+  the Utility category, with icons at 16, 32, 64, 128, 256 and 512 pixels and
+  the declared dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
   `libayatana-appindicator3-1` and `librsvg2-2`.
 - **Engine**: Tauri v2 with WebKitGTK, using the WebKitGTK runtime your
   distribution ships.
@@ -768,7 +768,8 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 
 Builds run on GitHub Actions; a local Rust toolchain is optional. The workflow in
 `.github/workflows/build.yml` installs Node and Rust, generates the icon set from
-`src-tauri/icon-source.png`, runs `cargo fmt --check`, `cargo clippy -D warnings`,
+`src-tauri/icon-source.png` (alongside the dedicated sharpened
+`src-tauri/icons/16x16.png`), runs `cargo fmt --check`, `cargo clippy -D warnings`,
 `cargo test` and `npx tauri build`, then uploads the NSIS installer artifact.
 A Linux job on Ubuntu 22.04 runs the same checks and packages the `.deb` and
 AppImage. Pushing a stable `v<major>.<minor>.<patch>` tag runs

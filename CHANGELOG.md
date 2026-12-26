@@ -3,6 +3,29 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.12] - 2026-12-26
+Beta update fixing every finding A11-01 and A11-02 from `AUDIT-beta11-carbon.md`
+and shipping the new Rusty Muse orange-red `R` icon set across Windows and
+Linux. Stable Windows `1.1.6` and `latest.json` remain untouched.
+- A11-01: file bridge strips trailing path separators (preserving `/` and drive
+  roots `C:\`) and walks every path component of grant roots to reject symlink
+  or junction swaps at both the leaf and any ancestor directory on config load
+  (`grant_entry_allowed`), at runtime (`resolve_scoped_path_with_opts`), and
+  after approval (`verify_post_approval_write`), while avoiding false positives
+  on Windows non-redirecting cloud reparse points on ancestors.
+- A11-02: added atomic `own_ui::try_dialog_guard` and `ApprovalOutcome::Busy`
+  inside `dialogs::ask_bridge_approval` on Windows and Linux so simultaneous
+  burst approval requests across file writes and computer use can never open
+  more than one modal dialog or race an open Kill Switch confirmation.
+- New Rusty Muse icon set: replaced the old white-`M` placeholder with the new
+  black-background rusty orange-red `R` with Muse character face (`1024x1024`
+  clean transparent-corner RGBA `src-tauri/icon-source.png`), removed stale
+  `src-tauri/icon-source.svg`, added a dedicated sharpened `src-tauri/icons/16x16.png`,
+  and wired full icon sizes across Windows (`16, 24, 32, 48, 64, 256` ICO frames
+  for app window, taskbar, Start Menu, and NSIS installer plus `32x32` tray)
+  and Linux `.deb` / AppImage (`16x16`, `32x32`, `64x64`, `128x128`,
+  `256x256@2`, `512x512` hicolor icons).
+
 ## [1.2.0-beta.11] - 2026-12-26
 Beta update fixing every finding A10-01 to A10-08 from `AUDIT-beta10-carbon.md`.
 Stable Windows `1.1.6` and `latest.json` remain untouched.

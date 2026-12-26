@@ -18,10 +18,10 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.11-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  `Rusty-Muse-1.2.0-beta.12-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
   the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.11` or newer).
+  steps below on `1.2.0-beta.12` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.11-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.12-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,8 +47,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -64,7 +64,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -275,6 +275,18 @@ only after running them.
 | beta.11-L3 (A10-05 kill switch during `pkexec`): request an elevated command so polkit prompts, trigger Kill Switch, then authenticate polkit | Post-kill abort logs and audits the surviving elevated PID and raises a desktop notification | not run |
 | beta.11-L4 (A10-06 / A10-07 tunnel error retry & modal write serialization): kill `cloudflared` and check Rusty Options; with `file_approval_default: ask`, send two concurrent `fs_write_file` requests | Tunnel shows **Error** with **Enable tunnel** direct retry button; second write fails fast without opening a nested GTK dialog | not run |
 
+### 20. Owner machine tests for 1.2.0-beta.12 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage` or `.deb` and record results
+only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.12-L1 (A11-01 trailing-slash & ancestor symlink grant): symlink `~/work -> ~/.ssh` and add `~/work/` (with trailing slash) to `config.json`; also grant `~/parent/work`, remove `~/parent`, symlink `~/parent -> ~/other`, and call `fs_read_file` | Both trailing-slash symlink and ancestor-symlinked grant fail closed at config load and at runtime | not run |
+| beta.12-L2 (A11-02 atomic approval burst serialization): fire simultaneous `fs_write_file` (`approval_default: ask`) and `computer_run_command` (`ask_every_action`) requests | Exactly one GTK approval dialog opens; simultaneous requests return the busy refusal immediately without stacking dialogs | not run |
+| beta.12-L3 (New Rusty Muse icon set on Linux): install the `.deb` and run the AppImage; inspect launcher, window switcher, 16px panel/tray icon, and `dpkg -L muse-wrapper` | All 6 hicolor icon sizes (`16x16`, `32x32`, `64x64`, `128x128`, `256x256@2`, `512x512`) show the new black-background orange-red `R` with Muse face, crisp at 16px with transparent corners | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -298,6 +310,7 @@ only after running them.
 | beta.9 checks (section 17) | | | not run |
 | beta.10 checks (section 18) | | | not run |
 | beta.11 checks (section 19) | | | not run |
+| beta.12 checks (section 20) | | | not run |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
@@ -328,23 +341,23 @@ loaded, the switches apply even on the iGPU unless you explicitly set them to
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
 If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.11` and report each result:
+`1.2.0-beta.12` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.12-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux
