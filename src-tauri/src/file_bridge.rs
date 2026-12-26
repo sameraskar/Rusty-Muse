@@ -84,6 +84,34 @@ fn check_rate_limit() -> Result<(), String> {
     }
 }
 
+fn normalize_path_for_prefix(path: &Path) -> String {
+    let cleaned = clean_display_path(path);
+    let mut s = cleaned.replace('\\', "/");
+    if cfg!(windows) {
+        s.make_ascii_lowercase();
+    }
+    while s.len() > 1 && s.ends_with('/') {
+        if cfg!(windows) && s.len() == 3 && s.as_bytes()[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    s
+}
+
+fn path_same_or_under(child: &str, parent: &str) -> bool {
+    if child == parent {
+        return true;
+    }
+    if parent.ends_with('/') {
+        child.starts_with(parent)
+    } else {
+        child
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
 /// Checks whether a canonicalized folder may NOT be granted for file access.
 pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'static str> {
     if canonical.parent().is_none() {
@@ -91,15 +119,18 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
     }
     let normalized = canonical.to_string_lossy().to_ascii_lowercase();
     let slash_norm = normalized.replace('\\', "/");
+    let canon_cmp = normalize_path_for_prefix(canonical);
 
     for var in ["HOME", "USERPROFILE"] {
         if let Some(home) = std::env::var_os(var) {
             let home_path = PathBuf::from(home);
-            if home_path == canonical || home_path.starts_with(canonical) {
+            let home_raw_cmp = normalize_path_for_prefix(&home_path);
+            if path_same_or_under(&home_raw_cmp, &canon_cmp) {
                 return Some("home root directory or its ancestor cannot be granted");
             }
             if let Ok(home_canon) = fs::canonicalize(&home_path) {
-                if home_canon == canonical || home_canon.starts_with(canonical) {
+                let home_canon_cmp = normalize_path_for_prefix(&home_canon);
+                if path_same_or_under(&home_canon_cmp, &canon_cmp) {
                     return Some("home root directory or its ancestor cannot be granted");
                 }
             }
@@ -108,7 +139,8 @@ pub fn is_denied_grant_path(canonical: &Path, app_dirs: &[PathBuf]) -> Option<&'
 
     for app_dir in app_dirs {
         let cmp = fs::canonicalize(app_dir).unwrap_or_else(|_| app_dir.clone());
-        if canonical.starts_with(&cmp) || cmp.starts_with(canonical) {
+        let cmp_norm = normalize_path_for_prefix(&cmp);
+        if path_same_or_under(&canon_cmp, &cmp_norm) || path_same_or_under(&cmp_norm, &canon_cmp) {
             return Some("Rusty Muse own config/profile/log/tunnel directories cannot be granted");
         }
     }
