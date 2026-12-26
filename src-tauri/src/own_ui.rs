@@ -82,9 +82,19 @@ pub fn dialog_guard() -> CountGuard {
 
 /// Atomically claims the sole modal slot when no other approval or kill
 /// switch dialog is open, preventing simultaneous burst dialogs (A11-02).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn try_dialog_guard() -> Option<CountGuard> {
-    Some(dialog_guard())
+    // Serialize against input injection just like `dialog_guard`, then
+    // transition `MODAL_DIALOGS` from 0 to 1 atomically so a burst of
+    // concurrent approval requests can never open more than one dialog.
+    let _input = crate::computer_use::INPUT_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    MODAL_DIALOGS
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()
+        .map(|_| CountGuard {
+            counter: &MODAL_DIALOGS,
+        })
 }
 
 /// True while any modal dialog is open.

@@ -1346,7 +1346,10 @@ fn gate_input(
                     app_label,
                     &format!("chat={chat_tag} {reason}"),
                 );
-                if outcome == dialogs::ApprovalOutcome::TimedOut {
+                if matches!(
+                    outcome,
+                    dialogs::ApprovalOutcome::TimedOut | dialogs::ApprovalOutcome::Busy
+                ) {
                     return Err(reason.to_string());
                 }
                 return Err("user denied computer use action".to_string());
@@ -1489,7 +1492,10 @@ fn gate_command(
                     command,
                     &format!("chat={chat_tag} {reason}"),
                 );
-                if outcome == dialogs::ApprovalOutcome::TimedOut {
+                if matches!(
+                    outcome,
+                    dialogs::ApprovalOutcome::TimedOut | dialogs::ApprovalOutcome::Busy
+                ) {
                     return Err(reason.to_string());
                 }
                 return Err("user denied computer use action".to_string());

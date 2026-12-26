@@ -40,6 +40,7 @@ pub enum ApprovalOutcome {
     Approved,
     Denied,
     TimedOut,
+    Busy,
 }
 
 /// The audit reason recorded for an approval outcome.
@@ -48,6 +49,9 @@ pub fn approval_audit_reason(outcome: ApprovalOutcome) -> &'static str {
         ApprovalOutcome::Approved => "approved",
         ApprovalOutcome::Denied => "user denied approval dialog",
         ApprovalOutcome::TimedOut => "approval timed out after 120 s",
+        ApprovalOutcome::Busy => {
+            "approval refused while another approval or kill switch dialog is already open"
+        }
     }
 }
 
@@ -165,8 +169,11 @@ mod windows_impl {
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
     pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> ApprovalOutcome {
-        // Blocks AI input and screenshots while the dialog is open.
-        let _modal = crate::own_ui::dialog_guard();
+        // Atomically claim the sole modal slot (A11-02); blocks AI input and
+        // screenshots while the dialog is open and refuses concurrent bursts.
+        let Some(_modal) = crate::own_ui::try_dialog_guard() else {
+            return ApprovalOutcome::Busy;
+        };
         let caption = HSTRING::from(title);
         let main_heading = HSTRING::from(heading);
         let text = HSTRING::from(detail);
@@ -752,8 +759,11 @@ mod linux_impl {
     /// Native approval dialog for file writes and computer-use actions.
     /// Default button is ALWAYS Deny so Enter or closing rejects safely.
     pub fn ask_bridge_approval(title: &str, heading: &str, detail: &str) -> ApprovalOutcome {
-        // Blocks AI input and screenshots while the dialog is open.
-        let _modal = crate::own_ui::dialog_guard();
+        // Atomically claim the sole modal slot (A11-02); blocks AI input and
+        // screenshots while the dialog is open and refuses concurrent bursts.
+        let Some(_modal) = crate::own_ui::try_dialog_guard() else {
+            return ApprovalOutcome::Busy;
+        };
         let title = title.to_string();
         let heading = heading.to_string();
         let detail = detail.to_string();
@@ -927,6 +937,10 @@ mod tests {
         assert_eq!(
             approval_audit_reason(ApprovalOutcome::Denied),
             "user denied approval dialog"
+        );
+        assert_eq!(
+            approval_audit_reason(ApprovalOutcome::Busy),
+            "approval refused while another approval or kill switch dialog is already open"
         );
         assert_eq!(approval_audit_reason(ApprovalOutcome::Approved), "approved");
     }

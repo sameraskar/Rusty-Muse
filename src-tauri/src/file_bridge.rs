@@ -54,29 +54,105 @@ pub fn current_app_dirs() -> Vec<PathBuf> {
 }
 
 /// Trims trailing path separators while preserving filesystem roots (`/` or `C:\`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn trim_grant_trailing_seps(raw: &str) -> String {
-    raw.to_string()
+    let mut s = raw.to_string();
+    while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) {
+        let bytes = s.as_bytes();
+        if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    s
+}
+
+fn is_ancestor_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_type().is_symlink() {
+            return true;
+        }
+        // Only treat redirecting reparse points (junctions / mount points) on
+        // ancestors as links so non-redirecting cloud placeholders (e.g.
+        // OneDrive) do not reject legitimate folders.
+        let is_reparse = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        is_reparse && fs::read_link(path).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Walks every component of a grant root path to detect trailing-slash or
+/// ancestor symlink/junction swaps (A11-01). When `require_exists` is true,
+/// returns `Err` if the grant folder does not exist.
+fn check_grant_path_not_symlink(raw: &str, require_exists: bool) -> Result<PathBuf, String> {
+    let cleaned = trim_grant_trailing_seps(&clean_display_path(Path::new(raw)));
+    let path = Path::new(&cleaned);
+    let mut cur = PathBuf::new();
+    let mut comps = path.components().peekable();
+    let mut saw_normal = false;
+    while let Some(comp) = comps.next() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir => {
+                cur.push(comp.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err("granted folder cannot contain path traversal components".to_string());
+            }
+            Component::Normal(part) => {
+                saw_normal = true;
+                cur.push(part);
+                let is_leaf = comps.peek().is_none();
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        let blocked = if is_leaf {
+                            is_symlink_or_reparse(&meta)
+                        } else {
+                            is_ancestor_symlink_or_junction(&cur, &meta)
+                        };
+                        if blocked {
+                            return Err(
+                                "granted folder or an ancestor cannot be a symlink or reparse point"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    Err(_) if require_exists => {
+                        return Err("granted folder does not exist".to_string());
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    if !saw_normal && require_exists {
+        return Err("granted folder cannot be a filesystem root".to_string());
+    }
+    Ok(cur)
 }
 
 /// True when a saved `allowed_folders` entry is non-empty, not forbidden raw
-/// syntax, not a symlink/reparse point, and not a denied grant path.
+/// syntax, not a symlink/reparse point (at leaf or ancestor), and not a denied
+/// grant path.
 pub(crate) fn grant_entry_allowed(entry: &str, app_dirs: &[PathBuf]) -> bool {
     let trimmed = entry.trim();
     if trimmed.is_empty() {
         return false;
     }
-    let cleaned = clean_display_path(Path::new(trimmed));
+    let cleaned = trim_grant_trailing_seps(&clean_display_path(Path::new(trimmed)));
     if has_forbidden_raw_syntax(&cleaned).is_some() {
         return false;
     }
-    let path = Path::new(&cleaned);
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if is_symlink_or_reparse(&meta) {
-            return false;
-        }
-    }
-    let check_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Ok(checked) = check_grant_path_not_symlink(&cleaned, false) else {
+        return false;
+    };
+    let check_path = fs::canonicalize(&checked).unwrap_or(checked);
     is_denied_grant_path(&check_path, app_dirs).is_none()
 }
 
@@ -347,36 +423,32 @@ pub fn resolve_scoped_path_with_opts(
     show_dotfiles: bool,
     follow_symlinks: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let cleaned_root = clean_display_path(Path::new(root_raw));
+    let cleaned_root = trim_grant_trailing_seps(&clean_display_path(Path::new(root_raw)));
     if let Some(reason) = has_forbidden_raw_syntax(&cleaned_root) {
         return Err(reason.to_string());
     }
     if let Some(reason) = has_forbidden_raw_syntax(relative_raw) {
         return Err(reason.to_string());
     }
-    let root_input = Path::new(&cleaned_root);
-    let root_meta = fs::symlink_metadata(root_input)
+    let checked_root = check_grant_path_not_symlink(&cleaned_root, true)?;
+    let canonical_root = fs::canonicalize(&checked_root)
         .map_err(|_| "granted folder does not exist".to_string())?;
-    if is_symlink_or_reparse(&root_meta) {
-        return Err("granted folder cannot be a symlink or reparse point".to_string());
-    }
-    let canonical_root =
-        fs::canonicalize(root_input).map_err(|_| "granted folder does not exist".to_string())?;
     let app_dirs = current_app_dirs();
     if let Some(reason) = is_denied_grant_path(&canonical_root, &app_dirs) {
         return Err(reason.to_string());
     }
 
     let is_granted = allowed_roots.iter().any(|entry| {
-        let entry_clean = clean_display_path(Path::new(entry));
-        let entry_path = Path::new(&entry_clean);
-        let non_link = fs::symlink_metadata(entry_path)
-            .map(|meta| !is_symlink_or_reparse(&meta))
-            .unwrap_or(false);
-        non_link
-            && fs::canonicalize(entry_path)
-                .map(|granted| granted == canonical_root)
-                .unwrap_or(false)
+        let entry_clean = trim_grant_trailing_seps(&clean_display_path(Path::new(entry)));
+        if has_forbidden_raw_syntax(&entry_clean).is_some() {
+            return false;
+        }
+        check_grant_path_not_symlink(&entry_clean, true)
+            .and_then(|checked| {
+                fs::canonicalize(&checked).map_err(|_| "granted folder does not exist".to_string())
+            })
+            .map(|granted| granted == canonical_root)
+            .unwrap_or(false)
     });
     if !is_granted {
         return Err("requested folder is not in the granted allowlist".to_string());
@@ -492,19 +564,20 @@ pub(crate) fn verify_post_approval_write(
     }
     let app_dirs = current_app_dirs();
     let allowed = live_cfg.allowed_folders.iter().any(|entry| {
-        let entry_clean = clean_display_path(Path::new(entry));
-        let entry_path = Path::new(&entry_clean);
-        let non_link = fs::symlink_metadata(entry_path)
-            .map(|meta| !is_symlink_or_reparse(&meta))
-            .unwrap_or(false);
-        non_link
-            && fs::canonicalize(entry_path)
-                .map(|granted| {
-                    is_denied_grant_path(&granted, &app_dirs).is_none()
-                        && target.starts_with(&granted)
-                        && !path_has_hidden_segment(&granted, target, live_cfg.show_dotfiles)
-                })
-                .unwrap_or(false)
+        let entry_clean = trim_grant_trailing_seps(&clean_display_path(Path::new(entry)));
+        if has_forbidden_raw_syntax(&entry_clean).is_some() {
+            return false;
+        }
+        check_grant_path_not_symlink(&entry_clean, true)
+            .and_then(|checked| {
+                fs::canonicalize(&checked).map_err(|_| "granted folder does not exist".to_string())
+            })
+            .map(|granted| {
+                is_denied_grant_path(&granted, &app_dirs).is_none()
+                    && target.starts_with(&granted)
+                    && !path_has_hidden_segment(&granted, target, live_cfg.show_dotfiles)
+            })
+            .unwrap_or(false)
     });
     if !allowed {
         return Err("folder grant or dotfile policy changed during approval".to_string());
@@ -964,7 +1037,10 @@ pub fn call_tool_with_live_config(
                 if outcome != dialogs::ApprovalOutcome::Approved {
                     let reason = dialogs::approval_audit_reason(outcome);
                     audit::record("file_access", "fs_write_file", "denied", rel, reason);
-                    if outcome == dialogs::ApprovalOutcome::TimedOut {
+                    if matches!(
+                        outcome,
+                        dialogs::ApprovalOutcome::TimedOut | dialogs::ApprovalOutcome::Busy
+                    ) {
                         return Err(reason.to_string());
                     }
                     return Err("user denied file write".to_string());
