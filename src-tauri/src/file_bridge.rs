@@ -431,8 +431,8 @@ pub fn resolve_scoped_path_with_opts(
         return Err(reason.to_string());
     }
     let checked_root = check_grant_path_not_symlink(&cleaned_root, true)?;
-    let canonical_root = fs::canonicalize(&checked_root)
-        .map_err(|_| "granted folder does not exist".to_string())?;
+    let canonical_root =
+        fs::canonicalize(&checked_root).map_err(|_| "granted folder does not exist".to_string())?;
     let app_dirs = current_app_dirs();
     if let Some(reason) = is_denied_grant_path(&canonical_root, &app_dirs) {
         return Err(reason.to_string());
