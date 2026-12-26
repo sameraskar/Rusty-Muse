@@ -3,6 +3,19 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.13] - 2026-12-26
+Beta update fixing both findings A12-01 and A12-02 from `AUDIT-beta12-carbon.md`.
+Stable Windows `1.1.6` and `latest.json` remain untouched.
+- A12-01: set `bundle.windows.nsis.installerIcon` and `uninstallerIcon` to
+  `icons/icon.ico` in `src-tauri/tauri.conf.json` so the Windows NSIS setup
+  executable and uninstaller carry the new Rusty Muse orange-red `R` icon
+  instead of the default NSIS icon.
+- A12-02: updated `options::tests::docs_and_comments_match_current_beta_version`
+  to branch on `-beta.` vs stable releases so bumping to stable `1.2.0` on
+  `main` verifies `Muse_<version>_x64-setup.exe`, `Muse_<version>_amd64.deb`,
+  and `Muse_<version>_amd64.AppImage` without failing `build.yml` or
+  `release.yml`.
+
 ## [1.2.0-beta.12] - 2026-12-26
 Beta update fixing every finding A11-01 and A11-02 from `AUDIT-beta11-carbon.md`
 and shipping the new Rusty Muse orange-red `R` icon set across Windows and

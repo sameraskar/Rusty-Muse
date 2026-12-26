@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.12` (`Rusty-Muse-1.2.0-beta.12-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.13` (`Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,17 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.13
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.12, beta.11, beta.10, beta.9, beta.8, beta.7,
+beta.6, beta.5 and beta.4 rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.13-A (A12-01 NSIS installer and uninstaller icons) | Inspect `Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe` in File Explorer (details 16px and medium/large icon views), run the install wizard, and check `uninstall.exe` in `%LOCALAPPDATA%\Muse\` | Both the setup `.exe` and `uninstall.exe` (and installer wizard titlebar) show the new black-background rusty orange-red `R` with Muse character face, not the generic NSIS icon | not run |
 
 ## Owner machine tests for 1.2.0-beta.12
 
@@ -289,7 +300,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.12-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

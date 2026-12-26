@@ -16,6 +16,8 @@
 /REAUDIT-beta11.md
 /AUDIT-beta11-carbon.md
 /REAUDIT-beta12.md
+/AUDIT-beta12-carbon.md
+/REAUDIT-beta13.md
 
 # Rust and Tauri build output
 /target/
