@@ -74,14 +74,20 @@ is useful, but read it first and remove anything personal.
   time.
   - File access denies filesystem/home roots, Rusty Muse app directories
     (including the optional `tunnel/` binary directory), system, credential
-    and browser profile folders; always blocks `..` traversal, UNC/device
+    and browser profile folders at grant selection, on config load
+    (`Config::sanitize`), and on every runtime request; granted folder roots
+    replaced by a symlink or reparse point are rejected before
+    canonicalization. Always blocks `..` traversal, UNC/device
     prefixes, ADS, NUL and secret/credential dotfiles (such as `.env` and
     `.ssh`). Allowed-maximum defaults (`ApprovalDefault::Allow`,
     `show_dotfiles: true`, `follow_symlinks: true`, `chunked_transfer: true`,
     25 MB file cap, 5 MB chunk cap) still require canonical target confinement
     strictly inside the grant and can be tightened in **Rusty Options** to
     `Ask`, hidden dotfiles/symlinks, or lower limits. Post-approval TOCTOU
-    canonical re-verification runs before writes when approval is requested.
+    canonical re-verification and live cap checks (`chunked_transfer`,
+    `max_chunk_bytes`, `max_file_bytes`) run before writes, and `fs_write_file`
+    under `Ask` refuses to open a second dialog while another approval or kill
+    switch modal is open.
     The secret names always blocked are `.env` and `.env.*`, `.ssh`, `.aws`,
     `.gnupg`, `.kube`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `.netrc`,
     `.npmrc`, `.git-credentials`, `.pgpass`, `.envrc`, `.docker`, names
@@ -101,8 +107,10 @@ is useful, but read it first and remove anything personal.
     (`403`), validates loopback or tunnel `Host` headers (tunnel `Host` is
     accepted ONLY with a valid bearer or trusted-chat token checked in constant
     time), sends a separate 128-bit `Mcp-Session-Id` header, enforces a 10 MB
-    HTTP body cap, handles up to 16 concurrent connections, and logs rejection
-    reasons without tokens or request bodies. A request with ambiguous framing
+    HTTP body cap, bounds header and body reads with an overall request
+    deadline and `stop_flag` polling so slow clients cannot pin slots or
+    outlive server stop, handles up to 16 concurrent connections, and logs
+    rejection reasons without tokens or request bodies. A request with ambiguous framing
     (both `Transfer-Encoding` and `Content-Length`, or two different
     `Content-Length` values) gets `400` and the connection is closed. A
     JSON-RPC batch array gets `400` with error `-32600` (batches are not
@@ -136,8 +144,9 @@ is useful, but read it first and remove anything personal.
     is tied to the app lifetime the same way, and each `.part` name carries
     a per-launch random tag. At startup Rusty Muse ends any `cloudflared`
     process whose executable lies inside its own `tunnel/` folder, left by
-    an earlier run,
-    and never touches another `cloudflared`. Each tunnel start has its own
+    an earlier run, after re-verifying both executable path and process start
+    time (holding the process handle on Windows and re-checking before Linux
+    `SIGKILL`), and never touches another `cloudflared`. Each tunnel start has its own
     generation, and an old worker that is still finishing can only stop or
     delete the child process and `.part` download it created itself, and an
     older generation never displaces a newer one's child. Stale `.part` files
@@ -166,9 +175,11 @@ is useful, but read it first and remove anything personal.
     The approved arguments are the ones that run only for programs that split
     their command line with the Windows C runtime rules; on Windows, an
     elevated `.bat` or `.cmd` target is refused when an argument contains a
-    cmd metacharacter (`& | < > ^ % ! " ( )`), and an extensionless target is
+    cmd metacharacter (`& | < > ^ % ! " ( )`), an extensionless target is
     resolved through `cwd`, `PATH` and `PATHEXT` (allowing only resolved
-    `.exe`/`.com` binaries and failing closed otherwise). Non-Windows targets
+    `.exe`/`.com` binaries and failing closed otherwise), and Windows
+    drive-relative targets (`C:tool`, `\tool`) fail closed and never bypass
+    `denied_apps` or `implies_elevation`. Non-Windows targets
     are not subject to `cmd.exe` reparsing. Fallback approval message boxes
     carry a unique caption each.
     On Linux the foreground app is identified by the basename of
@@ -187,9 +198,10 @@ is useful, but read it first and remove anything personal.
     process is unknown. That input check repeats right before input is sent,
     under a lock that keeps a new dialog from opening until the input
     finishes. Both input injection and `computer_run_command` re-read the live
-    `denied_apps` list after approval (outside `INPUT_LOCK` so no lock
-    inversion occurs), so a denylist edit made while the approval dialog was
-    open still blocks the action. `computer_screenshot` is refused, with an
+    `denied_apps` list and live `elevated_policy` after approval (outside
+    `INPUT_LOCK` so no lock inversion occurs), so a denylist edit or switch to
+    `AlwaysRefuse` made while the approval dialog was open still blocks the
+    action. `computer_screenshot` is refused, with an
     audit entry, while
     Rusty Options, the update popup, the reconnect popup, an approval dialog
     or the kill switch confirmation is open. The window count covers open
@@ -201,7 +213,11 @@ is useful, but read it first and remove anything personal.
   - **Approvals** left unanswered for 120 seconds close as Deny and are
     audited. Every approval records the kill switch epoch when it opens; an
     **Allow** given after the kill switch has run since then is refused and
-    audited, for computer use and for file writes.
+    audited, for computer use and for file writes. If the kill switch fires
+    while an elevated or normal command is still launching (for example during
+    a UAC or polkit prompt), Rusty Muse immediately attempts to stop the new
+    process, logs and audits the abort with any surviving elevated or stuck
+    PIDs, and shows a desktop notification if any process may still be running.
   - The kill switch asks for confirmation first from the tray menu, **Rusty
     Options**, or `Ctrl+Alt+Shift+K` (registered only while the MCP server is
     running). The confirmation lists the exact effects: it stops the MCP

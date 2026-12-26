@@ -3,6 +3,42 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.11] - 2026-12-26
+Beta update fixing every finding A10-01 to A10-08 from `AUDIT-beta10-carbon.md`.
+Stable Windows `1.1.6` and `latest.json` remain untouched.
+- A10-01: file bridge rejects symlink or reparse grant roots, re-runs
+  `is_denied_grant_path` at runtime and in `Config::sanitize` against Rusty
+  Muse's own app directories (with normalized Windows verbatim prefixes), and
+  re-verifies non-link grant roots in `verify_post_approval_write`.
+- A10-02: Windows command guards strip drive prefixes (`C:powershell.exe`,
+  `C:runas.exe`) in `basename_lower` and fail closed on Windows drive-relative
+  and rooted drive-relative targets (`C:whoami`, `\tool`) in
+  `elevated_batch_refusal_with_env`.
+- A10-03: `inject_guarded` re-checks live `elevated_policy == AlwaysRefuse`
+  against the re-queried foreground window under `INPUT_LOCK`, and
+  `fs_write_file` re-checks live `chunked_transfer`, `max_chunk_bytes`, and
+  `max_file_bytes` after approval closes.
+- A10-04: Linux X11 `char_to_x11_keysym` maps Latin-1 `U+00A0..=U+00FF`
+  directly and `€` to `0x20ac` (`XK_EuroSign`), reads the active XKB group via
+  `XkbGetState`, falls back from `ISO_Level3_Shift` to `Mode_switch`, and skips
+  chords whose required Shift/AltGr modifier keycode is missing.
+- A10-05: when the kill switch fires during an elevated Windows UAC, Linux
+  `pkexec`, or non-elevated command launch, `spawn_tracked_command` reports any
+  surviving elevated or stuck PIDs in the error, logs and writes a `denied`
+  audit entry, and notifies the user with a desktop toast.
+- A10-06: `tunnel::cleanup_stale` verifies executable path and process start
+  time before signalling (holding the process handle on Windows and re-checking
+  before Linux `SIGKILL`), and Rusty Options treats tunnel `"error"` state as
+  inactive so **Enable tunnel** retries directly in one click.
+- A10-07: `fs_write_file` under `ApprovalDefault::Ask` refuses to open a
+  second approval dialog while another approval or kill switch modal is open,
+  and the local MCP HTTP server bounds header and body reads with an overall
+  deadline and `stop_flag` polling so slow clients cannot pin slots or outlive
+  `mcp_server::stop()`.
+- A10-08: updated `README.md`, `SECURITY.md`, `TESTING.md`, `TESTING-LINUX.md`,
+  and `mcp_server.rs` comments to match `1.2.0-beta.11` and verified current
+  version alignment via unit tests.
+
 ## [1.2.0-beta.10] - 2026-12-25
 Beta update fixing every finding F-01 to F-13 from `AUDIT-beta9-carbon.md`.
 Stable Windows `1.1.6` and `latest.json` remain untouched.

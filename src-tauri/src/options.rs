@@ -1149,22 +1149,28 @@ mod tests {
 
     #[test]
     fn docs_and_comments_match_current_beta_version() {
+        let ver = env!("CARGO_PKG_VERSION");
         let readme = include_str!("../../README.md");
         let testing_linux = include_str!("../../TESTING-LINUX.md");
         let mcp_src = include_str!("mcp_server.rs");
 
+        let expected_beta = format!("The current beta version is `{ver}`");
+        let expected_deb = format!("Rusty-Muse-{ver}-Linux-x64.deb");
+        let expected_appimage = format!("Rusty-Muse-{ver}-Linux-x64.AppImage");
+        let expected_path = format!("Version path: `{ver}`");
         assert!(
-            !readme.contains("The current beta version is `1.2.0-beta.9`"),
-            "README must not list stale 1.2.0-beta.9 as current beta"
+            readme.contains(&expected_beta),
+            "README must list current version {ver}"
         );
         assert!(
-            !readme.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
-            "README Linux install commands must not point to 1.2.0-beta.9"
+            readme.contains(&expected_deb) && readme.contains(&expected_appimage),
+            "README Linux install commands must match {ver}"
         );
         assert!(
-            !readme.contains("Version path: `1.2.0-beta.9`"),
-            "README version path must not start at stale 1.2.0-beta.9"
+            readme.contains(&expected_path),
+            "README version path must start at {ver}"
         );
+
         let linux_install = testing_linux
             .split("### 13.")
             .next()
@@ -1174,16 +1180,20 @@ mod tests {
             .nth(1)
             .expect("TESTING-LINUX Wayland section");
         assert!(
-            !linux_install.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
-            "TESTING-LINUX install section must not point to 1.2.0-beta.9"
+            linux_install.contains(&expected_deb) && linux_install.contains(&expected_appimage),
+            "TESTING-LINUX install section must match {ver}"
         );
         assert!(
-            !linux_wayland.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
-            "TESTING-LINUX Wayland troubleshooting must not point to 1.2.0-beta.9"
+            linux_wayland.contains(&expected_appimage),
+            "TESTING-LINUX Wayland troubleshooting must match {ver}"
         );
         assert!(
             testing_linux.contains("beta.10 checks (section 18)"),
             "TESTING-LINUX Results table must include beta.10 checks (section 18)"
+        );
+        assert!(
+            testing_linux.contains("beta.11 checks (section 19)"),
+            "TESTING-LINUX Results table must include beta.11 checks (section 19)"
         );
         assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),

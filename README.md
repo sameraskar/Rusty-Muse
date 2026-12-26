@@ -113,11 +113,15 @@ arguments ask for `-Verb RunAs`, is treated as elevated whatever the
 refused. An elevated Windows command runs with the arguments you approved
 only for programs that split their command line with the Windows C runtime
 rules; on Windows, an elevated `.bat` or `.cmd` target is refused when an
-argument contains a cmd metacharacter (`& | < > ^ % ! " ( )`), and an
+argument contains a cmd metacharacter (`& | < > ^ % ! " ( )`), an
 extensionless target is resolved through `cwd`, `PATH` and `PATHEXT`
-(allowing only resolved `.exe`/`.com` binaries and failing closed otherwise).
+(allowing only resolved `.exe`/`.com` binaries and failing closed otherwise),
+and Windows drive-relative commands (`C:tool`, `\tool`) fail closed and
+never bypass `denied_apps` or `implies_elevation`.
 Non-Windows targets are not subject to `cmd.exe` reparsing. Each fallback
-approval message box has its own unique caption.
+approval message box has its own unique caption. Only one approval modal may
+open at a time (including `fs_write_file` under `Ask`), preventing stacked
+dialogs.
 
 **Rusty Muse's own windows.** Mouse, keyboard and typing actions are refused
 and audited at every level while any Rusty Muse window is in front, including
@@ -128,7 +132,8 @@ after approval), `elevated_policy`, Trusted chat expiry/cooldown and approval
 prompts. All of these actions are refused while an approval dialog or the kill
 switch confirmation is open. Mouse, keyboard and typing actions are also
 refused when the foreground window is unknown, and their check repeats right
-before input is sent, after any approval closes, re-reading the live denylist.
+before input is sent, after any approval closes, re-reading the live denylist
+and live `elevated_policy`.
 `computer_screenshot` is refused while Rusty Options,
 the update popup, the reconnect popup, an approval dialog or the kill switch
 confirmation is open. An open Rusty Options, update or reconnect window
@@ -197,7 +202,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.10`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.11`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -251,7 +256,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.10`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.11`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -259,10 +264,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.10-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.11-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.10-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.10-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.11-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc

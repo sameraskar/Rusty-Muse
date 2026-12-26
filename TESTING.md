@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.10` (`Rusty-Muse-1.2.0-beta.10-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.11` (`Rusty-Muse-1.2.0-beta.11-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.11
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.11-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.10, beta.9, beta.8, beta.7, beta.6, beta.5 and
+beta.4 rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.11-A (A10-01 grant-root symlink/junction swap & config denylist) | Grant a test folder, delete it, replace it with an NTFS junction (`mklink /J`) to `%USERPROFILE%\.ssh` or `%LOCALAPPDATA%\com.samer.musewrapper`, and call `fs_list_dir` / `fs_read_file`; also add `C:\Windows` directly into `config.json` `allowed_folders` and restart | Junction-replaced grant is refused at runtime even with `follow_symlinks: true`; `C:\Windows` is stripped at config load and refused at runtime | not run |
+| beta.11-B (A10-02 Windows drive-relative commands) | Add `powershell.exe` to `denied_apps` and try `C:powershell.exe`; try `C:runas.exe` with `elevated_policy: always_refuse`; try elevated `C:whoami` with `a&b` and `whoami.bat` in `cwd` | All three are refused and audited before launch | not run |
+| beta.11-C (A10-03 live elevated foreground & file-cap re-check) | Open an elevated Command Prompt, trigger a mouse click approval under `elevated_policy: ask`, switch **Elevated policy** to `Always refuse` in Rusty Options, then click Approve; repeat with a file write approval while lowering `max_file_mb` or disabling chunked transfer | Both abort after Approve with live-policy denial and are audited | not run |
+| beta.11-D (A10-05 kill switch during UAC prompt) | Request an elevated `computer_run_command` so Windows UAC opens; trigger and confirm Kill Switch while UAC is on screen, then click Yes on UAC | Post-kill abort runs `kill_ai_processes()`, writes a `denied` audit entry naming the surviving elevated PID, and raises a desktop toast warning | not run |
+| beta.11-E (A10-06 / A10-07 tunnel error retry & modal write serialization) | With tunnel **Ready**, end `cloudflared` in Task Manager and check **Rusty Options**; with `file_approval_default: ask`, open a write approval dialog and send a second `fs_write_file` | Tunnel shows **Error** with **Enable tunnel** button that restarts in one click; second `fs_write_file` is refused immediately while the first dialog is open | not run |
 
 ## Owner machine tests for 1.2.0-beta.10
 
@@ -261,7 +276,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.10-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.11-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
