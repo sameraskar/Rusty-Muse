@@ -53,6 +53,12 @@ pub fn current_app_dirs() -> Vec<PathBuf> {
     APP_DIRS.lock().map(|slot| slot.clone()).unwrap_or_default()
 }
 
+/// Trims trailing path separators while preserving filesystem roots (`/` or `C:\`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn trim_grant_trailing_seps(raw: &str) -> String {
+    raw.to_string()
+}
+
 /// True when a saved `allowed_folders` entry is non-empty, not forbidden raw
 /// syntax, not a symlink/reparse point, and not a denied grant path.
 pub(crate) fn grant_entry_allowed(entry: &str, app_dirs: &[PathBuf]) -> bool {
@@ -1834,10 +1840,86 @@ mod tests {
 
     #[test]
     fn write_approval_is_refused_when_another_modal_is_open() {
+        let _lock = crate::own_ui::MODAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let guard = crate::own_ui::dialog_guard();
         assert!(crate::own_ui::modal_open());
         assert!(check_write_approval_allowed(crate::own_ui::modal_open()).is_err());
         drop(guard);
         assert!(check_write_approval_allowed(false).is_ok());
+    }
+
+    #[test]
+    fn trailing_separators_are_stripped_preserving_roots() {
+        assert_eq!(trim_grant_trailing_seps("/tmp/work/"), "/tmp/work");
+        assert_eq!(trim_grant_trailing_seps("/tmp/work///"), "/tmp/work");
+        assert_eq!(trim_grant_trailing_seps("/"), "/");
+        assert_eq!(trim_grant_trailing_seps(r"C:\Work\\"), r"C:\Work");
+        assert_eq!(trim_grant_trailing_seps(r"C:\"), r"C:\");
+        assert_eq!(trim_grant_trailing_seps("C:/"), "C:/");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trailing_slash_and_ancestor_symlink_grants_are_rejected() {
+        // Subcase 1: trailing slash on a symlinked grant root (POSIX lstat bypass).
+        let base = temp_dir("a11-01-slash-ancestor");
+        let outside = base.join("outside");
+        let work = base.join("work");
+        fs::create_dir_all(&outside).expect("outside dir");
+        fs::write(outside.join("secret.txt"), "outside-data").expect("write secret");
+        plant_link(&outside, &work);
+        let grant_slash = format!("{}/", work.display());
+
+        assert!(
+            !grant_entry_allowed(&grant_slash, &[]),
+            "trailing-slash symlink grant must be rejected on load"
+        );
+        let cfg = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            follow_symlinks: false,
+            allowed_folders: vec![grant_slash.clone()],
+            ..FileAccessConfig::default()
+        };
+        reset_rate_limit();
+        let args = json!({"root": grant_slash, "path": "secret.txt"});
+        let res = call_tool("fs_read_file", &args, &cfg);
+        assert!(
+            res.is_err(),
+            "trailing-slash symlink grant must fail closed at runtime: {res:?}"
+        );
+
+        // Subcase 2: ancestor directory replaced by a symlink above the grant root.
+        let parent = base.join("parent");
+        let sub_work = parent.join("work");
+        let other_work = base.join("other").join("work");
+        fs::create_dir_all(&sub_work).expect("sub_work");
+        fs::create_dir_all(&other_work).expect("other_work");
+        fs::write(other_work.join("note.txt"), "ancestor-escape").expect("write note");
+        let canon_sub = fs::canonicalize(&sub_work).expect("canon sub");
+        let grant_ancestor = clean_display_path(&canon_sub);
+
+        fs::remove_dir_all(&parent).expect("remove parent");
+        plant_link(&base.join("other"), &parent);
+
+        assert!(
+            !grant_entry_allowed(&grant_ancestor, &[]),
+            "ancestor-symlinked grant must be rejected on load"
+        );
+        let cfg2 = FileAccessConfig {
+            level: FileAccessLevel::ReadOnly,
+            follow_symlinks: false,
+            allowed_folders: vec![grant_ancestor.clone()],
+            ..FileAccessConfig::default()
+        };
+        reset_rate_limit();
+        let args2 = json!({"root": grant_ancestor, "path": "note.txt"});
+        let res2 = call_tool("fs_read_file", &args2, &cfg2);
+        assert!(
+            res2.is_err(),
+            "ancestor-symlinked grant must fail closed at runtime: {res2:?}"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

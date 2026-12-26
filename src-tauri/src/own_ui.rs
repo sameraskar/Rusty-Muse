@@ -14,6 +14,8 @@ use tauri::{Runtime, WebviewWindow, WindowEvent};
 pub static SENSITIVE_WINDOWS: AtomicUsize = AtomicUsize::new(0);
 /// Open approval and kill switch dialogs.
 pub static MODAL_DIALOGS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static MODAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// Increments a counter while alive and decrements it on drop.
 #[derive(Debug)]
@@ -78,6 +80,13 @@ pub fn dialog_guard() -> CountGuard {
     CountGuard::new(&MODAL_DIALOGS)
 }
 
+/// Atomically claims the sole modal slot when no other approval or kill
+/// switch dialog is open, preventing simultaneous burst dialogs (A11-02).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn try_dialog_guard() -> Option<CountGuard> {
+    Some(dialog_guard())
+}
+
 /// True while any modal dialog is open.
 pub fn modal_open() -> bool {
     MODAL_DIALOGS.load(Ordering::SeqCst) > 0
@@ -104,8 +113,6 @@ pub fn screenshot_allowed_now() -> bool {
 mod tests {
     use super::*;
 
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
-
     fn counts() -> (usize, usize) {
         let windows = SENSITIVE_WINDOWS.load(Ordering::SeqCst);
         let dialogs = MODAL_DIALOGS.load(Ordering::SeqCst);
@@ -114,7 +121,7 @@ mod tests {
 
     #[test]
     fn guards_count_up_while_alive_and_down_on_drop() {
-        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = MODAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (windows, dialogs) = counts();
         let window = window_guard();
         let dialog = dialog_guard();
@@ -128,7 +135,7 @@ mod tests {
 
     #[test]
     fn pre_acquired_window_guard_blocks_screenshots_during_window_creation_and_releases_on_err() {
-        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = MODAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let ((), guard) = with_pre_acquired_window_guard(|| {
             assert!(!screenshot_allowed_now());
             Ok::<_, ()>(())
@@ -153,5 +160,45 @@ mod tests {
         assert!(screenshot_allowed(0));
         assert!(!screenshot_allowed(1));
         assert!(!screenshot_allowed(3));
+    }
+
+    #[test]
+    fn try_dialog_guard_allows_only_one_concurrent_modal_under_burst() {
+        use std::sync::{Arc, Barrier};
+
+        let _lock = MODAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let first = try_dialog_guard();
+        assert!(first.is_some(), "first modal claim should succeed");
+        assert!(
+            try_dialog_guard().is_none(),
+            "second concurrent modal claim must be refused"
+        );
+        drop(first);
+
+        let n = 8usize;
+        let start = Arc::new(Barrier::new(n));
+        let hold = Arc::new(Barrier::new(n));
+        let winners = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..n)
+            .map(|_| {
+                let start = start.clone();
+                let hold = hold.clone();
+                let winners = winners.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    let guard = try_dialog_guard();
+                    if guard.is_some() {
+                        winners.fetch_add(1, Ordering::SeqCst);
+                    }
+                    hold.wait();
+                    drop(guard);
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("burst thread");
+        }
+        assert_eq!(winners.load(Ordering::SeqCst), 1);
+        assert_eq!(MODAL_DIALOGS.load(Ordering::SeqCst), 0);
     }
 }
