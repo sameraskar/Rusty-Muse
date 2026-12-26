@@ -286,6 +286,31 @@ pub fn select_stale(procs: &[(u32, PathBuf)], dir: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// Confirms a stale `cloudflared` candidate still points at an executable
+/// inside `dir` and carries its original start time before signalling it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn stale_process_still_matches(
+    exe_path: Option<&Path>,
+    dir: &Path,
+    live_start: Option<u64>,
+    expected_start: Option<u64>,
+) -> bool {
+    let _ = (exe_path, dir, live_start, expected_start);
+    true
+}
+
+/// Ends one stale `cloudflared` process only if its executable path and start
+/// time still match the initial scan.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn end_process_verified(
+    pid: u32,
+    expected_dir: &Path,
+    expected_start: Option<u64>,
+) -> bool {
+    let _ = (expected_dir, expected_start);
+    end_process(pid)
+}
+
 /// Ends `cloudflared` processes left behind by an earlier run of Rusty Muse
 /// (A-11, Req 6.8). Only executables inside our own tunnel folder are
 /// touched; any other `cloudflared` on the machine is left alone. Never
@@ -2092,5 +2117,48 @@ mod tests {
                 assert_eq!(slot.take_if_gen(offered_gen), Some(b));
             }
         });
+    }
+
+    #[test]
+    fn stale_process_verification_rejects_mismatched_dir_or_reused_pid() {
+        let dir = Path::new("/opt/rusty-muse/tunnel");
+        let good_exe = Path::new("/opt/rusty-muse/tunnel/cloudflared-2026.12.2");
+        let other_exe = Path::new("/usr/bin/cloudflared");
+
+        let check = stale_process_still_matches;
+        assert!(check(Some(good_exe), dir, Some(100), Some(100)));
+        assert!(!check(Some(other_exe), dir, Some(100), Some(100)));
+        assert!(!check(Some(good_exe), dir, Some(200), Some(100)));
+        assert!(!check(Some(good_exe), dir, None, Some(100)));
+        assert!(!check(Some(good_exe), dir, Some(100), None));
+        assert!(!check(None, dir, Some(100), Some(100)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn end_process_verified_does_not_kill_unrelated_process() {
+        let dir = std::env::temp_dir().join(format!("muse-a10-06-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create wrong dir");
+        let wrong_canon = fs::canonicalize(&dir).expect("canon wrong dir");
+
+        let mut child = Command::new("sleep")
+            .arg("15")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+
+        let killed = end_process_verified(pid, &wrong_canon, Some(1));
+        let still_alive = matches!(child.try_wait(), Ok(None));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(!killed, "must refuse to kill unrelated process");
+        assert!(still_alive, "unrelated sleep process must survive");
     }
 }

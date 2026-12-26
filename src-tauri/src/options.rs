@@ -1137,4 +1137,45 @@ mod tests {
             "dialogs.rs doc comment must reflect Linux updater wiring"
         );
     }
+
+    #[test]
+    fn tunnel_error_state_offers_direct_retry_in_options_ui() {
+        let options_js = include_str!("../../ui/options.js");
+        assert!(
+            options_js.contains(r#"tunnel.state !== "error""#),
+            "renderTunnel must treat error state as inactive so Enable tunnel retries directly"
+        );
+    }
+
+    #[test]
+    fn docs_and_comments_match_current_beta_version() {
+        let readme = include_str!("../../README.md");
+        let testing_linux = include_str!("../../TESTING-LINUX.md");
+        let mcp_src = include_str!("mcp_server.rs");
+
+        assert!(
+            !readme.contains("The current beta version is `1.2.0-beta.9`"),
+            "README must not list stale 1.2.0-beta.9 as current beta"
+        );
+        assert!(
+            !readme.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
+            "README Linux install commands must not point to 1.2.0-beta.9"
+        );
+        assert!(
+            !readme.contains("Version path: `1.2.0-beta.9`"),
+            "README version path must not start at stale 1.2.0-beta.9"
+        );
+        assert!(
+            !testing_linux.contains("Rusty-Muse-1.2.0-beta.9-Linux-x64"),
+            "TESTING-LINUX install/troubleshooting commands must not point to 1.2.0-beta.9"
+        );
+        assert!(
+            testing_linux.contains("beta.10 checks (section 18)"),
+            "TESTING-LINUX Results table must include beta.10 checks (section 18)"
+        );
+        assert!(
+            !mcp_src.contains("The token still authorizes the file tools at any level"),
+            "mcp_server.rs must not keep stale side-chat token comment"
+        );
+    }
 }

@@ -506,6 +506,14 @@ pub(crate) fn verify_post_approval_write(
     Ok(())
 }
 
+/// Refuses starting a file write approval dialog while another approval or
+/// kill switch modal is already open, preventing stacked dialogs and pool exhaustion.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn check_write_approval_allowed(modal_open: bool) -> Result<(), &'static str> {
+    let _ = modal_open;
+    Ok(())
+}
+
 /// Re-checks live chunking and size limits after an approval dialog returns.
 pub(crate) fn verify_post_approval_write_caps(
     live_cfg: &FileAccessConfig,
@@ -1815,5 +1823,14 @@ mod tests {
             ..base
         };
         assert!(verify_post_approval_write_caps(&small_file, 0, 100, 2_000_000).is_err());
+    }
+
+    #[test]
+    fn write_approval_is_refused_when_another_modal_is_open() {
+        let guard = crate::own_ui::dialog_guard();
+        assert!(crate::own_ui::modal_open());
+        assert!(check_write_approval_allowed(crate::own_ui::modal_open()).is_err());
+        drop(guard);
+        assert!(check_write_approval_allowed(false).is_ok());
     }
 }

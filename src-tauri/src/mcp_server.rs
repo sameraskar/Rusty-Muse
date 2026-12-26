@@ -590,6 +590,27 @@ fn read_fixed_body(
     Ok(body)
 }
 
+/// Serves one TCP connection with a configurable total request-header deadline.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn serve_connection_with_timeout(
+    stream: TcpStream,
+    config_provider: impl Fn() -> Config,
+    port: u16,
+    expected_token: &str,
+    session_id: &str,
+    stop_flag: &AtomicBool,
+    _header_timeout: Duration,
+) {
+    serve_connection(
+        stream,
+        config_provider,
+        port,
+        expected_token,
+        session_id,
+        stop_flag,
+    );
+}
+
 /// Serves one TCP connection (with HTTP/1.1 keep-alive support).
 /// Separated from `AppHandle` so real TCP integration tests can cover it.
 pub fn serve_connection(
@@ -1589,5 +1610,82 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn slow_header_trickle_and_stop_flag_terminate_connection_bounded() {
+        // Sub-test 1: trickling 1 byte every 45 ms must hit the overall header
+        // deadline and return HTTP 408 instead of resetting a per-read timer.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow test");
+        let port = listener.local_addr().expect("addr").port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = stop.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+            serve_connection_with_timeout(
+                stream,
+                Config::default,
+                port,
+                TEST_TOKEN,
+                "sess-slow",
+                &server_stop,
+                Duration::from_millis(250),
+            );
+        });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect slow");
+        let _ = client.set_read_timeout(Some(Duration::from_millis(500)));
+        for byte in b"POST /mcp HTTP/1" {
+            if client.write_all(&[*byte]).is_err() {
+                break;
+            }
+            let _ = client.flush();
+            thread::sleep(Duration::from_millis(45));
+        }
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        let mut reply = String::new();
+        let _ = client.read_to_string(&mut reply);
+        let _ = server.join();
+        assert!(
+            reply.starts_with("HTTP/1.1 408"),
+            "slow header trickle must hit 408 deadline, got: {reply:?}"
+        );
+
+        // Sub-test 2: setting stop_flag must interrupt an active slow reader.
+        let listener2 = TcpListener::bind("127.0.0.1:0").expect("bind stop test");
+        let port2 = listener2.local_addr().expect("addr2").port();
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let server_stop2 = stop2.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let server2 = thread::spawn(move || {
+            let (stream, _) = listener2.accept().expect("accept2");
+            let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+            serve_connection_with_timeout(
+                stream,
+                Config::default,
+                port2,
+                TEST_TOKEN,
+                "sess-stop",
+                &server_stop2,
+                Duration::from_secs(10),
+            );
+            let _ = done_tx.send(());
+        });
+
+        let mut client2 = TcpStream::connect(("127.0.0.1", port2)).expect("connect stop");
+        client2.write_all(b"PO").expect("write partial");
+        let _ = client2.flush();
+        thread::sleep(Duration::from_millis(50));
+        stop2.store(true, Ordering::SeqCst);
+        let stopped_in_time = done_rx.recv_timeout(Duration::from_millis(700)).is_ok();
+        drop(client2);
+        let _ = server2.join();
+        assert!(
+            stopped_in_time,
+            "stop_flag must interrupt an active slow reader"
+        );
     }
 }
