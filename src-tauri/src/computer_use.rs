@@ -3886,7 +3886,6 @@ mod tests {
         let elevated_fg = ForegroundApp {
             pid: Some(1234),
             process_name: "cmd.exe".to_string(),
-            title: "Administrator: Command Prompt".to_string(),
             elevated: true,
         };
         let normal_fg = ForegroundApp {
@@ -3903,7 +3902,7 @@ mod tests {
     #[test]
     fn post_kill_launch_abort_names_surviving_elevated_and_stuck_pids() {
         let elev = KillReport {
-            stopped: 0,
+            killed: 0,
             elevated_survivors: 1,
             stuck: 0,
             elevated_pids: vec![4242],
@@ -3915,7 +3914,7 @@ mod tests {
         assert!(elev_msg.contains("elevated"), "{elev_msg}");
 
         let stuck = KillReport {
-            stopped: 0,
+            killed: 0,
             elevated_survivors: 0,
             stuck: 1,
             elevated_pids: Vec::new(),
@@ -3926,7 +3925,7 @@ mod tests {
         assert!(stuck_msg.contains("stuck"), "{stuck_msg}");
 
         let clean = KillReport {
-            stopped: 1,
+            killed: 1,
             ..KillReport::default()
         };
         let clean_msg = format_post_kill_launch_abort(&clean);
