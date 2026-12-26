@@ -1268,8 +1268,16 @@ mod tests {
         let mut ico_sizes = Vec::with_capacity(count);
         for i in 0..count {
             let entry = &ico[6 + i * 16..6 + (i + 1) * 16];
-            let w = if entry[0] == 0 { 256u32 } else { u32::from(entry[0]) };
-            let h = if entry[1] == 0 { 256u32 } else { u32::from(entry[1]) };
+            let w = if entry[0] == 0 {
+                256u32
+            } else {
+                u32::from(entry[0])
+            };
+            let h = if entry[1] == 0 {
+                256u32
+            } else {
+                u32::from(entry[1])
+            };
             assert_eq!(w, h, "ICO entry {i} must be square");
             ico_sizes.push(w);
         }
