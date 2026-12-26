@@ -256,7 +256,9 @@ jobs:
           test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
           file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
           find "$tmpdir/squashfs-root/usr/share/applications" -name '*.desktop' | grep -q .
-          find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | grep -q .
+          find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | sort
+          test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/16x16/apps/muse-wrapper.png"
+          test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/32x32/apps/muse-wrapper.png"
           echo "glibc floor check (objdump max GLIBC symbol):"
           objdump -T "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
           echo "bundled GStreamer / WebKit libraries:"
@@ -276,7 +278,7 @@ jobs:
           grep -qx 'Categories=Utility;' "$desktop"
           grep -qx 'Icon=muse-wrapper' "$desktop"
           dpkg-deb -f "$deb" Depends | tr ',' '\n' | sed 's/^ *//' | grep -qx 'libayatana-appindicator3-1'
-          for icon in 32x32 128x128 256x256@2 512x512; do
+          for icon in 16x16 32x32 64x64 128x128 256x256@2 512x512; do
             dpkg -L "$pkg" | grep -qxF "/usr/share/icons/hicolor/$icon/apps/muse-wrapper.png"
           done
           missing=0
