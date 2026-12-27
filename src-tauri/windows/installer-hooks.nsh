@@ -70,6 +70,7 @@
     ${Else}
       ReadRegStr $R8 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Muse" "DisplayIcon"
       ${If} $R8 == "$\"$LOCALAPPDATA\Muse\${MAINBINARYNAME}.exe$\""
+      ${OrIf} $R8 == "$LOCALAPPDATA\Muse\${MAINBINARYNAME}.exe"
         DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Muse"
         DeleteRegKey HKCU "${MANUKEY}\Muse"
       ${EndIf}

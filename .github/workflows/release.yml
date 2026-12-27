@@ -159,6 +159,51 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build -- --locked
 
+      - name: Verify Windows exe ProductName and Design 2 icon resource
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          function Diff-Bitmaps($b1, $b2) {
+            $sum = 0.0; $n = $b1.Width * $b1.Height
+            for ($y = 0; $y -lt $b1.Height; $y++) {
+              for ($x = 0; $x -lt $b1.Width; $x++) {
+                $c1 = $b1.GetPixel($x, $y); $c2 = $b2.GetPixel($x, $y)
+                $sum += [Math]::Abs($c1.R - $c2.R) + [Math]::Abs($c1.G - $c2.G) + [Math]::Abs($c1.B - $c2.B) + [Math]::Abs($c1.A - $c2.A)
+              }
+            }
+            return $sum / ($n * 4.0)
+          }
+          $d1 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-00.png").Path)
+          $d2 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-40.png").Path)
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS installer not found" }
+          foreach ($path in @((Resolve-Path "src-tauri/target/release/muse-wrapper.exe").Path, $nsis.FullName)) {
+            $vi = (Get-Item $path).VersionInfo
+            Write-Output "Checking $path ProductName='$($vi.ProductName)' FileDescription='$($vi.FileDescription)'"
+            if ($vi.ProductName -ne 'Rusty Muse') { throw "Unexpected ProductName '$($vi.ProductName)' in $path" }
+            if ($vi.FileDescription -ne 'Rusty Muse') { throw "Unexpected FileDescription '$($vi.FileDescription)' in $path" }
+            $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
+            $bmp = $ico.ToBitmap()
+            $dist1 = [Math]::Round((Diff-Bitmaps $bmp $d1), 2)
+            $dist2 = [Math]::Round((Diff-Bitmaps $bmp $d2), 2)
+            $corners = @($bmp.GetPixel(0, 0).A, $bmp.GetPixel($bmp.Width - 1, 0).A, $bmp.GetPixel(0, $bmp.Height - 1).A, $bmp.GetPixel($bmp.Width - 1, $bmp.Height - 1).A)
+            $trans = 0
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) {
+                if ($bmp.GetPixel($x, $y).A -lt 16) { $trans++ }
+              }
+            }
+            $transPct = [Math]::Round(100.0 * $trans / ($bmp.Width * $bmp.Height), 1)
+            Write-Output "  icon=$($bmp.Width)x$($bmp.Height) corners=$($corners -join ',') trans=$transPct% dist_d1=$dist1 dist_d2=$dist2"
+            $bmp.Dispose(); $ico.Dispose()
+            if (($corners | Where-Object { $_ -ne 0 }).Count -gt 0) { throw "Expected all 4 corners transparent in $path icon, got $($corners -join ',')" }
+            if ($transPct -lt 55.0) { throw "Expected transparent background (>=55%) in $path icon, got $transPct%" }
+            if ($dist2 -ge $dist1 -or $dist2 -gt 24.0) { throw "Embedded icon in $path does not match transparent Design 2 (dist_d1=$dist1 dist_d2=$dist2)" }
+          }
+          $d1.Dispose(); $d2.Dispose()
+
       - name: Build the Linux deb and signed AppImage packages
         if: matrix.os == 'ubuntu-22.04'
         env:

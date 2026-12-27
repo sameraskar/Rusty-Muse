@@ -839,9 +839,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 hide_to_tray(app);
             } else {
                 log::info!("no tray icon, closing quits Rusty Muse");
-                save_window_state(app);
-                crate::icon_anim::stop();
-                app.exit(0);
+                quit(app);
             }
         }
         WindowEvent::Destroyed => {
@@ -935,11 +933,13 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             } else {
                 crate::icon_anim::stop();
                 crate::tunnel::stop();
+                crate::mcp_server::stop();
             }
         }
         RunEvent::Exit => {
             crate::icon_anim::stop();
             crate::tunnel::stop();
+            crate::mcp_server::stop();
         }
         _ => {}
     }

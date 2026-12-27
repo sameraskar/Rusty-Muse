@@ -947,6 +947,17 @@ pub(crate) fn serve_connection_with_timeout(
             );
             return;
         }
+        if meta.content_length.is_some_and(|len| len > MAX_HTTP_BYTES) {
+            write_rejection(
+                &mut stream,
+                &meta,
+                "413 Payload Too Large",
+                "payload_too_large",
+                r#"{"error":"too_large"}"#,
+                &[],
+            );
+            return;
+        }
         if meta.expect_continue
             && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
                 || stream.flush().is_err())
