@@ -147,7 +147,9 @@ fn decode_rgba_rle(payload: &[u8], expected_bytes: usize) -> Result<Vec<u8>, Str
     }
     if out.len() != expected_bytes {
         let got = out.len();
-        return Err(format!("frames.bin decoded {got}, expected {expected_bytes}"));
+        return Err(format!(
+            "frames.bin decoded {got}, expected {expected_bytes}"
+        ));
     }
     Ok(out)
 }
@@ -597,7 +599,10 @@ fn apply_swap(app: &AppHandle, swap: FrameSwap) {
     let bank = frame_bank();
     let (tray_size, window_size) = crate::platform::preferred_icon_sizes();
     let tray_img = swap.targets.tray.then(|| bank.image(tray_size, swap.frame));
-    let win_img = swap.targets.window.then(|| bank.image(window_size, swap.frame));
+    let win_img = swap
+        .targets
+        .window
+        .then(|| bank.image(window_size, swap.frame));
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if is_stopped() {
@@ -819,7 +824,9 @@ mod tests {
         assert!(state.on_hover(t60, false));
         let (hover_swaps, _) = drain_morph(&mut state, t60, false);
         assert_eq!(hover_swaps.len(), FRAME_COUNT);
-        assert!(hover_swaps.iter().all(|s| s.targets.tray && !s.targets.window));
+        assert!(hover_swaps
+            .iter()
+            .all(|s| s.targets.tray && !s.targets.window));
 
         // Hourly also animates tray only.
         let t_hour = t0 + HOURLY_INTERVAL;

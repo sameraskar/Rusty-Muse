@@ -174,7 +174,12 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let window_alive = app.get_webview_window(WINDOW_LABEL).is_some();
-    crate::icon_anim::start(app.clone(), true, window_alive, crate::platform::tray_available());
+    crate::icon_anim::start(
+        app.clone(),
+        true,
+        window_alive,
+        crate::platform::tray_available(),
+    );
 
     start_threshold_watch(app.clone());
     // A crash or an installer can leave our cloudflared running; end it before
