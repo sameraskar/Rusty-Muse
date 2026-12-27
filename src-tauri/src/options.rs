@@ -1281,6 +1281,11 @@ mod tests {
             16_295,
             "icon-source.png must be updated from the old white-M placeholder"
         );
+        assert_ne!(
+            source_bytes.len(),
+            369_487,
+            "icon-source.png must be updated from Concept C to Design 2"
+        );
         assert!(
             !root.join("icon-source.svg").exists(),
             "obsolete white-M icon-source.svg must be removed"
@@ -1301,6 +1306,29 @@ mod tests {
                 "unexpected dimensions or color type for icons/{file}"
             );
         }
+        for svg_name in ["rm-design1.svg", "rm-design2.svg"] {
+            let svg = std::fs::read_to_string(icons_dir.join(svg_name))
+                .unwrap_or_else(|e| panic!("missing vector {svg_name}: {e}"));
+            assert!(
+                svg.contains("<svg") && svg.contains("<circle") && svg.contains("<path"),
+                "vector {svg_name} must contain clean SVG paths"
+            );
+        }
+        let anim_dir = icons_dir.join("anim");
+        for size in [16u32, 32, 48] {
+            for frame in 0u8..=16 {
+                let path = anim_dir.join(format!("{size}/frame-{frame:02}.png"));
+                assert_eq!(
+                    read_png_ihdr(&path),
+                    (size, size, 6),
+                    "unexpected dimensions for {}",
+                    path.display()
+                );
+            }
+        }
+        let pack = std::fs::read(anim_dir.join("frames.bin")).expect("read anim/frames.bin");
+        assert_eq!(&pack[..4], b"RMIA", "invalid anim/frames.bin magic");
+        assert_eq!((pack[4], pack[5], pack[6]), (1, 17, 3));
 
         let ico = std::fs::read(icons_dir.join("icon.ico")).expect("read icons/icon.ico");
         assert!(
