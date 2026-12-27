@@ -1249,6 +1249,10 @@ mod tests {
             "TESTING-LINUX Results table must include beta.15 checks (section 23)"
         );
         assert!(
+            testing_linux.contains("beta.16 checks (section 24)"),
+            "TESTING-LINUX Results table must include beta.16 checks (section 24)"
+        );
+        assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),
             "mcp_server.rs must not keep stale side-chat token comment"
         );

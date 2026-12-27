@@ -3,6 +3,29 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.16] - 2026-12-27
+Final pre-merge polish prerelease on `beta`: transparent Bauhaus RM icon
+everywhere and slower `2200 ms` morph animation. Stable Windows `1.1.6` and
+`latest.json` remain untouched.
+- Transparent Bauhaus RM icon everywhere: removed the black background box from
+  `rm-design1.svg`, `rm-design2.svg`, `src-tauri/icon-source.png`,
+  `src-tauri/icons/16x16.png`, all 41 morph frames (`16px`, `32px`, `48px`),
+  Windows installer/uninstaller `.ico`, Start Menu and Desktop shortcuts,
+  taskbar and tray icons, Linux `.desktop`, `.deb` hicolor icons and AppImage.
+  Darkened the copper gradient end (`#c24214` -> `#d85a1c` -> `#d46c26` ->
+  `#be5a1c`) for crisp legibility on both dark (`#1C1C1C`) and light
+  (`#F3F3F3`) taskbars, verified by unit tests checking transparent corners,
+  alpha ratio and `>= 3.0:1` WCAG contrast at `16px` and `32px`, plus Windows
+  CI PE verification of the embedded transparent Design 2 icon and
+  `ProductName == "Rusty Muse"`.
+- Slower `2200 ms` ease-in-out morph (`src-tauri/src/icon_anim.rs`): expanded
+  the embedded morph bank from 17 frames (`992 ms`) to 41 frames (`0..=40`,
+  `55 ms` per step = `2200 ms` total) with cubic ease-in-out timing. Keeps
+  startup-once, tray-hover with 60-second rest, hourly replay resetting hover
+  rest, **Rusty Options** toggle, OS reduced-motion suppression, synchronized
+  tray + taskbar updates, `Rusty Muse` display name and `com.samer.musewrapper`
+  continuity unchanged.
+
 ## [1.2.0-beta.15] - 2026-12-27
 Fixes both owner-found defects from `1.2.0-beta.14` (app display name and
 Windows taskbar icon). Stable Windows `1.1.6` and `latest.json` remain

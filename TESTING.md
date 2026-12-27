@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.15` (`Rusty-Muse-1.2.0-beta.15-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.16` (`Rusty-Muse-1.2.0-beta.16-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,20 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.16
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.16-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.15`) and record pass or fail only after running them. Open
+beta.15, beta.14, beta.13, beta.12, beta.11, beta.10, beta.9, beta.8, beta.7,
+beta.6, beta.5 and beta.4 rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.16-A (Transparent RM icon on dark and light taskbars) | Upgrade over `1.2.0-beta.15`; inspect installer `.exe`, uninstaller, Start Menu, Desktop shortcut, taskbar button, system tray icon and **Rusty Options** window on both Windows Dark mode (`#1C1C1C` taskbar) and Light mode (`#F3F3F3` taskbar) | Zero black background box anywhere; only the RM line work and two dot eyes show on transparent alpha; copper gradient reads crisply at both 16px and 32px on both dark and light taskbars | not run |
+| beta.16-B (2200 ms morph smoothness and hover rest) | Launch Rusty Muse unpinned, time the startup Design 1 to Design 2 morph on taskbar and tray together, hover tray at ~15 seconds (rest), then wait past 60 seconds and hover tray again | Morph runs smoothly over ~2.2 seconds (`2200 ms`, ease in-out) on both tray and taskbar together with anchored eyes; hover inside 60s rest does nothing; hover after 60s replays smoothly | not run |
+| beta.16-C (Hourly morph, Options toggle, reduced motion and identity) | Toggle **Animate tray and taskbar icon** off and back on in **Rusty Options**, test Windows **Animation effects** off, leave running 1 hour for hourly morph (checking 60s rest reset), and confirm **Rusty Muse** display name and `com.samer.musewrapper` profile continuity | Toggle off and OS reduced motion hold static transparent Design 2 immediately; hourly replay triggers once per hour and resets hover rest; all user-visible labels remain **Rusty Muse** and sign-in/config survive intact | not run |
 
 ## Owner machine tests for 1.2.0-beta.15
 
@@ -329,7 +343,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.15-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.16-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
