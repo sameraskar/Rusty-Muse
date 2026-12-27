@@ -116,13 +116,38 @@ static CANCEL_FLAG: AtomicBool = AtomicBool::new(false);
 static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 static DL_BYTES: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// Set while the reconnect popup waits for the user after an update, so the
-/// bridge start does not bring the tunnel back silently (A-11, Req 6.3).
-static RECONNECT_HOLD: AtomicBool = AtomicBool::new(false);
 
-/// Holds or releases the automatic tunnel start for the reconnect popup.
-pub fn set_reconnect_hold(hold: bool) {
-    RECONNECT_HOLD.store(hold, Ordering::SeqCst);
+/// What `start_if_ready` should do when the MCP bridge reconciles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoStartAction {
+    /// Tunnel is disabled, already running, or sitting in an explicit error
+    /// state waiting for the user to retry.
+    Skip,
+    /// Tunnel is enabled and the pinned binary is on disk; launch the
+    /// background worker (which verifies FIPS 180-4 SHA-256 off the UI thread
+    /// without silently downloading).
+    StartVerifiedOnWorker,
+    /// Tunnel is enabled but the pinned binary is missing or wrong size; show
+    /// an explicit status detail instead of showing Disabled or silently
+    /// downloading on startup.
+    ReportMissingBinary,
+}
+
+/// Pure decision for automatic tunnel startup on launch or bridge reconcile.
+pub fn auto_start_action(
+    tunnel_enabled: bool,
+    worker_active: bool,
+    phase: &str,
+    binary_present: bool,
+) -> AutoStartAction {
+    if !tunnel_enabled || worker_active || phase != "disabled" {
+        return AutoStartAction::Skip;
+    }
+    if binary_present {
+        AutoStartAction::StartVerifiedOnWorker
+    } else {
+        AutoStartAction::ReportMissingBinary
+    }
 }
 
 /// Child slot tagged with the worker generation that filled it (A-07), so a
@@ -743,24 +768,46 @@ pub fn remove_binary(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the tunnel automatically on bridge start ONLY if the user previously
-/// enabled it and the verified binary is already installed. Does nothing while
-/// the reconnect popup holds the tunnel after an update.
+/// Starts the tunnel automatically on launch or bridge reconcile ONLY when
+/// `tunnel_enabled` is true and the pinned binary is already installed. Runs
+/// FIPS 180-4 SHA-256 verification on the background worker thread so startup
+/// and Options edits never block on hashing ~56 MB synchronously (A16-01/02).
 pub fn start_if_ready(app: &AppHandle) {
-    if RECONNECT_HOLD.load(Ordering::SeqCst) || current_worker_active() {
-        return;
-    }
     let config = app.state::<AppCore>().config_snapshot();
-    if !config.tunnel_enabled || !binary_is_installed_verified(&binary_path(app)) {
-        return;
+    let phase = read_state().phase;
+    match auto_start_action(
+        config.tunnel_enabled,
+        current_worker_active(),
+        &phase,
+        binary_is_installed(app),
+    ) {
+        AutoStartAction::Skip => {}
+        AutoStartAction::ReportMissingBinary => {
+            set_state(
+                "error",
+                &format!(
+                    "Tunnel is enabled, but pinned cloudflared {} is missing or changed. Click Enable tunnel to download and verify it.",
+                    PINNED_VERSION
+                ),
+                None,
+                false,
+            );
+            options::notify_changed(app);
+        }
+        AutoStartAction::StartVerifiedOnWorker => {
+            let _ = start_worker(app, false);
+        }
     }
-    let _ = enable(app);
 }
 
 /// Enables the built-in Cloudflare quick tunnel (downloading `cloudflared` on
 /// first enable with pinned SHA-256 verification), starts it with the loopback
 /// Host header flag, and verifies MCP `initialize` through the public URL.
 pub fn enable(app: &AppHandle) -> Result<(), String> {
+    start_worker(app, true)
+}
+
+fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
     let (mcp_running, Some(token)) = mcp_server::status() else {
         return Err(
             "Enable File access (with at least one folder) or Computer use first.".to_string(),
@@ -799,7 +846,7 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
         .name("muse-tunnel".to_string())
         .spawn(move || {
             let guard = WorkerGuard::new(gen);
-            let outcome = run_worker(&app_clone, gen, &dir, &bin, port, &token);
+            let outcome = run_worker(&app_clone, gen, &dir, &bin, port, &token, allow_download);
             // Clear the flag before notifying, so Options sees the final
             // state. The guard only matters when `run_worker` panics.
             drop(guard);
@@ -866,8 +913,15 @@ fn run_worker(
     bin: &Path,
     port: u16,
     token: &str,
+    allow_download: bool,
 ) -> Result<(), String> {
     if !binary_is_installed_verified(bin) {
+        if !allow_download {
+            return Err(format!(
+                "pinned cloudflared {} failed SHA-256 verification on startup; click Enable tunnel to re-download and verify it",
+                PINNED_VERSION
+            ));
+        }
         download_and_verify(app, gen, dir, bin)?;
         if is_stale(gen) {
             return Ok(());
@@ -2228,6 +2282,34 @@ mod tests {
         assert!(
             !fn_body.contains("binary_is_installed_verified"),
             "start_if_ready must verify SHA-256 on the worker thread, not synchronously on UI startup"
+        );
+    }
+
+    #[test]
+    fn auto_start_action_handles_enabled_disabled_error_and_missing_binary() {
+        assert_eq!(
+            auto_start_action(true, false, "disabled", true),
+            AutoStartAction::StartVerifiedOnWorker
+        );
+        assert_eq!(
+            auto_start_action(false, false, "disabled", true),
+            AutoStartAction::Skip
+        );
+        assert_eq!(
+            auto_start_action(true, true, "disabled", true),
+            AutoStartAction::Skip
+        );
+        assert_eq!(
+            auto_start_action(true, false, "error", true),
+            AutoStartAction::Skip
+        );
+        assert_eq!(
+            auto_start_action(true, false, "ready", true),
+            AutoStartAction::Skip
+        );
+        assert_eq!(
+            auto_start_action(true, false, "disabled", false),
+            AutoStartAction::ReportMissingBinary
         );
     }
 }

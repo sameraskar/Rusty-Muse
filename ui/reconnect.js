@@ -105,6 +105,10 @@
         return "Verifying the tunnel tool" + detail;
       case "starting":
         return "Starting the tunnel" + detail;
+      case "waiting_dns":
+        return "Waiting for DNS propagation" + detail;
+      case "health_checking":
+        return "Checking the new tunnel" + detail;
       case "ready":
         return "Tunnel ready. Paste the new values into muse.ai.";
       case "ready_dns_warning":
@@ -126,22 +130,33 @@
   function poll() {
     invoke("reconnect_get_state")
       .then(function (state) {
+        if (state.version) {
+          messageEl.textContent =
+            "Rusty Muse installed version " +
+            state.version +
+            " and restarted the built-in tunnel automatically. The Connector URL and the bearer token have changed, so muse.ai needs the new values.";
+        }
         const ready = READY_PHASES.indexOf(state.phase) !== -1;
         setStatus(phaseText(state), state.phase === "error");
         if (ready && state.connector_url && state.token) {
           stopPolling();
+          startBtn.hidden = true;
           showResult(state);
           laterBtn.textContent = "Close";
           urlField.focus();
         } else if (state.phase === "error" || state.phase === "disabled") {
           stopPolling();
+          startBtn.hidden = false;
           startBtn.disabled = false;
-          startBtn.textContent = "Try again";
+          startBtn.textContent = "Retry tunnel";
+        } else {
+          startBtn.hidden = true;
         }
       })
       .catch(function (err) {
         stopPolling();
         setStatus("Could not read the tunnel state: " + err, true);
+        startBtn.hidden = false;
         startBtn.disabled = false;
       });
   }
@@ -158,6 +173,7 @@
       })
       .catch(function (err) {
         setStatus("The tunnel could not start: " + err, true);
+        startBtn.hidden = false;
         startBtn.disabled = false;
       });
   });
@@ -174,18 +190,7 @@
     }
   });
 
-  invoke("reconnect_get_state")
-    .then(function (state) {
-      if (state.version) {
-        messageEl.textContent =
-          "Rusty Muse stopped the built-in tunnel to install version " +
-          state.version +
-          ". The Connector URL and the bearer token have changed, so muse.ai needs the new values.";
-      }
-    })
-    .catch(function () {
-      // The static text already explains what happened.
-    });
-
-  startBtn.focus();
+  pollTimer = setInterval(poll, POLL_MS);
+  poll();
+  laterBtn.focus();
 })();

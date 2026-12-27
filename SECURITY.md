@@ -59,11 +59,15 @@ is useful, but read it first and remove anything personal.
   locked to the exact `reconnect.html` URL. It sends the Connector URL and the
   bearer token to its page only once the tunnel is ready, and shows the token
   masked.
-- **Updates stop the bridge.** Choosing **Install now** stops the tunnel,
-  `cloudflared` and the MCP server before the installer download starts. The
-  tunnel stays stopped on the next start until you answer the reconnect
-  popup. The tunnel setting is off while the popup is open, and when it
-  closes the setting stays on only if a tunnel is running at that moment.
+- **Updates stop and cleanly restart an enabled tunnel.** Choosing **Install
+  now** stops the tunnel, `cloudflared` and the MCP server before the installer
+  download starts. On the next start, `tunnel_enabled` is preserved untouched:
+  if it was enabled, the bridge and tunnel restart automatically (verifying
+  `cloudflared`'s FIPS 180-4 SHA-256 on the worker thread and rotating both the
+  Connector URL and 256-bit bearer token) and the reconnect popup opens once to
+  present the new values; if it was disabled, it stays disabled with zero
+  download and zero tunnel. Closing the reconnect popup never changes
+  `tunnel_enabled`.
 - **Optional local MCP bridges (disabled by default)**: file access and
   computer use are both `off` by default, never prompt on their own, and bind
   zero TCP listeners until explicitly enabled (and, for file access, at least

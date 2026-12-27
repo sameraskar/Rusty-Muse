@@ -7,8 +7,10 @@
 //! and the remote `muse.ai` main window keeps zero API access.
 //!
 //! The saved marker is cleared as soon as the popup is prepared, so it shows
-//! once even if Rusty Muse crashes while it is open. Until the user answers,
-//! `tunnel::start_if_ready` is held so the tunnel does not start silently.
+//! once even if Rusty Muse crashes while it is open. An enabled tunnel
+//! restarts automatically before the popup opens (rotating Connector URL and
+//! bearer token), and preparing or closing the popup never alters
+//! `config.tunnel_enabled` (A16-01).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -65,8 +67,19 @@ pub struct ReconnectState {
 }
 
 /// Decides from the saved reconnect-pending marker whether to show the popup.
+#[cfg(test)]
 pub fn startup_decision(marker: Option<&str>) -> StartupAction {
-    match marker {
+    startup_decision_for(marker, true)
+}
+
+/// Decides whether to show the post-update reconnect popup given both the
+/// saved marker and `tunnel_enabled`. A disabled tunnel stays disabled and
+/// never opens the reconnect popup even if a stale marker remained (A16-01).
+pub fn startup_decision_for(marker: Option<&str>, tunnel_enabled: bool) -> StartupAction {
+    if !tunnel_enabled {
+        return StartupAction::Normal;
+    }
+    match marker.map(str::trim).filter(|v| !v.is_empty()) {
         Some(version) => StartupAction::ShowReconnect {
             version: version.to_string(),
         },
@@ -105,8 +118,8 @@ pub fn answer_for(choice: &str) -> ReconnectAnswer {
 /// The explanation shown in the popup and in the native fallback dialog.
 pub fn reconnect_message(version: &str) -> String {
     format!(
-        "Rusty Muse stopped the built-in tunnel to install version {version}. The Connector URL \
-         and the bearer token have changed, so muse.ai needs the new values."
+        "Rusty Muse installed version {version} and restarted the built-in tunnel automatically. \
+         The Connector URL and the bearer token have changed, so muse.ai needs the new values."
     )
 }
 
@@ -115,51 +128,51 @@ pub fn is_ready_phase(phase: &str) -> bool {
     phase == "ready" || phase == "ready_dns_warning"
 }
 
-/// The config change made when the popup is prepared: takes the marker,
-/// returns it and turns the tunnel setting off in the same change, so a crash
-/// while the popup is open cannot start the tunnel silently at the next launch.
+/// The config change made when the popup is prepared: clears the one-time
+/// marker while preserving `cfg.tunnel_enabled` untouched so enabled tunnels
+/// survive updates and disabled tunnels stay disabled (A16-01).
 pub fn prepare_config(cfg: &mut Config) -> Option<String> {
-    cfg.tunnel_enabled = false;
     cfg.tunnel_reconnect_pending.take()
 }
 
-/// The `tunnel_enabled` value the popup close writes, decided inside the one
-/// config change from the worker state read there, not from the stored setting.
-pub fn reconnect_close_enabled(_current_setting: bool, worker_active: bool) -> bool {
-    worker_active
+/// The `tunnel_enabled` value preserved when the popup closes. Closing the
+/// popup never disables an enabled tunnel and never re-enables one the user
+/// stopped in Options or via the Kill Switch (A16-01).
+pub fn reconnect_close_enabled(current_setting: bool, _worker_active: bool) -> bool {
+    current_setting
 }
 
-/// Reads the reconnect marker and, when one is saved, holds the tunnel and
-/// clears the marker at once. Runs before the bridge starts, so
-/// `tunnel::start_if_ready` already sees the hold.
-pub fn prepare_hold(app: &AppHandle) -> Option<String> {
+/// Reads and clears the one-time reconnect marker while preserving
+/// `tunnel_enabled`. Runs after `mcp_server::reconcile` so an enabled tunnel
+/// is already starting with fresh rotated credentials.
+pub fn prepare_startup(app: &AppHandle) -> Option<String> {
     let config = app.state::<AppCore>().config_snapshot();
     let marker = config.tunnel_reconnect_pending;
-    let StartupAction::ShowReconnect { version } = startup_decision(marker.as_deref()) else {
-        return None;
-    };
-    crate::tunnel::set_reconnect_hold(true);
-    STARTED.store(false, Ordering::SeqCst);
+    marker.as_ref()?;
     windowing::change_config(app, |config| {
         prepare_config(config);
     });
-    log::info!("update to {version} stopped the tunnel, showing the reconnect popup");
+    let StartupAction::ShowReconnect { version } =
+        startup_decision_for(marker.as_deref(), config.tunnel_enabled)
+    else {
+        return None;
+    };
+    STARTED.store(false, Ordering::SeqCst);
+    log::info!("update to {version} restarted the enabled tunnel, showing the reconnect popup");
     Some(version)
 }
 
-/// Shows the reconnect popup when an update stopped an active tunnel. Call
-/// before `mcp_server::reconcile` at startup.
+/// Shows the reconnect popup when an update restarted an enabled tunnel. Call
+/// after `mcp_server::reconcile` at startup so the tunnel starts automatically.
 pub fn show_on_startup(app: &AppHandle) {
-    if let Some(version) = prepare_hold(app) {
+    if let Some(version) = prepare_startup(app) {
         open(app, version);
     }
 }
 
-/// Releases the hold and saves what the answer means. The tunnel setting stays
-/// on only when a tunnel is actually running as the popup closes, so it does
-/// not start silently at the next launch otherwise.
+/// Clears any remaining marker when the popup closes without altering
+/// `config.tunnel_enabled`.
 fn finish(app: &AppHandle, answer: ReconnectAnswer) {
-    crate::tunnel::set_reconnect_hold(false);
     let started = STARTED.load(Ordering::SeqCst);
     let worker_active = crate::tunnel::current_worker_active();
     log::info!(
@@ -168,10 +181,7 @@ fn finish(app: &AppHandle, answer: ReconnectAnswer) {
     windowing::change_config(app, |config| {
         let marker = config.tunnel_reconnect_pending.take();
         config.tunnel_reconnect_pending = marker_after(answer, marker);
-        config.tunnel_enabled = reconnect_close_enabled(
-            config.tunnel_enabled,
-            crate::tunnel::current_worker_active(),
-        );
+        config.tunnel_enabled = reconnect_close_enabled(config.tunnel_enabled, worker_active);
     });
 }
 
@@ -271,15 +281,11 @@ pub fn reconnect_get_state(
 #[tauri::command]
 pub fn reconnect_start(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     ensure_reconnect_window(window.label())?;
-    crate::tunnel::set_reconnect_hold(false);
-    windowing::change_config(&app, |config| config.tunnel_enabled = true);
     mcp_server::reconcile(&app);
-    if let Err(error) = crate::tunnel::enable(&app) {
-        windowing::change_config(&app, |config| config.tunnel_enabled = false);
-        return Err(error);
-    }
+    crate::tunnel::enable(&app)?;
     STARTED.store(true, Ordering::SeqCst);
     windowing::change_config(&app, |config| {
+        config.tunnel_enabled = true;
         let marker = config.tunnel_reconnect_pending.take();
         config.tunnel_reconnect_pending = marker_after(ReconnectAnswer::StartTunnel, marker);
     });
@@ -311,14 +317,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_close_decision_follows_the_worker_not_the_stale_setting() {
-        // Feature: beta7-reaudit-fixes, M-06
-        // **Validates: Requirements 6.1**
+    fn the_close_decision_preserves_the_tunnel_setting() {
+        // A16-01: closing the reconnect popup must never flip tunnel_enabled.
         for setting in [false, true] {
             for active in [false, true] {
                 assert_eq!(
                     reconnect_close_enabled(setting, active),
-                    active,
+                    setting,
                     "setting {setting}, worker {active}"
                 );
             }
@@ -365,40 +370,52 @@ mod tests {
     }
 
     #[test]
-    fn preparing_the_popup_clears_the_marker_and_turns_the_tunnel_off() {
-        // N-02: a crash while the popup is open must not start the tunnel at
-        // the next launch, so the setting is off from the moment it shows.
-        // **Validates: Requirements 3.1, 3.5**
+    fn preparing_the_popup_clears_the_marker_and_preserves_tunnel_enabled() {
+        // A16-01: preparing the reconnect popup clears the one-time marker
+        // while keeping tunnel_enabled intact for both enabled and disabled paths.
         let mut config = Config {
             tunnel_enabled: true,
-            tunnel_reconnect_pending: Some("1.2.0-beta.6".to_string()),
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
             ..Config::default()
         };
         let marker = prepare_config(&mut config);
-        assert_eq!(marker.as_deref(), Some("1.2.0-beta.6"));
+        assert_eq!(marker.as_deref(), Some("1.2.0-beta.17"));
         assert_eq!(config.tunnel_reconnect_pending, None);
-        assert!(!config.tunnel_enabled);
-    }
+        assert!(config.tunnel_enabled);
 
-    // P-07: concrete Config state-transition test across the four reconnect flows.
-    #[test]
-    fn the_reconnect_close_decision_matches_the_running_tunnel() {
-        // Flow 1: Options enabled the tunnel while the popup was open, then Later.
-        let mut cfg = Config {
-            tunnel_enabled: true,
-            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+        let mut off_cfg = Config {
+            tunnel_enabled: false,
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
             ..Config::default()
         };
-        assert_eq!(prepare_config(&mut cfg).as_deref(), Some("1.2.0-beta.8"));
-        assert!(!cfg.tunnel_enabled);
+        let _ = prepare_config(&mut off_cfg);
+        assert_eq!(off_cfg.tunnel_reconnect_pending, None);
+        assert!(!off_cfg.tunnel_enabled);
+        assert_eq!(
+            startup_decision_for(Some("1.2.0-beta.17"), false),
+            StartupAction::Normal
+        );
+    }
+
+    // P-07 / A16-01: concrete Config state-transition test across reconnect flows.
+    #[test]
+    fn the_reconnect_close_decision_preserves_user_intent() {
+        // Flow 1: Enabled tunnel auto-restarts across update; closing popup keeps it enabled.
+        let mut cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
+            ..Config::default()
+        };
+        assert_eq!(prepare_config(&mut cfg).as_deref(), Some("1.2.0-beta.17"));
+        assert!(cfg.tunnel_enabled);
         assert_eq!(cfg.tunnel_reconnect_pending, None);
         cfg.tunnel_enabled = reconnect_close_enabled(cfg.tunnel_enabled, true);
         assert!(cfg.tunnel_enabled);
 
-        // Flow 2: Options disabled the tunnel and stopped the worker before close.
+        // Flow 2: Options or Kill Switch disabled the tunnel before close; stays disabled.
         let mut cfg = Config {
             tunnel_enabled: true,
-            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
             ..Config::default()
         };
         let _ = prepare_config(&mut cfg);
@@ -406,21 +423,21 @@ mod tests {
         cfg.tunnel_enabled = reconnect_close_enabled(cfg.tunnel_enabled, false);
         assert!(!cfg.tunnel_enabled);
 
-        // Flow 3: Stale stored `true` with no live worker still closes to `false`.
-        assert!(!reconnect_close_enabled(true, false));
+        // Flow 3: Enabled tunnel still starting or retrying when popup closes stays enabled.
+        assert!(reconnect_close_enabled(true, false));
 
         // Flow 4: Marker cleared on prepare so a crash while open never re-shows.
         let mut cfg = Config {
             tunnel_enabled: true,
-            tunnel_reconnect_pending: Some("1.2.0-beta.8".to_string()),
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
             ..Config::default()
         };
         let _ = prepare_config(&mut cfg);
         assert_eq!(
-            startup_decision(cfg.tunnel_reconnect_pending.as_deref()),
+            startup_decision_for(cfg.tunnel_reconnect_pending.as_deref(), cfg.tunnel_enabled),
             StartupAction::Normal
         );
-        assert!(!cfg.tunnel_enabled);
+        assert!(cfg.tunnel_enabled);
     }
 
     #[test]
@@ -451,8 +468,9 @@ mod tests {
 
     #[test]
     fn message_names_the_version_and_the_changed_values() {
-        let text = reconnect_message("1.2.0-beta.5");
-        assert!(text.contains("install version 1.2.0-beta.5."));
+        let text = reconnect_message("1.2.0-beta.17");
+        assert!(text.contains("installed version 1.2.0-beta.17"));
+        assert!(text.contains("restarted the built-in tunnel automatically"));
         assert!(text.contains("Connector URL"));
         assert!(text.contains("bearer token have changed"));
         assert!(!text.contains('\u{2014}'));

@@ -188,10 +188,11 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // second launch exits during plugin init before `setup` reaches this call
     // and cannot collide with an active download's `.part` file (P-08).
     crate::tunnel::cleanup_stale(&crate::tunnel::tunnel_dir(app));
-    // After an update that stopped an active tunnel, hold the tunnel and ask
-    // once before the bridge starts it again (A-11, Req 6.3).
-    crate::reconnect_ui::show_on_startup(app);
+    // Start the MCP bridge (and auto-restart an enabled tunnel with a fresh
+    // rotated URL and bearer token) before showing any one-time post-update
+    // reconnect popup (A16-01).
     crate::mcp_server::reconcile(app);
+    crate::reconnect_ui::show_on_startup(app);
     Ok(())
 }
 

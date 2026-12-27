@@ -540,27 +540,28 @@ any other build tracks `stable`. Switch channels in **Rusty Options**; a
 switch clears the version you answered Later on. Only versions newer than the
 installed one are offered, never a downgrade.
 
-**Installing stops the bridge first.** Before the download starts, Rusty Muse
-stops the tunnel, `cloudflared` and the MCP server. If the install fails,
-the bridge is put back the way the settings say. If the tunnel was running,
-Rusty Muse remembers that (`tunnel_reconnect_pending`), and the first start of
-the new version keeps the tunnel stopped and shows the **Tunnel reconnect
-needed** popup once. It explains that the tunnel stopped for the update and
-that the Connector URL and bearer token have changed, and offers:
+**Installing stops the bridge cleanly, then restarts an enabled tunnel.** Before
+the download starts, Rusty Muse stops the tunnel, `cloudflared` and the MCP
+server. If the install fails, the bridge is put back the way the settings say.
+If the tunnel was enabled and active, Rusty Muse remembers that
+(`tunnel_reconnect_pending`) while preserving `tunnel_enabled = true`. On the
+first start of the new version, the MCP bridge and the enabled tunnel start
+automatically with a fresh rotated Connector URL and fresh rotated bearer token
+(while a disabled tunnel stays disabled), and the **Tunnel reconnect needed**
+popup opens once to show the new values:
 
-- **Start tunnel now**: starts the tunnel, shows its progress, then the new
-  Connector URL and the bearer token (masked, with **Show** and **Copy**) to
-  paste into muse.ai. After that the **Later** button reads **Close**, and
-  closing keeps the tunnel running.
-- **Open Options**: opens **Rusty Options** and leaves the tunnel off.
-- **Later** (also Escape or closing the window): leaves the tunnel off.
+- Live status updates automatically while the restarted tunnel starts and passes
+  its health check, then displays the new Connector URL and masked bearer token
+  (with **Show** and **Copy**) to paste into muse.ai. If startup hits an error,
+  a **Retry tunnel** button appears.
+- **Open Options**: opens **Rusty Options** and keeps the tunnel running.
+- **Close** (also Escape or closing the window): closes the popup and keeps the
+  tunnel running.
 
-The popup shows only once: the marker is cleared whatever you answer, and a
-start without the marker never shows it. The tunnel setting is off while the
-popup is open, so a crash cannot start the tunnel silently at the next launch.
-When the popup closes, the setting stays on only if a tunnel is running at that
-moment, whether you started it from the popup or from **Rusty Options**;
-otherwise it is off until you turn it on again in **Rusty Options**.
+The popup shows only once: the marker is cleared as soon as startup prepares
+it, and closing the popup never alters your `tunnel_enabled` setting (only
+**Stop tunnel** / **Cancel** / **Remove** in **Rusty Options** or the **Kill
+Switch** disables it).
 
 The installer signature is verified against a public key compiled into the app
 (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`), so a modified installer

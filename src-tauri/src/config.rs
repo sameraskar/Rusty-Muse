@@ -408,6 +408,13 @@ impl Config {
         self.computer_use
             .trusted_chats
             .retain(|entry| !entry.id.trim().is_empty() && !entry.token.trim().is_empty());
+        if self
+            .tunnel_reconnect_pending
+            .as_deref()
+            .is_some_and(|version| version.trim().is_empty())
+        {
+            self.tunnel_reconnect_pending = None;
+        }
         // Tokens exist only in Trusted chat. An upgraded config whose level was
         // lowered by hand, or by an older build, loses them here.
         if self.computer_use.level != ComputerUseLevel::TrustedChat {

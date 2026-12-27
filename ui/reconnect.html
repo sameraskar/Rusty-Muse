@@ -189,10 +189,10 @@
 
       <section class="card" aria-labelledby="title">
         <p id="message">
-          Rusty Muse stopped the built-in tunnel to install an update. The Connector URL and the
-          bearer token have changed, so muse.ai needs the new values.
+          Rusty Muse installed an update and restarted the built-in tunnel automatically. The
+          Connector URL and the bearer token have changed, so muse.ai needs the new values.
         </p>
-        <p id="status" class="status" role="status" aria-live="polite"></p>
+        <p id="status" class="status" role="status" aria-live="polite">Starting the tunnel...</p>
 
         <div id="result" hidden>
           <div class="field">
@@ -214,9 +214,9 @@
       </section>
 
       <footer>
-        <button id="btn-start" class="primary" type="button">Start tunnel now</button>
+        <button id="btn-start" class="primary" type="button" hidden>Retry tunnel</button>
         <button id="btn-options" class="secondary" type="button">Open Options</button>
-        <button id="btn-later" class="secondary" type="button">Later</button>
+        <button id="btn-later" class="secondary" type="button">Close</button>
       </footer>
     </main>
     <script src="reconnect.js"></script>
