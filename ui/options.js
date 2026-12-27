@@ -60,6 +60,11 @@
     document.getElementById("start-with-system").checked = !!state.start_with_system;
     document.getElementById("zoom-factor").value = String(state.zoom_factor);
     document.getElementById("download-dialog").checked = !!state.download_complete_dialog;
+    document.getElementById("icon-animation").checked = state.icon_animation_enabled !== false;
+    const reducedEl = document.getElementById("reduced-motion-note");
+    if (reducedEl) {
+      reducedEl.style.display = state.reduced_motion_active ? "block" : "none";
+    }
     document.getElementById("gpu-acceleration").checked = !!state.gpu_acceleration;
     document.getElementById("mcp-port").value = state.mcp_port;
     document.getElementById("mcp-endpoint").textContent = state.mcp_endpoint;
@@ -198,6 +203,13 @@
   });
   document.getElementById("download-dialog").addEventListener("change", function (e) {
     updateSetting("download_complete_dialog", e.target.checked, "Download dialog setting updated.");
+  });
+  document.getElementById("icon-animation").addEventListener("change", function (e) {
+    updateSetting(
+      "icon_animation_enabled",
+      e.target.checked,
+      e.target.checked ? "Icon animation enabled." : "Icon animation disabled (static icon active)."
+    );
   });
   document.getElementById("gpu-acceleration").addEventListener("change", function (e) {
     updateSetting(

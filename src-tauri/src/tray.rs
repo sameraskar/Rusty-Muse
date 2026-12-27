@@ -175,8 +175,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
 
-    let initial_icon =
-        crate::icon_anim::initial_tray_icon(true, crate::platform::prefers_reduced_motion());
+    let initial_icon = crate::icon_anim::initial_tray_icon(
+        config.icon_animation_enabled,
+        crate::platform::prefers_reduced_motion(),
+    );
     builder = builder.icon(initial_icon);
     builder.build(app)?;
 

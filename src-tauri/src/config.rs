@@ -278,6 +278,9 @@ pub struct Config {
     /// popup once at the next launch, then clears (A-11, Req 6.2).
     #[serde(default)]
     pub tunnel_reconnect_pending: Option<String>,
+    /// Animated tray and taskbar/window RM line icon (startup, hover and
+    /// hourly morph). Default on; respects OS reduced-motion settings.
+    pub icon_animation_enabled: bool,
 }
 
 fn default_mcp_port() -> u16 {
@@ -330,6 +333,7 @@ impl Default for Config {
             computer_use: ComputerUseConfig::default(),
             tunnel_enabled: false,
             tunnel_reconnect_pending: None,
+            icon_animation_enabled: true,
         }
     }
 }
@@ -594,6 +598,7 @@ mod tests {
         assert!(!config.window.maximized);
         assert!(!config.tunnel_enabled);
         assert_eq!(config.tunnel_reconnect_pending, None);
+        assert!(config.icon_animation_enabled);
     }
 
     #[test]
@@ -1078,5 +1083,25 @@ mod tests {
 
         let _ = fs::remove_dir_all(cfg_path.parent().expect("parent"));
         let _ = fs::remove_dir_all(keep_path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn icon_animation_defaults_on_for_old_configs_and_round_trips() {
+        let path = temp_config_path("icon-anim-toggle");
+        fs::write(&path, r#"{"hidden_threshold_minutes": 30}"#).expect("write old config");
+        assert!(
+            load(&path).icon_animation_enabled,
+            "missing icon_animation_enabled key must default to true"
+        );
+        let cfg = Config {
+            icon_animation_enabled: false,
+            ..Config::default()
+        };
+        save(&path, &cfg).expect("save disabled toggle");
+        assert!(
+            !load(&path).icon_animation_enabled,
+            "explicit false must persist across save and load"
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

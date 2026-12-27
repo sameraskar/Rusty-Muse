@@ -176,7 +176,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let window_alive = app.get_webview_window(WINDOW_LABEL).is_some();
     crate::icon_anim::start(
         app.clone(),
-        true,
+        config.icon_animation_enabled,
         window_alive,
         crate::platform::tray_available(),
     );
@@ -343,7 +343,7 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
 
     let window = builder.build()?;
     log::info!("window built in {} ms", created_at.elapsed().as_millis());
-    crate::icon_anim::on_window_created(&window, true);
+    crate::icon_anim::on_window_created(&window, config.icon_animation_enabled);
     #[cfg(windows)]
     {
         permissions::install(&window);

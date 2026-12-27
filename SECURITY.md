@@ -259,6 +259,10 @@ is useful, but read it first and remove anything personal.
 - New-window requests on Windows require a user-initiated gesture and are
   rate-limited (along with a 2-second exact-URI dedupe) before opening the
   default browser.
+- **Animated RM tray and window icon**: pre-rendered RGBA frames are embedded
+  locally (`src-tauri/icons/anim/frames.bin`) and swapped from the Rust shell
+  only, with zero WebView involvement, zero page injection, zero new
+  permissions, zero microphone access and zero network requests.
 - The one script this project adds does one thing: a capture-phase click listener
   that, on muse.ai documents only, forwards a click on an http(s) link to any
   host outside muse.ai to your default browser with `window.open`. It reads no

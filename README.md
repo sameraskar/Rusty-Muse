@@ -36,9 +36,11 @@ separate, independent project with its own focus:
   you start yourself is saved to your Downloads folder. Optional,
   disabled-by-default local MCP bridges for scoped file access and computer use
   are available in **Rusty Options** on beta builds.
-- **Desktop extras.** Tray resident, `Ctrl+Alt+M` to summon, a screenshot
-  shortcut straight to the clipboard, downloads, and zoom that persists across
-  restarts.
+- **Desktop extras.** Tray resident, animated Bauhaus RM tray and taskbar icon
+  (startup morph, tray hover replay with 60-second rest, hourly morph, plus a
+  toggle in **Rusty Options** and OS reduced-motion support), `Ctrl+Alt+M` to
+  summon, a screenshot shortcut straight to the clipboard, downloads, and zoom
+  that persists across restarts.
 
 ### Companion use
 
@@ -202,7 +204,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.13`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.14`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -256,7 +258,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.13`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.14`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -264,10 +266,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.13-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.14-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.13-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.13-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.14-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.14-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -590,6 +592,7 @@ defaults instead of failing.
 | `start_with_windows` | boolean | `false` | Start at sign-in, in the tray. |
 | `first_hide_notice_shown` | boolean | `false` | Set by Rusty Muse after the first X-to-tray notification. |
 | `download_complete_dialog` | boolean | `true` | Native dialog naming a finished download, with Open folder and Close. The tray toggle writes this. |
+| `icon_animation_enabled` | boolean | `true` | Animate the tray and taskbar/window RM line icon on startup, tray hover (60-second rest) and once per hour. Turning off shows static Design 2 immediately. OS reduced-motion settings are also respected. |
 | `zoom_factor` | number | `1.0` | Page zoom as a factor: `1.5` is 150 percent. The tray **Zoom** menu and the Ctrl keys write this. Clamped to 0.5 to 3.0. |
 | `update_check_enabled` | boolean | `true` | Automatic update checks, at most one every 24 hours. The tray toggle writes this. |
 | `last_update_check` | string or null | `null` | Unix epoch seconds (as a string) of the last finished check, written by Rusty Muse. |

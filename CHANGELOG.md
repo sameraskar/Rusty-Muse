@@ -3,6 +3,32 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.14] - 2026-12-27
+Final feature prerelease before stable `1.2.0`: introduces the vector-clean
+Bauhaus RM line icon set (Design 2 permanent icon) and native tray + taskbar
+morph animation (Design 1 to Design 2). Stable Windows `1.1.6` and
+`latest.json` remain untouched.
+- Vector assets and static Design 2 icon: replaced the shipped Concept C icon
+  set with vector-clean Bauhaus RM continuous-line artwork (`rm-design1.svg`,
+  `rm-design2.svg`), updated `src-tauri/icon-source.png` (`1024x1024` RGBA
+  Design 2) and optically sharpened `src-tauri/icons/16x16.png` for Windows
+  NSIS installer, uninstaller, Start Menu, desktop shortcut, Linux `.desktop`,
+  `.deb` and AppImage, and embedded 17 pre-rendered ease-in-out morph frames
+  at `16px`, `32px` and `48px` (`src-tauri/icons/anim/frames.bin`).
+- Native animation state machine (`src-tauri/src/icon_anim.rs`): runs the
+  Design 1 to Design 2 morph once on app start (`992 ms`, anchored eyes),
+  replays on tray hover (`TrayIconEvent::Enter`) with a 60-second rest
+  cooldown, replays hourly while running (resetting the 60-second hover rest),
+  pauses window swaps cleanly when destroyed to tray while tray keeps
+  animating, skips tray swaps on Linux desktops with no `StatusNotifierWatcher`
+  (stock GNOME), and stops and joins the single Condvar timer thread on quit
+  with zero WebView involvement, zero page injection, zero new permissions and
+  zero network calls.
+- Rusty Options toggle and reduced motion: added `icon_animation_enabled`
+  (default `true`) in `config.json` and **Animate tray and taskbar icon** in
+  **Rusty Options**, plus automatic OS reduced-motion detection on Windows
+  (`SPI_GETCLIENTAREAANIMATION`) and Linux (`gtk-enable-animations`).
+
 ## [1.2.0-beta.13] - 2026-12-26
 Beta update fixing both findings A12-01 and A12-02 from `AUDIT-beta12-carbon.md`.
 Stable Windows `1.1.6` and `latest.json` remain untouched.

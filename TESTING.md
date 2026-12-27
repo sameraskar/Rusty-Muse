@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.13` (`Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.14` (`Rusty-Muse-1.2.0-beta.14-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.14
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.14-Windows-x64-setup.exe` and record pass or fail only
+after running them. Open beta.13, beta.12, beta.11, beta.10, beta.9, beta.8,
+beta.7, beta.6, beta.5 and beta.4 rows stay part of the gate and remain
+**not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.14-A (Startup morph and readability) | Launch Rusty Muse and watch both the system tray icon (16px/32px) and taskbar/window icon (32px/48px) | Both start on Design 1 (R stem on left), morph once into Design 2 over ~1s with anchored dot eyes, then hold static Design 2 crisply at both 16px and 32px | not run |
+| beta.14-B (Tray hover replay and 60s rest) | Hover the tray icon 15 seconds after startup, then wait past 60 seconds and hover again | Hover inside the 60-second rest does nothing; hover after 60 seconds replays Design 1 to Design 2 on both tray and taskbar icons together | not run |
+| beta.14-C (Hourly morph, Options toggle and reduced motion) | Leave running 1 hour (check hourly replay resets 60s hover rest); toggle **Animate tray and taskbar icon** off in **Rusty Options** and restart; also test with Windows **Animation effects** turned off | Toggle off stops animation immediately and persists Design 2 across restart; Windows reduced motion pauses animation and displays the notice in Options | not run |
+| beta.14-D (Destroyed to tray, Quit and static icons) | Tick **Enable destroy**, use **Destroy now**, hover tray after 60s, summon window, then Quit; inspect setup `.exe`, `uninstall.exe`, Start Menu and desktop shortcut | Tray still animates while window is destroyed with zero errors; summon restores Design 2; Quit exits cleanly; all installer and shortcut icons show static Design 2 | not run |
 
 ## Owner machine tests for 1.2.0-beta.13
 
@@ -300,7 +315,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.13-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.14-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

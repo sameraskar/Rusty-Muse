@@ -384,7 +384,6 @@ impl IconAnimState {
 
     /// Applies the Options toggle. Turning off stops any active morph and
     /// restores Design 2 immediately.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_enabled(&mut self, now: Instant, enabled: bool) -> Option<FrameSwap> {
         if self.stopped {
             return None;
@@ -537,6 +536,24 @@ pub fn on_tray_hover(_app: &AppHandle) {
         .unwrap_or(false);
     if should_wake {
         ctrl.cvar.notify_all();
+    }
+}
+
+/// Applies the Rusty Options toggle. Turning off stops any running morph
+/// immediately and restores Design 2; turning on re-arms hover and hourly
+/// animations.
+pub fn set_enabled(app: &AppHandle, enabled: bool) {
+    let Some(ctrl) = CONTROLLER.get() else {
+        return;
+    };
+    let swap = ctrl
+        .state
+        .lock()
+        .ok()
+        .and_then(|mut state| state.set_enabled(Instant::now(), enabled));
+    ctrl.cvar.notify_all();
+    if let Some(swap) = swap {
+        apply_swap(app, swap);
     }
 }
 

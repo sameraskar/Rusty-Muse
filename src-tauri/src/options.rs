@@ -129,6 +129,8 @@ pub struct OptionsSnapshot {
     pub zoom_factor: f64,
     pub download_complete_dialog: bool,
     pub gpu_acceleration: bool,
+    pub icon_animation_enabled: bool,
+    pub reduced_motion_active: bool,
     pub mcp_port: u16,
     pub mcp_running: bool,
     pub mcp_endpoint: String,
@@ -182,6 +184,8 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         zoom_factor: config.zoom_factor,
         download_complete_dialog: config.download_complete_dialog,
         gpu_acceleration: config.gpu_acceleration,
+        icon_animation_enabled: config.icon_animation_enabled,
+        reduced_motion_active: platform::prefers_reduced_motion(),
         mcp_port: config.mcp_port,
         mcp_running,
         mcp_endpoint: format!("http://127.0.0.1:{}/mcp", config.mcp_port),
@@ -461,6 +465,13 @@ pub fn options_set_setting(
                 .as_bool()
                 .ok_or_else(|| "expected boolean".to_string())?;
             windowing::change_config(&app, |config| config.gpu_acceleration = enabled);
+        }
+        "icon_animation_enabled" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.icon_animation_enabled = enabled);
+            crate::icon_anim::set_enabled(&app, enabled);
         }
         "mcp_port" => {
             let port = value
@@ -1229,6 +1240,10 @@ mod tests {
             "TESTING-LINUX Results table must include beta.13 checks (section 21)"
         );
         assert!(
+            testing_linux.contains("beta.14 checks (section 22)"),
+            "TESTING-LINUX Results table must include beta.14 checks (section 22)"
+        );
+        assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),
             "mcp_server.rs must not keep stale side-chat token comment"
         );
@@ -1430,5 +1445,27 @@ mod tests {
                 "tauri.linux.conf.json missing {req} in bundle.icon"
             );
         }
+    }
+
+    #[test]
+    fn options_ui_wires_icon_animation_toggle_and_reduced_motion_note() {
+        let html = include_str!("../../ui/options.html");
+        let js = include_str!("../../ui/options.js");
+        assert!(
+            html.contains(r#"id="icon-animation""#),
+            "options.html must expose the icon-animation toggle"
+        );
+        assert!(
+            html.contains(r#"id="reduced-motion-note""#),
+            "options.html must explain OS reduced-motion override"
+        );
+        assert!(
+            js.contains("icon_animation_enabled"),
+            "options.js must persist icon_animation_enabled"
+        );
+        assert!(
+            js.contains("reduced_motion_active"),
+            "options.js must reflect reduced_motion_active"
+        );
     }
 }
