@@ -166,6 +166,40 @@ pub fn set_tray_available(available: bool) {
     TRAY_AVAILABLE.store(available, Ordering::SeqCst);
 }
 
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+static REDUCED_MOTION_WATCHED: AtomicBool = AtomicBool::new(false);
+
+fn refresh_reduced_motion_on_main() -> bool {
+    let Some(settings) = gtk::Settings::default() else {
+        return false;
+    };
+    let reduced = !settings.is_gtk_enable_animations();
+    REDUCED_MOTION.store(reduced, Ordering::SeqCst);
+    if !REDUCED_MOTION_WATCHED.swap(true, Ordering::SeqCst) {
+        settings.connect_notify(Some("gtk-enable-animations"), |settings, _| {
+            let reduced = !settings.is_gtk_enable_animations();
+            REDUCED_MOTION.store(reduced, Ordering::SeqCst);
+        });
+    }
+    reduced
+}
+
+/// Respects the desktop's GTK animation preference without ever blocking a
+/// background thread on the GTK main loop.
+pub fn prefers_reduced_motion() -> bool {
+    if gtk::is_initialized_main_thread() {
+        refresh_reduced_motion_on_main()
+    } else {
+        REDUCED_MOTION.load(Ordering::SeqCst)
+    }
+}
+
+/// Pre-rendered `(tray_size, window_size)` for Linux AppIndicator and GTK
+/// window icons.
+pub fn preferred_icon_sizes() -> (u16, u16) {
+    (32, 48)
+}
+
 /// True only when tray construction succeeded AND a StatusNotifierWatcher host
 /// owns the D-Bus name on the session bus (F-02).
 pub fn linux_tray_usable(build_ok: bool, watcher_present: bool) -> bool {

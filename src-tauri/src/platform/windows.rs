@@ -19,6 +19,42 @@ pub fn tray_available() -> bool {
     true
 }
 
+/// True when Windows client-area animations ("Animation effects") are turned off.
+pub fn prefers_reduced_motion() -> bool {
+    use core::ffi::c_void;
+    use windows::Win32::Foundation::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut enabled = BOOL(1);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut BOOL as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+    };
+    ok && !enabled.as_bool()
+}
+
+/// Selects the closest pre-rendered tray and window/taskbar icon sizes for the
+/// current Windows DPI metrics.
+pub fn select_icon_sizes(small_px: i32, large_px: i32) -> (u16, u16) {
+    let tray = if small_px >= 24 { 32 } else { 16 };
+    let window = if large_px >= 40 { 48 } else { 32 };
+    (tray, window)
+}
+
+/// Returns `(tray_size, window_size)` matching the pre-rendered icon frames.
+pub fn preferred_icon_sizes() -> (u16, u16) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXICON, SM_CXSMICON};
+    let small_px = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    let large_px = unsafe { GetSystemMetrics(SM_CXICON) };
+    select_icon_sizes(small_px, large_px)
+}
+
 pub fn suspend(window: &WebviewWindow) {
     crate::webview_windows::suspend(window);
 }
@@ -91,5 +127,18 @@ fn pick_folder_sta() -> Option<PathBuf> {
             CoUninitialize();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_icon_sizes_matches_standard_and_hidpi_windows_metrics() {
+        assert_eq!(select_icon_sizes(16, 32), (16, 32));
+        assert_eq!(select_icon_sizes(20, 40), (16, 48));
+        assert_eq!(select_icon_sizes(24, 48), (32, 48));
+        assert_eq!(select_icon_sizes(32, 64), (32, 48));
     }
 }

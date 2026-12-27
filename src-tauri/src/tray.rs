@@ -161,20 +161,23 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             on_menu(app, event.id().as_ref());
         })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
+            } => {
                 windowing::toggle_from_tray(tray.app_handle());
             }
+            TrayIconEvent::Enter { .. } => {
+                crate::icon_anim::on_tray_hover(tray.app_handle());
+            }
+            _ => {}
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    let initial_icon =
+        crate::icon_anim::initial_tray_icon(true, crate::platform::prefers_reduced_motion());
+    builder = builder.icon(initial_icon);
     builder.build(app)?;
 
     app.manage(TrayHandles {
@@ -186,6 +189,19 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         zoom: Mutex::new(zoom_items),
     });
     Ok(())
+}
+
+/// Swaps the tray icon when the desktop has a usable tray. Never panics or
+/// touches AppIndicator on a stock GNOME session without a tray watcher.
+pub fn set_icon(app: &AppHandle, icon: tauri::image::Image<'static>) {
+    if !crate::platform::tray_available() {
+        return;
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Err(error) = tray.set_icon(Some(icon)) {
+            log::debug!("could not swap the tray icon: {error}");
+        }
+    }
 }
 
 /// Moves the checkmark to the factor in use, so the menu never shows two ticks

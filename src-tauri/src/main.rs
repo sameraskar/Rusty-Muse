@@ -13,6 +13,7 @@ mod dialogs;
 mod downloads;
 mod file_bridge;
 mod hotkeys;
+mod icon_anim;
 mod logging;
 mod mcp_server;
 mod navigation;

@@ -173,6 +173,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let window_alive = app.get_webview_window(WINDOW_LABEL).is_some();
+    crate::icon_anim::start(app.clone(), true, window_alive, crate::platform::tray_available());
+
     start_threshold_watch(app.clone());
     // A crash or an installer can leave our cloudflared running; end it before
     // the bridge (and maybe a new tunnel) starts (A-11, Req 6.8).
@@ -335,6 +338,7 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
 
     let window = builder.build()?;
     log::info!("window built in {} ms", created_at.elapsed().as_millis());
+    crate::icon_anim::on_window_created(&window, true);
     #[cfg(windows)]
     {
         permissions::install(&window);
@@ -576,6 +580,7 @@ fn destroy_window(app: &AppHandle) {
     let core = app.state::<AppCore>();
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         // Nothing to close, so the phase can move straight on.
+        crate::icon_anim::on_window_destroyed();
         core.set_phase(Phase::Destroyed);
         return;
     };
@@ -738,6 +743,7 @@ pub fn screenshot_to_clipboard(app: &AppHandle) {
 
 pub fn quit(app: &AppHandle) {
     save_window_state(app);
+    crate::icon_anim::stop();
     crate::tunnel::stop();
     crate::mcp_server::stop();
     crate::options::close(app);
@@ -801,6 +807,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             let core = app.state::<AppCore>();
             if core.take_destroy_allowed() {
                 save_window_state(app);
+                crate::icon_anim::on_window_destroyed();
                 *core.phase.lock().expect("phase lock") = Phase::Destroyed;
                 log::info!("window destroyed");
                 // The page and any download it was running go with the window, so
@@ -827,10 +834,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             } else {
                 log::info!("no tray icon, closing quits Rusty Muse");
                 save_window_state(app);
+                crate::icon_anim::stop();
                 app.exit(0);
             }
         }
         WindowEvent::Destroyed => {
+            crate::icon_anim::on_window_destroyed();
             let core = app.state::<AppCore>();
             if core.rebuild_pending.swap(false, Ordering::SeqCst) {
                 let target = core
@@ -918,10 +927,12 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             ) {
                 api.prevent_exit();
             } else {
+                crate::icon_anim::stop();
                 crate::tunnel::stop();
             }
         }
         RunEvent::Exit => {
+            crate::icon_anim::stop();
             crate::tunnel::stop();
         }
         _ => {}
