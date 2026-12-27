@@ -467,4 +467,50 @@ mod tests {
         assert!(!is_ready_phase("error"));
         assert!(!is_ready_phase("disabled"));
     }
+
+    // A16-01: enabled tunnel must survive in-app update prepare and popup close,
+    // auto-starting before the reconnect popup opens while disabled stays disabled.
+    #[test]
+    fn tunnel_enabled_survives_update_prepare_and_popup_close() {
+        let mut enabled_cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
+            ..Config::default()
+        };
+        let marker = prepare_config(&mut enabled_cfg);
+        assert_eq!(marker.as_deref(), Some("1.2.0-beta.17"));
+        assert_eq!(enabled_cfg.tunnel_reconnect_pending, None);
+        assert!(
+            enabled_cfg.tunnel_enabled,
+            "prepare_config must preserve tunnel_enabled=true across update restart"
+        );
+        assert!(
+            reconnect_close_enabled(true, false),
+            "closing the reconnect popup must never turn off an enabled tunnel"
+        );
+
+        let mut disabled_cfg = Config {
+            tunnel_enabled: false,
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
+            ..Config::default()
+        };
+        let _ = prepare_config(&mut disabled_cfg);
+        assert!(
+            !disabled_cfg.tunnel_enabled,
+            "disabled tunnel must stay disabled across update restart"
+        );
+        assert!(!reconnect_close_enabled(false, false));
+
+        let windowing_src = include_str!("windowing.rs");
+        let reconcile_pos = windowing_src
+            .find("crate::mcp_server::reconcile(app);")
+            .expect("windowing setup calls mcp_server::reconcile");
+        let reconnect_pos = windowing_src
+            .find("crate::reconnect_ui::show_on_startup(app);")
+            .expect("windowing setup calls reconnect_ui::show_on_startup");
+        assert!(
+            reconcile_pos < reconnect_pos,
+            "mcp_server::reconcile must run before reconnect_ui::show_on_startup so enabled tunnels auto-start"
+        );
+    }
 }

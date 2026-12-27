@@ -1104,4 +1104,41 @@ mod tests {
         );
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
+
+    // A16-01: tunnel_enabled and tunnel_reconnect_pending persist across config
+    // load/save while blank markers sanitize to None and disabled stays disabled.
+    #[test]
+    fn tunnel_enabled_and_reconnect_marker_persist_and_sanitize_across_reload() {
+        let path = temp_config_path("tunnel-persist");
+        let enabled = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.17".to_string()),
+            ..Config::default()
+        };
+        save(&path, &enabled).expect("save enabled tunnel config");
+        let loaded = load(&path);
+        assert!(loaded.tunnel_enabled, "enabled tunnel must persist");
+        assert_eq!(
+            loaded.tunnel_reconnect_pending.as_deref(),
+            Some("1.2.0-beta.17")
+        );
+
+        let disabled = Config {
+            tunnel_enabled: false,
+            tunnel_reconnect_pending: None,
+            ..Config::default()
+        };
+        save(&path, &disabled).expect("save disabled tunnel config");
+        let loaded_off = load(&path);
+        assert!(!loaded_off.tunnel_enabled, "disabled tunnel must stay off");
+        assert_eq!(loaded_off.tunnel_reconnect_pending, None);
+
+        fs::write(&path, r#"{"tunnel_reconnect_pending": "   "}"#).expect("write blank marker");
+        assert_eq!(
+            load(&path).tunnel_reconnect_pending,
+            None,
+            "blank tunnel_reconnect_pending must sanitize to None"
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
 }

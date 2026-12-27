@@ -2210,4 +2210,24 @@ mod tests {
         assert!(!killed, "must refuse to kill unrelated process");
         assert!(still_alive, "unrelated sleep process must survive");
     }
+
+    // A16-01 / A16-02: start_if_ready must not hold back startup after updates
+    // and must not run 56 MB SHA-256 verification synchronously on the caller thread.
+    #[test]
+    fn start_if_ready_does_not_hold_or_hash_synchronously_on_caller_thread() {
+        let src = include_str!("tunnel.rs");
+        let fn_body = src
+            .split("pub fn start_if_ready(")
+            .nth(1)
+            .and_then(|rest| rest.split("\npub fn enable(").next())
+            .expect("start_if_ready body");
+        assert!(
+            !fn_body.contains("RECONNECT_HOLD"),
+            "start_if_ready must not block auto-start behind RECONNECT_HOLD"
+        );
+        assert!(
+            !fn_body.contains("binary_is_installed_verified"),
+            "start_if_ready must verify SHA-256 on the worker thread, not synchronously on UI startup"
+        );
+    }
 }
