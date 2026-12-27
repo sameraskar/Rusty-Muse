@@ -120,10 +120,14 @@ fn win_hicon_bank() -> &'static WinHiconBank {
         let mut big = Vec::with_capacity(crate::icon_anim::FRAME_COUNT);
         for frame in 0..crate::icon_anim::FRAME_COUNT {
             let (sw, srgba) = bank.rgba_frame(small_size, frame);
-            let sh = rgba_to_hicon(srgba, sw, sw).map(|h| h.0 as isize).unwrap_or(0);
+            let sh = rgba_to_hicon(srgba, sw, sw)
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
             small.push(sh);
             let (bw, brgba) = bank.rgba_frame(big_size, frame);
-            let bh = rgba_to_hicon(brgba, bw, bw).map(|h| h.0 as isize).unwrap_or(0);
+            let bh = rgba_to_hicon(brgba, bw, bw)
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
             big.push(bh);
         }
         WinHiconBank { small, big }
@@ -312,7 +316,13 @@ mod tests {
             use windows::Win32::Foundation::{LPARAM, WPARAM};
             use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETICON};
             unsafe {
-                SendMessageW(hwnd, WM_GETICON, Some(WPARAM(kind as usize)), Some(LPARAM(0))).0
+                SendMessageW(
+                    hwnd,
+                    WM_GETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(0)),
+                )
+                .0
             }
         }
 
