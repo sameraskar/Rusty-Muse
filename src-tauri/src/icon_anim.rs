@@ -577,10 +577,14 @@ fn worker_loop(app: AppHandle) {
             } else {
                 match state.next_wakeup(now) {
                     Some(wait) => {
-                        let _ = ctrl.cvar.wait_timeout(state, wait);
+                        if ctrl.cvar.wait_timeout(state, wait).is_err() {
+                            return;
+                        }
                     }
                     None => {
-                        let _ = ctrl.cvar.wait(state);
+                        if ctrl.cvar.wait(state).is_err() {
+                            return;
+                        }
                     }
                 }
                 None

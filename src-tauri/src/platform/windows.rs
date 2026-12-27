@@ -22,7 +22,7 @@ pub fn tray_available() -> bool {
 /// True when Windows client-area animations ("Animation effects") are turned off.
 pub fn prefers_reduced_motion() -> bool {
     use core::ffi::c_void;
-    use windows::Win32::Foundation::BOOL;
+    use windows::core::BOOL;
     use windows::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
