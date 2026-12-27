@@ -1763,4 +1763,48 @@ mod tests {
             "stop_flag must interrupt an active slow reader"
         );
     }
+
+    // A16-04: oversized Content-Length with Expect: 100-continue must return
+    // 413 immediately without sending 100 Continue.
+    #[test]
+    fn oversized_content_length_with_expect_continue_gets_413_without_100_continue() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind 413 expect test");
+        let port = listener.local_addr().expect("addr").port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = stop.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            serve_connection(
+                stream,
+                Config::default,
+                port,
+                TEST_TOKEN,
+                "sess-413",
+                &server_stop,
+            );
+        });
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let _ = client.set_read_timeout(Some(Duration::from_secs(2)));
+        let req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nExpect: 100-continue\r\nContent-Length: 20000000\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).expect("write request");
+        let _ = client.flush();
+
+        let mut reply = String::new();
+        let _ = client.read_to_string(&mut reply);
+        drop(client);
+        let _ = server.join();
+        assert!(
+            !reply.contains("100 Continue"),
+            "oversized request must not receive 100 Continue, got: {reply:?}"
+        );
+        assert!(
+            reply.starts_with("HTTP/1.1 413"),
+            "oversized request must receive 413 immediately, got: {reply:?}"
+        );
+    }
 }

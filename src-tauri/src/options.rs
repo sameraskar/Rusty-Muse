@@ -1536,4 +1536,20 @@ mod tests {
         let reconnect_html = include_str!("../../ui/reconnect.html");
         assert!(reconnect_html.contains("<title>Rusty Muse tunnel reconnect needed</title>"));
     }
+
+    // A16-04: stable release.yml must verify Windows PE ProductName and
+    // transparent Design 2 icon, and NSIS fallback must match unquoted DisplayIcon.
+    #[test]
+    fn release_workflow_and_nsis_hook_verify_pe_and_unquoted_legacy_uninstall() {
+        let release_yml = include_str!("../../.github/workflows/release.yml");
+        assert!(
+            release_yml.contains("Verify Windows exe ProductName and Design 2 icon resource"),
+            "release.yml must verify Windows PE ProductName and Design 2 icon"
+        );
+        let nsh = include_str!("../windows/installer-hooks.nsh");
+        assert!(
+            nsh.contains(r#"$R8 == "$LOCALAPPDATA\Muse\${MAINBINARYNAME}.exe""#),
+            "installer-hooks.nsh fallback must also match unquoted DisplayIcon"
+        );
+    }
 }

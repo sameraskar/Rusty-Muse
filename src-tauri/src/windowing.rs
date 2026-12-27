@@ -1206,4 +1206,32 @@ mod tests {
         assert!(!exit_is_prevented_with_tray(false, false, true));
         assert!(!exit_is_prevented_with_tray(true, true, true));
     }
+
+    // A16-03: no-tray close and OS exit paths must stop the MCP server and
+    // tunnel cleanly, matching `quit`.
+    #[test]
+    fn no_tray_close_and_run_exit_stop_mcp_server_and_tunnel() {
+        let src = include_str!("windowing.rs");
+        let close_branch = src
+            .split("no tray icon, closing quits Rusty Muse")
+            .nth(1)
+            .and_then(|rest| rest.split("WindowEvent::Destroyed").next())
+            .expect("no-tray close branch");
+        assert!(
+            close_branch.contains("quit(app)")
+                || (close_branch.contains("crate::tunnel::stop()")
+                    && close_branch.contains("crate::mcp_server::stop()")),
+            "no-tray close must stop tunnel and MCP server cleanly"
+        );
+
+        let run_event = src
+            .split("pub fn on_run_event(")
+            .nth(1)
+            .and_then(|rest| rest.split("fn system_is_shutting_down(").next())
+            .expect("on_run_event body");
+        assert!(
+            run_event.contains("crate::mcp_server::stop()"),
+            "on_run_event exit branches must stop the MCP server cleanly"
+        );
+    }
 }
