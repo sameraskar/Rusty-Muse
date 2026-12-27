@@ -217,7 +217,7 @@ pub fn default_update_channel(version: &str) -> UpdateChannel {
     }
 }
 
-/// Everything Muse remembers between runs. Written as one hand editable JSON file.
+/// Everything Rusty Muse remembers between runs. Written as one hand editable JSON file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {

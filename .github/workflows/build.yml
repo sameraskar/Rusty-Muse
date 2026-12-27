@@ -255,7 +255,9 @@ jobs:
           (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
           test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
           file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
-          find "$tmpdir/squashfs-root/usr/share/applications" -name '*.desktop' | grep -q .
+          app_desktop=$(find "$tmpdir/squashfs-root/usr/share/applications" -maxdepth 1 -name '*.desktop' -print -quit)
+          test -n "$app_desktop"
+          grep -qx 'Name=Rusty Muse' "$app_desktop"
           find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | sort
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/16x16/apps/muse-wrapper.png"
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/32x32/apps/muse-wrapper.png"
@@ -266,11 +268,13 @@ jobs:
 
       - name: Install the deb and check every shared library resolves
         run: |
-          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print -quit)
+          test -n "$deb"
           dpkg-deb -I "$deb"
           sudo apt-get install -y "$PWD/$deb"
           pkg=$(dpkg-deb -f "$deb" Package)
           echo "package: $pkg"
+          test "$pkg" = "rusty-muse"
           dpkg -L "$pkg"
           desktop=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')
           test -n "$desktop"

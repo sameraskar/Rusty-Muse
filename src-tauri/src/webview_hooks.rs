@@ -923,7 +923,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_reload_dialog_waits_while_the_window_is_out_of_sight() {
-        // P7: no topmost dialog over other work while Muse is in the tray.
+        // P7: no topmost dialog over other work while Rusty Muse is in the tray.
         assert!(reload_dialog_now(Phase::Visible));
         for phase in [
             Phase::Minimized,

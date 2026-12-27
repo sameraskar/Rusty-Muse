@@ -20,6 +20,12 @@
           "libayatana-appindicator3-1",
           "librsvg2-2"
         ],
+        "replaces": [
+          "muse (<< 1.2.0-beta.15)"
+        ],
+        "conflicts": [
+          "muse (<< 1.2.0-beta.15)"
+        ],
         "section": "utils",
         "desktopTemplate": "linux/rusty-muse.desktop"
       }

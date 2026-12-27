@@ -1468,4 +1468,54 @@ mod tests {
             "options.js must reflect reduced_motion_active"
         );
     }
+
+    #[test]
+    fn product_display_name_is_rusty_muse_everywhere() {
+        let win_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("parse tauri.conf");
+        assert_eq!(
+            win_conf["productName"].as_str(),
+            Some("Rusty Muse"),
+            "tauri.conf.json productName must be Rusty Muse"
+        );
+        assert_eq!(
+            win_conf["identifier"].as_str(),
+            Some("com.samer.musewrapper"),
+            "tauri.conf.json identifier must stay com.samer.musewrapper for continuity"
+        );
+
+        let linux_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.linux.conf.json"))
+                .expect("parse tauri.linux.conf");
+        let replaces: Vec<&str> = linux_conf["bundle"]["linux"]["deb"]["replaces"]
+            .as_array()
+            .expect("deb.replaces array")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(
+            replaces.iter().any(|entry| entry.starts_with("muse ")),
+            "deb.replaces must upgrade legacy muse deb cleanly"
+        );
+
+        let desktop = include_str!("../linux/rusty-muse.desktop");
+        assert!(
+            desktop.lines().any(|line| line == "Name=Rusty Muse"),
+            "Linux desktop template must set Name=Rusty Muse"
+        );
+
+        let nsh = include_str!("../windows/installer-hooks.nsh");
+        assert!(
+            nsh.contains("SetLnkAppUserModelId")
+                && nsh.contains("IsShortcutTarget")
+                && nsh.contains("SHChangeNotify"),
+            "NSIS hook must stamp AUMID, guard legacy cleanup, and flush shell icon cache"
+        );
+
+        assert_eq!(crate::tray::DEFAULT_TOOLTIP, "Rusty Muse");
+        assert!(include_str!("../../ui/options.html").contains("<title>Rusty Options</title>"));
+        assert!(include_str!("../../ui/update.html").contains("<title>Rusty Muse Update</title>"));
+        let reconnect_html = include_str!("../../ui/reconnect.html");
+        assert!(reconnect_html.contains("<title>Rusty Muse tunnel reconnect needed</title>"));
+    }
 }

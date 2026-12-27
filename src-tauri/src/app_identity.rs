@@ -7,7 +7,7 @@
 //! HKCU AppUserModelId key for the name and icon. The bundled NSIS template
 //! writes the shortcut mark when it creates the shortcut, but it skips that on
 //! an update or a silent install and never repairs an existing one, so an
-//! upgraded Muse can be missing it. When the lookup fails
+//! upgraded Rusty Muse can be missing it. When the lookup fails
 //! CreateToastNotifierWithId returns 0x80070490 and no toast appears, which is
 //! what SAM_11 saw: "notification shown" in the log and nothing on screen.
 //! Every step here fails soft and logs what it found, so the next attempt says
@@ -104,8 +104,8 @@ pub fn identity_key(app_id: &str) -> String {
 pub fn candidate_paths(app_data: &Path) -> [PathBuf; 2] {
     let programs = app_data.join(r"Microsoft\Windows\Start Menu\Programs");
     [
-        programs.join("Muse").join("Muse.lnk"),
-        programs.join("Muse.lnk"),
+        programs.join(DISPLAY_NAME).join("Rusty Muse.lnk"),
+        programs.join("Rusty Muse.lnk"),
     ]
 }
 
@@ -127,11 +127,11 @@ mod tests {
         let [nested, flat] = candidate_paths(root);
         assert_eq!(
             nested,
-            root.join(r"Microsoft\Windows\Start Menu\Programs\Muse\Muse.lnk")
+            root.join(r"Microsoft\Windows\Start Menu\Programs\Rusty Muse\Rusty Muse.lnk")
         );
         assert_eq!(
             flat,
-            root.join(r"Microsoft\Windows\Start Menu\Programs\Muse.lnk")
+            root.join(r"Microsoft\Windows\Start Menu\Programs\Rusty Muse.lnk")
         );
     }
 

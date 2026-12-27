@@ -179,7 +179,9 @@ jobs:
           (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
           test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
           file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
-          find "$tmpdir/squashfs-root/usr/share/applications" -name '*.desktop' | grep -q .
+          app_desktop=$(find "$tmpdir/squashfs-root/usr/share/applications" -maxdepth 1 -name '*.desktop' -print -quit)
+          test -n "$app_desktop"
+          grep -qx 'Name=Rusty Muse' "$app_desktop"
           find "$tmpdir/squashfs-root/usr/share/icons" -name 'muse-wrapper.png' | sort
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/16x16/apps/muse-wrapper.png"
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/32x32/apps/muse-wrapper.png"
@@ -198,6 +200,7 @@ jobs:
           dpkg-deb -I "$deb"
           sudo apt-get install -y "$PWD/$deb"
           pkg=$(dpkg-deb -f "$deb" Package)
+          test "$pkg" = "rusty-muse"
           dpkg -L "$pkg"
           desktop=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/.*\.desktop$')
           test -n "$desktop"
@@ -220,23 +223,29 @@ jobs:
           done < <(dpkg -L "$pkg" | grep -E '^/usr/(bin|lib)/')
           test "$missing" -eq 0
 
-      # Stable keeps the bundler's own names. The Windows name is fixed by
-      # AGENTS.md; latest.json points at these exact files.
+      # Stable attaches the documented release filenames; latest.json points at
+      # these exact files even while productName is "Rusty Muse".
       - name: Collect the Windows installer
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           set -euo pipefail
           dir=src-tauri/target/release/bundle/nsis
-          exe="Muse_${VERSION}_x64-setup.exe"
           echo "built:"
           find "$dir" -maxdepth 1 -type f
-          if [[ ! -s "$dir/$exe" || ! -s "$dir/$exe.sig" ]]; then
-            echo "::error::expected $dir/$exe and its .sig"
+          mapfile -t installers < <(find "$dir" -maxdepth 1 -type f -name '*.exe')
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "::error::expected exactly one NSIS installer, found ${#installers[@]}"
+            exit 1
+          fi
+          sig="${installers[0]}.sig"
+          if [[ ! -s "$sig" ]]; then
+            echo "::error::expected signature next to ${installers[0]}"
             exit 1
           fi
           mkdir -p dist
-          cp "$dir/$exe" "$dir/$exe.sig" dist/
+          cp "${installers[0]}" "dist/Muse_${VERSION}_x64-setup.exe"
+          cp "$sig" "dist/Muse_${VERSION}_x64-setup.exe.sig"
 
       - name: Collect the Linux packages
         if: matrix.os == 'ubuntu-22.04'
@@ -245,16 +254,18 @@ jobs:
           set -euo pipefail
           deb_dir=src-tauri/target/release/bundle/deb
           app_dir=src-tauri/target/release/bundle/appimage
-          deb="Muse_${VERSION}_amd64.deb"
-          app="Muse_${VERSION}_amd64.AppImage"
           echo "built:"
           find "$deb_dir" "$app_dir" -maxdepth 1 -type f
-          if [[ ! -s "$deb_dir/$deb" || ! -s "$app_dir/$app" || ! -s "$app_dir/$app.sig" ]]; then
-            echo "::error::expected $deb_dir/$deb, $app_dir/$app and its .sig"
+          deb=$(find "$deb_dir" -maxdepth 1 -type f -name '*.deb' -print -quit)
+          app=$(find "$app_dir" -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          if [[ -z "$deb" || -z "$app" || ! -s "$app.sig" ]]; then
+            echo "::error::expected .deb, .AppImage and .AppImage.sig"
             exit 1
           fi
           mkdir -p dist
-          cp "$deb_dir/$deb" "$app_dir/$app" "$app_dir/$app.sig" dist/
+          cp "$deb" "dist/Muse_${VERSION}_amd64.deb"
+          cp "$app" "dist/Muse_${VERSION}_amd64.AppImage"
+          cp "$app.sig" "dist/Muse_${VERSION}_amd64.AppImage.sig"
 
       - name: Upload build assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
