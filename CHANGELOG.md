@@ -3,6 +3,32 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.15] - 2026-12-27
+Fixes both owner-found defects from `1.2.0-beta.14` (app display name and
+Windows taskbar icon). Stable Windows `1.1.6` and `latest.json` remain
+untouched.
+- Display name identity (`Rusty Muse` everywhere): changed `productName` in
+  `src-tauri/tauri.conf.json` from `Muse` to `Rusty Muse` while keeping
+  `identifier` (`com.samer.musewrapper`), `muse-wrapper` binary name and all
+  config/profile paths unchanged. Updated `src-tauri/windows/installer-hooks.nsh`
+  to create and stamp `Rusty Muse.lnk` even on `/UPDATE` auto-updates, safely
+  remove legacy `Muse` shortcuts, `%LOCALAPPDATA%\Muse` folder, uninstall
+  entry and `Run` autostart value only when owned by `muse-wrapper.exe`, and
+  call `SHChangeNotify(SHCNE_ASSOCCHANGED)` to flush the shell icon cache.
+  Updated `src-tauri/src/app_identity.rs` shortcut paths, Linux `.deb` package
+  name (`rusty-muse` with `Replaces`/`Conflicts` on `muse (<< 1.2.0-beta.15)`),
+  AppImage `.desktop` verification (`Name=Rusty Muse`), and `release.yml`
+  stable asset collection.
+- Windows taskbar icon (`ICON_BIG` + `ICON_SMALL`): replaced Tauri's
+  `window.set_icon()` call (which only sent `WM_SETICON(ICON_SMALL)` via
+  `tao::set_window_icon` and left `ICON_BIG` unset at `0x0`) with a pre-built
+  32-bit BGRA Win32 `HICON` bank in `src-tauri/src/platform/windows.rs` that
+  sends `WM_SETICON` for both `ICON_BIG` and `ICON_SMALL` on startup, tray
+  hover and hourly morph frames. Applied static Design 2 `ICON_BIG`/`ICON_SMALL`
+  to secondary windows (`Rusty Options`, `Update`, `Reconnect`), added Win32
+  `WM_SETICON`/`WM_GETICON` unit tests, and added CI verification of compiled
+  PE `ProductName`, `FileDescription` and Design 2 icon resources.
+
 ## [1.2.0-beta.14] - 2026-12-27
 Final feature prerelease before stable `1.2.0`: introduces the vector-clean
 Bauhaus RM line icon set (Design 2 permanent icon) and native tray + taskbar
