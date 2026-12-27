@@ -2326,8 +2326,11 @@ mod tests {
             .expect("start_worker body");
         let set_pos = fn_body
             .find("set_state(\n        \"starting\",")
+            .or_else(|| fn_body.find("set_state(\n            \"starting\","))
             .or_else(|| fn_body.find(r#"set_state("starting","#));
-        let spawn_pos = fn_body.find(".spawn(move ||").expect("spawn in start_worker");
+        let spawn_pos = fn_body
+            .find(".spawn(move ||")
+            .expect("spawn in start_worker");
         assert!(
             set_pos.is_some_and(|p| p < spawn_pos),
             "start_worker must transition phase to starting before spawning worker thread"
