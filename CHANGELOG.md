@@ -3,6 +3,34 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.17] - 2026-12-27
+Final pre-merge deep-audit fix prerelease on `beta`. Stable Windows `1.1.6`
+and `latest.json` remain untouched.
+- A16-01 (High, owner-found): fixed enabled built-in Cloudflare tunnel being
+  turned off across in-app updates. Removed `RECONNECT_HOLD`, updated
+  `reconnect_ui::prepare_config()` and `finish()` so they clear the one-time
+  `tunnel_reconnect_pending` marker without ever overwriting `tunnel_enabled`,
+  moved `mcp_server::reconcile()` ahead of `reconnect_ui::show_on_startup()` in
+  `windowing::setup()`, sanitized blank `tunnel_reconnect_pending` values in
+  `Config::sanitize()`, and updated `ui/reconnect.html` / `ui/reconnect.js` to
+  auto-poll the restarted tunnel and display the fresh rotated Connector URL
+  and masked bearer token automatically while disabled tunnels stay disabled.
+- A16-02 (Medium): moved startup `cloudflared` FIPS 180-4 SHA-256 verification
+  off the main UI / Options IPC thread onto the background `muse-tunnel` worker
+  (eliminating double-hashing of ~56 MB on startup and preventing unrelated
+  Options edits from silently retrying an `error`-phase tunnel) while still
+  failing closed without silent downloads if the pinned binary is missing or
+  tampered.
+- A16-03 (Medium): routed Linux no-tray close through `windowing::quit()` and
+  stopped `mcp_server` in `RunEvent::ExitRequested` / `RunEvent::Exit` so the
+  MCP bridge, tunnel, icon worker and Options window tear down cleanly.
+- A16-04 (Low): added the Windows PE `ProductName` and transparent Design 2
+  icon check to `.github/workflows/release.yml`, matched unquoted `DisplayIcon`
+  in `src-tauri/windows/installer-hooks.nsh` legacy fallback cleanup, and
+  rejected `POST /mcp` requests with `Content-Length > 10 MB` and
+  `Expect: 100-continue` directly with `413 Payload Too Large` before sending
+  `100 Continue`.
+
 ## [1.2.0-beta.16] - 2026-12-27
 Final pre-merge polish prerelease on `beta`: transparent Bauhaus RM icon
 everywhere and slower `2200 ms` morph animation. Stable Windows `1.1.6` and

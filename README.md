@@ -204,7 +204,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.16`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.17`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -264,7 +264,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.16`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.17`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -272,10 +272,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.16-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.17-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.16-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.16-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc

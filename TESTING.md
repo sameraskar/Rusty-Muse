@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.16` (`Rusty-Muse-1.2.0-beta.16-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.17` (`Rusty-Muse-1.2.0-beta.17-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,19 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.17
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.17-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.16`) and record pass or fail only after running them. Earlier
+open beta rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.17-A (Enabled tunnel survives update and auto-restarts) | With MCP bridge + built-in tunnel enabled on `1.2.0-beta.16`, accept the signed update to `1.2.0-beta.17`; watch startup without clicking Enable tunnel | Rusty Muse starts `1.2.0-beta.17`, restarts the built-in tunnel automatically with a fresh rotated Connector URL and bearer token, shows the **Tunnel reconnect needed** popup once with live progress and copyable new values, and closing the popup keeps the tunnel running (`tunnel_enabled: true` in `config.json`) | not run |
+| beta.17-B (Enabled tunnel survives normal quit/relaunch and rotated values work) | Quit Rusty Muse from the tray while the tunnel is enabled, relaunch, open **Rusty Options**, copy the rotated Connector URL and bearer token into muse.ai | Tunnel restarts automatically on launch without clicking Enable tunnel, URL and token are new, and muse.ai connects cleanly | not run |
+| beta.17-C (Disabled tunnel stays disabled across restart and Options edits) | Click **Stop tunnel** in **Rusty Options**, quit and relaunch Rusty Muse; also verify unrelated Options changes (zoom, icon animation) do not restart a stopped or errored tunnel | Tunnel stays `Disabled` after relaunch (`tunnel_enabled: false`, zero `cloudflared` process) | not run |
 
 ## Owner machine tests for 1.2.0-beta.16
 
@@ -343,7 +356,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.16-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.17-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find
