@@ -2312,4 +2312,25 @@ mod tests {
             AutoStartAction::ReportMissingBinary
         );
     }
+
+    // A16-05 (caught in fresh re-audit): start_worker must set phase to
+    // "starting" before spawning the background thread so reconnect.js and
+    // options.js never poll "disabled" while SHA-256 verification runs.
+    #[test]
+    fn start_worker_sets_starting_phase_before_spawning_worker_thread() {
+        let src = include_str!("tunnel.rs");
+        let fn_body = src
+            .split("fn start_worker(")
+            .nth(1)
+            .and_then(|rest| rest.split("struct WorkerGuard").next())
+            .expect("start_worker body");
+        let set_pos = fn_body
+            .find("set_state(\n        \"starting\",")
+            .or_else(|| fn_body.find(r#"set_state("starting","#));
+        let spawn_pos = fn_body.find(".spawn(move ||").expect("spawn in start_worker");
+        assert!(
+            set_pos.is_some_and(|p| p < spawn_pos),
+            "start_worker must transition phase to starting before spawning worker thread"
+        );
+    }
 }
