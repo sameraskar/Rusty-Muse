@@ -115,6 +115,42 @@ jobs:
         shell: bash
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
 
+      - name: Verify Windows exe ProductName and Design 2 icon resource
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          function Diff-Bitmaps($b1, $b2) {
+            $sum = 0.0; $n = $b1.Width * $b1.Height
+            for ($y = 0; $y -lt $b1.Height; $y++) {
+              for ($x = 0; $x -lt $b1.Width; $x++) {
+                $c1 = $b1.GetPixel($x, $y); $c2 = $b2.GetPixel($x, $y)
+                $sum += [Math]::Abs($c1.R - $c2.R) + [Math]::Abs($c1.G - $c2.G) + [Math]::Abs($c1.B - $c2.B) + [Math]::Abs($c1.A - $c2.A)
+              }
+            }
+            return $sum / ($n * 4.0)
+          }
+          $d1 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-00.png").Path)
+          $d2 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-16.png").Path)
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS installer not found" }
+          foreach ($path in @((Resolve-Path "src-tauri/target/release/muse-wrapper.exe").Path, $nsis.FullName)) {
+            $vi = (Get-Item $path).VersionInfo
+            Write-Output "Checking $path ProductName='$($vi.ProductName)' FileDescription='$($vi.FileDescription)'"
+            if ($vi.ProductName -ne 'Rusty Muse') { throw "Unexpected ProductName '$($vi.ProductName)' in $path" }
+            if ($vi.FileDescription -ne 'Rusty Muse') { throw "Unexpected FileDescription '$($vi.FileDescription)' in $path" }
+            $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
+            $bmp = $ico.ToBitmap()
+            $dist1 = [Math]::Round((Diff-Bitmaps $bmp $d1), 2)
+            $dist2 = [Math]::Round((Diff-Bitmaps $bmp $d2), 2)
+            $cornerA = $bmp.GetPixel(0, 0).A
+            Write-Output "  icon=$($bmp.Width)x$($bmp.Height) cornerA=$cornerA dist_d1=$dist1 dist_d2=$dist2"
+            $bmp.Dispose(); $ico.Dispose()
+            if ($cornerA -ne 0) { throw "Expected transparent corner in $path icon, got alpha=$cornerA" }
+            if ($dist2 -ge $dist1 -or $dist2 -gt 18.0) { throw "Embedded icon in $path does not match Design 2 (dist_d1=$dist1 dist_d2=$dist2)" }
+          }
+          $d1.Dispose(); $d2.Dispose()
+
       - name: Read the version and short commit
         id: version
         shell: bash

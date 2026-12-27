@@ -200,6 +200,16 @@ pub fn preferred_icon_sizes() -> (u16, u16) {
     (32, 48)
 }
 
+/// Applies the pre-rendered morph frame to the GTK window icon (best effort
+/// per desktop compositor).
+pub fn set_window_icon_frame(window: &WebviewWindow, frame: usize) {
+    let (_, window_size) = preferred_icon_sizes();
+    let img = crate::icon_anim::frame_bank().image(window_size, frame);
+    if let Err(error) = window.set_icon(img) {
+        log::debug!("could not swap the window icon: {error}");
+    }
+}
+
 /// True only when tray construction succeeded AND a StatusNotifierWatcher host
 /// owns the D-Bus name on the session bus (F-02).
 pub fn linux_tray_usable(build_ok: bool, watcher_present: bool) -> bool {

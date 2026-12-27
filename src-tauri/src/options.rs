@@ -243,6 +243,7 @@ pub fn open(app: &AppHandle) {
     match result {
         Ok((window, guard)) => {
             crate::own_ui::attach_guard_until_destroyed(&window, guard);
+            crate::icon_anim::set_static_window_icon(&window);
             let _ = window.show();
             let _ = window.set_focus();
             log::info!("Rusty Options window opened");

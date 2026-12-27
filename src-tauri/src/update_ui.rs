@@ -126,6 +126,7 @@ pub fn ask_update(app: &AppHandle, offer: UpdateOffer) -> Option<Choice> {
     };
 
     crate::own_ui::attach_guard_until_destroyed(&window, guard);
+    crate::icon_anim::set_static_window_icon(&window);
     window.on_window_event(|event| {
         if matches!(event, WindowEvent::Destroyed) {
             finish_pending(Choice::Later);

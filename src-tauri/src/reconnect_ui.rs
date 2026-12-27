@@ -221,6 +221,7 @@ pub fn open(app: &AppHandle, version: String) {
     };
 
     crate::own_ui::attach_guard_until_destroyed(&window, guard);
+    crate::icon_anim::set_static_window_icon(&window);
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {

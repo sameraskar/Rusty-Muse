@@ -50,6 +50,17 @@ impl FrameBank {
         };
         Image::new_owned(list[index].clone(), actual_size, actual_size)
     }
+
+    #[cfg(windows)]
+    pub fn rgba_frame(&self, size: u16, frame: usize) -> (u32, &[u8]) {
+        let index = frame.min(DESIGN_2_FRAME);
+        let (actual_size, list) = match size {
+            16 => (16u32, &self.frames_16),
+            48 => (48u32, &self.frames_48),
+            _ => (32u32, &self.frames_32),
+        };
+        (actual_size, &list[index])
+    }
 }
 
 /// Decodes the embedded PackBits-style RGBA RLE archive (`icons/anim/frames.bin`).
@@ -446,6 +457,13 @@ pub fn initial_tray_icon(enabled: bool, reduced_motion: bool) -> Image<'static> 
     frame_bank().image(tray_size, frame)
 }
 
+/// Applies the permanent static Design 2 icon (both `ICON_BIG` and `ICON_SMALL`
+/// on Windows) to secondary local windows such as Rusty Options, Update, and
+/// Tunnel Reconnect.
+pub fn set_static_window_icon(window: &WebviewWindow) {
+    crate::platform::set_window_icon_frame(window, DESIGN_2_FRAME);
+}
+
 /// Applies the appropriate initial or current icon to a newly created main
 /// window and resumes window swaps if the window was previously destroyed.
 pub fn on_window_created(window: &WebviewWindow, enabled: bool) {
@@ -459,10 +477,7 @@ pub fn on_window_created(window: &WebviewWindow, enabled: bool) {
     } else {
         DESIGN_2_FRAME
     };
-    let (_, window_size) = crate::platform::preferred_icon_sizes();
-    if let Err(error) = window.set_icon(frame_bank().image(window_size, frame)) {
-        log::debug!("could not set initial window icon: {error}");
-    }
+    crate::platform::set_window_icon_frame(window, frame);
 }
 
 /// Pauses window icon swaps while the window is destroyed to tray; tray swaps
@@ -618,12 +633,10 @@ fn apply_swap(app: &AppHandle, swap: FrameSwap) {
         return;
     }
     let bank = frame_bank();
-    let (tray_size, window_size) = crate::platform::preferred_icon_sizes();
+    let (tray_size, _) = crate::platform::preferred_icon_sizes();
     let tray_img = swap.targets.tray.then(|| bank.image(tray_size, swap.frame));
-    let win_img = swap
-        .targets
-        .window
-        .then(|| bank.image(window_size, swap.frame));
+    let update_window = swap.targets.window;
+    let frame = swap.frame;
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if is_stopped() {
@@ -632,11 +645,9 @@ fn apply_swap(app: &AppHandle, swap: FrameSwap) {
         if let Some(img) = tray_img {
             crate::tray::set_icon(&app_handle, img);
         }
-        if let Some(img) = win_img {
+        if update_window {
             if let Some(window) = app_handle.get_webview_window(crate::state::WINDOW_LABEL) {
-                if let Err(error) = window.set_icon(img) {
-                    log::debug!("could not swap the window icon: {error}");
-                }
+                crate::platform::set_window_icon_frame(&window, frame);
             }
         }
     });
@@ -889,5 +900,28 @@ mod tests {
         assert!(!state.on_hover(t0 + HOVER_REST * 2, false));
         assert!(state.poll_due(t0 + HOURLY_INTERVAL * 2, false).is_none());
         assert!(state.set_enabled(t0, true).is_none());
+    }
+
+    #[test]
+    fn morph_sequence_dispatches_all_17_frames_to_window_and_tray_together() {
+        let t0 = Instant::now();
+        let mut state = IconAnimState::new(t0, true, false, true, true);
+        let _ = state.on_startup(t0, false);
+        let (startup_swaps, _) = drain_morph(&mut state, t0, false);
+        let startup_frames: Vec<usize> = startup_swaps.iter().map(|s| s.frame).collect();
+        let expected: Vec<usize> = (0..FRAME_COUNT).collect();
+        assert_eq!(startup_frames, expected);
+        assert!(startup_swaps
+            .iter()
+            .all(|s| s.targets.tray && s.targets.window));
+
+        let t60 = t0 + HOVER_REST;
+        assert!(state.on_hover(t60, false));
+        let (hover_swaps, _) = drain_morph(&mut state, t60, false);
+        let hover_frames: Vec<usize> = hover_swaps.iter().map(|s| s.frame).collect();
+        assert_eq!(hover_frames, expected);
+        assert!(hover_swaps
+            .iter()
+            .all(|s| s.targets.tray && s.targets.window));
     }
 }
