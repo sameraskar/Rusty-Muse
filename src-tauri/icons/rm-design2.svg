@@ -1,19 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="rmGrad" x1="120" y1="512" x2="900" y2="480" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#cc481c"/>
-      <stop offset="36%" stop-color="#e47230"/>
-      <stop offset="72%" stop-color="#f5a662"/>
-      <stop offset="100%" stop-color="#e0763a"/>
+    <linearGradient id="rmGrad" x1="80.8" y1="512" x2="938.8" y2="476.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c24214"/>
+      <stop offset="36%" stop-color="#d85a1c"/>
+      <stop offset="72%" stop-color="#d46c26"/>
+      <stop offset="100%" stop-color="#be5a1c"/>
     </linearGradient>
   </defs>
-  <rect x="12" y="12" width="1000" height="1000" rx="180" fill="#080809"/>
-  <g fill="none" stroke="url(#rmGrad)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="294" cy="412" r="160"/>
-    <path d="M 310 571 L 430 774 L 542 304 L 654 774 L 822 236 C 842 230 846 296 858 774"/>
+  <g fill="none" stroke="url(#rmGrad)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="272.2" cy="402" r="176"/>
+    <path d="M 289.8 576.9 L 421.8 800.2 L 545 283.2 L 668.2 800.2 L 853 208.4 C 875 201.8 879.4 274.4 892.6 800.2"/>
   </g>
   <g fill="url(#rmGrad)">
-    <circle cx="250" cy="404" r="19"/>
-    <circle cx="338" cy="404" r="19"/>
+    <circle cx="223.8" cy="393.2" r="21.9"/>
+    <circle cx="320.6" cy="393.2" r="21.9"/>
   </g>
 </svg>

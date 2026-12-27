@@ -206,7 +206,7 @@ jobs:
             return $sum / ($n * 4.0)
           }
           $d1 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-00.png").Path)
-          $d2 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-16.png").Path)
+          $d2 = [System.Drawing.Bitmap]::new((Resolve-Path "src-tauri/icons/anim/32/frame-40.png").Path)
           $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
           if (-not $nsis) { throw "NSIS installer not found" }
           foreach ($path in @((Resolve-Path "src-tauri/target/release/muse-wrapper.exe").Path, $nsis.FullName)) {
@@ -218,11 +218,19 @@ jobs:
             $bmp = $ico.ToBitmap()
             $dist1 = [Math]::Round((Diff-Bitmaps $bmp $d1), 2)
             $dist2 = [Math]::Round((Diff-Bitmaps $bmp $d2), 2)
-            $cornerA = $bmp.GetPixel(0, 0).A
-            Write-Output "  icon=$($bmp.Width)x$($bmp.Height) cornerA=$cornerA dist_d1=$dist1 dist_d2=$dist2"
+            $corners = @($bmp.GetPixel(0, 0).A, $bmp.GetPixel($bmp.Width - 1, 0).A, $bmp.GetPixel(0, $bmp.Height - 1).A, $bmp.GetPixel($bmp.Width - 1, $bmp.Height - 1).A)
+            $trans = 0
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) {
+                if ($bmp.GetPixel($x, $y).A -lt 16) { $trans++ }
+              }
+            }
+            $transPct = [Math]::Round(100.0 * $trans / ($bmp.Width * $bmp.Height), 1)
+            Write-Output "  icon=$($bmp.Width)x$($bmp.Height) corners=$($corners -join ',') trans=$transPct% dist_d1=$dist1 dist_d2=$dist2"
             $bmp.Dispose(); $ico.Dispose()
-            if ($cornerA -ne 0) { throw "Expected transparent corner in $path icon, got alpha=$cornerA" }
-            if ($dist2 -ge $dist1 -or $dist2 -gt 18.0) { throw "Embedded icon in $path does not match Design 2 (dist_d1=$dist1 dist_d2=$dist2)" }
+            if (($corners | Where-Object { $_ -ne 0 }).Count -gt 0) { throw "Expected all 4 corners transparent in $path icon, got $($corners -join ',')" }
+            if ($transPct -lt 55.0) { throw "Expected transparent background (>=55%) in $path icon, got $transPct%" }
+            if ($dist2 -ge $dist1 -or $dist2 -gt 24.0) { throw "Embedded icon in $path does not match transparent Design 2 (dist_d1=$dist1 dist_d2=$dist2)" }
           }
           $d1.Dispose(); $d2.Dispose()
 

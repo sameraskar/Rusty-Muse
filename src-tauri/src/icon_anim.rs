@@ -1,10 +1,11 @@
 //! Animated Bauhaus RM line icon controller for tray and window/taskbar icons.
 //!
-//! Pre-rendered morph frames (17 frames from Design 1 to Design 2 at 16, 32 and
-//! 48 px) are embedded in the binary and decoded once on first use into memory.
-//! No WebView, no page injection, no network, no new permissions and no busy
-//! render loop: a single idle timer thread sleeps on a Condvar until the next
-//! morph frame, hover replay, hourly animation, toggle change or quit.
+//! Pre-rendered morph frames (41 transparent frames from Design 1 to Design 2
+//! at 16, 32 and 48 px) are embedded in the binary and decoded once on first
+//! use into memory. No WebView, no page injection, no network, no new
+//! permissions and no busy render loop: a single idle timer thread sleeps on a
+//! Condvar until the next morph frame, hover replay, hourly animation, toggle
+//! change or quit.
 
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
@@ -13,13 +14,13 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-pub const FRAME_COUNT: usize = 17;
+pub const FRAME_COUNT: usize = 41;
 pub const DESIGN_1_FRAME: usize = 0;
 pub const DESIGN_2_FRAME: usize = FRAME_COUNT - 1;
-/// Time between consecutive morph frames. 16 steps x 62 ms = 992 ms (within
-/// the 900 to 1100 ms target window).
-pub const FRAME_STEP: Duration = Duration::from_millis(62);
-pub const MORPH_DURATION: Duration = Duration::from_millis(62 * (FRAME_COUNT as u64 - 1));
+/// Time between consecutive morph frames. 40 steps x 55 ms = 2200 ms (within
+/// the 2000 to 2400 ms target window).
+pub const FRAME_STEP: Duration = Duration::from_millis(55);
+pub const MORPH_DURATION: Duration = Duration::from_millis(55 * (FRAME_COUNT as u64 - 1));
 /// Brief pause on Design 1 at startup so the taskbar and tray paint frame 0
 /// before morphing into Design 2.
 pub const STARTUP_SETTLE: Duration = Duration::from_millis(160);
@@ -664,7 +665,7 @@ mod tests {
     ) -> (Vec<FrameSwap>, Instant) {
         let mut swaps = Vec::new();
         let mut now = start;
-        for _ in 0..64 {
+        for _ in 0..128 {
             if !state.is_playing() {
                 break;
             }
@@ -679,30 +680,110 @@ mod tests {
     }
 
     #[test]
-    fn decode_embedded_frames_bin_verifies_sizes_anchors_and_corners() {
+    fn decode_embedded_frames_bin_verifies_sizes_transparency_and_duration() {
         let bank = decode_frames_bin(FRAMES_BIN).expect("decode frames.bin");
         assert_eq!(bank.frames_16.len(), FRAME_COUNT);
         assert_eq!(bank.frames_32.len(), FRAME_COUNT);
         assert_eq!(bank.frames_48.len(), FRAME_COUNT);
 
-        for (size, list) in [
-            (16usize, &bank.frames_16),
-            (32usize, &bank.frames_32),
-            (48usize, &bank.frames_48),
+        for (size, min_trans_pct, list) in [
+            (16usize, 45usize, &bank.frames_16),
+            (32usize, 60usize, &bank.frames_32),
+            (48usize, 60usize, &bank.frames_48),
         ] {
             let expected_len = size * size * 4;
+            let corners = [
+                0,
+                (size - 1) * 4,
+                ((size - 1) * size) * 4,
+                ((size - 1) * size + (size - 1)) * 4,
+            ];
             for (idx, frame) in list.iter().enumerate() {
                 assert_eq!(frame.len(), expected_len, "size {size} frame {idx} bytes");
-                // Top-left corner pixel must remain transparent (squircle mask).
-                assert_eq!(frame[3], 0, "size {size} frame {idx} corner alpha");
+                for offset in corners {
+                    assert_eq!(frame[offset + 3], 0, "size {size} frame {idx} corner alpha");
+                }
+                let transparent = frame.chunks_exact(4).filter(|px| px[3] == 0).count();
+                let pct = transparent * 100 / (size * size);
+                assert!(
+                    pct >= min_trans_pct,
+                    "size {size} frame {idx} transparent {pct}% below {min_trans_pct}%"
+                );
             }
             // Design 1 and Design 2 must be visibly distinct frames.
             assert_ne!(list[DESIGN_1_FRAME], list[DESIGN_2_FRAME], "s={size}");
         }
 
-        // Morph duration stays within the specified 900 to 1100 ms range.
+        // Morph duration stays at 2200 ms within the 2000 to 2400 ms range.
         let ms = MORPH_DURATION.as_millis();
-        assert!((900..=1100).contains(&ms), "morph {ms}ms outside range");
+        assert_eq!(ms, 2200);
+        assert!((2000..=2400).contains(&ms), "morph {ms}ms outside range");
+    }
+
+    #[test]
+    fn transparent_icons_meet_dark_and_light_taskbar_contrast_at_16px_and_32px() {
+        fn lin(channel: f64) -> f64 {
+            let c = channel / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn lum(r: f64, g: f64, b: f64) -> f64 {
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
+        fn contrast(a: f64, b: f64) -> f64 {
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+
+        let bank = decode_frames_bin(FRAMES_BIN).expect("decode frames.bin");
+        let lum_dark = lum(28.0, 28.0, 28.0);
+        let lum_light = lum(243.0, 243.0, 243.0);
+
+        for (size, list) in [(16usize, &bank.frames_16), (32usize, &bank.frames_32)] {
+            for frame_idx in [DESIGN_1_FRAME, DESIGN_2_FRAME] {
+                let mut sum_dark = 0.0;
+                let mut sum_light = 0.0;
+                let mut strong_fg = 0usize;
+                for px in list[frame_idx].chunks_exact(4) {
+                    if px[3] < 180 {
+                        continue;
+                    }
+                    let af = f64::from(px[3]) / 255.0;
+                    let r = f64::from(px[0]);
+                    let g = f64::from(px[1]);
+                    let b = f64::from(px[2]);
+                    let ld = lum(
+                        r * af + 28.0 * (1.0 - af),
+                        g * af + 28.0 * (1.0 - af),
+                        b * af + 28.0 * (1.0 - af),
+                    );
+                    let ll = lum(
+                        r * af + 243.0 * (1.0 - af),
+                        g * af + 243.0 * (1.0 - af),
+                        b * af + 243.0 * (1.0 - af),
+                    );
+                    sum_dark += contrast(ld, lum_dark);
+                    sum_light += contrast(ll, lum_light);
+                    strong_fg += 1;
+                }
+                assert!(
+                    strong_fg >= 30,
+                    "size {size} frame {frame_idx} too few opaque strokes ({strong_fg})"
+                );
+                let mean_dark = sum_dark / strong_fg as f64;
+                let mean_light = sum_light / strong_fg as f64;
+                assert!(
+                    mean_dark >= 3.0,
+                    "size {size} frame {frame_idx} dark contrast {mean_dark:.2}:1 < 3.0:1"
+                );
+                assert!(
+                    mean_light >= 3.0,
+                    "size {size} frame {frame_idx} light contrast {mean_light:.2}:1 < 3.0:1"
+                );
+            }
+        }
     }
 
     #[test]
@@ -903,7 +984,7 @@ mod tests {
     }
 
     #[test]
-    fn morph_sequence_dispatches_all_17_frames_to_window_and_tray_together() {
+    fn morph_sequence_dispatches_all_frames_to_window_and_tray_together() {
         let t0 = Instant::now();
         let mut state = IconAnimState::new(t0, true, false, true, true);
         let _ = state.on_startup(t0, false);

@@ -1304,7 +1304,12 @@ mod tests {
         assert_ne!(
             source_bytes.len(),
             369_487,
-            "icon-source.png must be updated from Concept C to Design 2"
+            "icon-source.png must be updated from Concept C to transparent Design 2"
+        );
+        assert_ne!(
+            source_bytes.len(),
+            60_397,
+            "icon-source.png must be updated from black-background Design 2 to transparent Design 2"
         );
         assert!(
             !root.join("icon-source.svg").exists(),
@@ -1333,10 +1338,14 @@ mod tests {
                 svg.contains("<svg") && svg.contains("<circle") && svg.contains("<path"),
                 "vector {svg_name} must contain clean SVG paths"
             );
+            assert!(
+                !svg.contains("<rect"),
+                "vector {svg_name} must have a transparent background without a rect box"
+            );
         }
         let anim_dir = icons_dir.join("anim");
         for size in [16u32, 32, 48] {
-            for frame in 0u8..=16 {
+            for frame in 0u8..=40 {
                 let path = anim_dir.join(format!("{size}/frame-{frame:02}.png"));
                 assert_eq!(
                     read_png_ihdr(&path),
@@ -1348,7 +1357,7 @@ mod tests {
         }
         let pack = std::fs::read(anim_dir.join("frames.bin")).expect("read anim/frames.bin");
         assert_eq!(&pack[..4], b"RMIA", "invalid anim/frames.bin magic");
-        assert_eq!((pack[4], pack[5], pack[6]), (1, 17, 3));
+        assert_eq!((pack[4], pack[5], pack[6]), (1, 41, 3));
 
         let ico = std::fs::read(icons_dir.join("icon.ico")).expect("read icons/icon.ico");
         assert!(
