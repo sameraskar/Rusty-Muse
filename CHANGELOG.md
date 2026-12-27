@@ -30,6 +30,10 @@ and `latest.json` remain untouched.
   rejected `POST /mcp` requests with `Content-Length > 10 MB` and
   `Expect: 100-continue` directly with `413 Payload Too Large` before sending
   `100 Continue`.
+- A16-05 (Medium, caught in fresh re-audit): transitioned the tunnel runtime
+  phase to `starting` before spawning the `muse-tunnel` worker thread so
+  `ui/reconnect.js` and `ui/options.js` never observe a stale `disabled` phase
+  while background `cloudflared` SHA-256 verification runs.
 
 ## [1.2.0-beta.16] - 2026-12-27
 Final pre-merge polish prerelease on `beta`: transparent Bauhaus RM icon

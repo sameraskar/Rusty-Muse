@@ -842,6 +842,16 @@ fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
     let dir = tunnel_dir(app);
     let app_clone = app.clone();
 
+    if GENERATION.load(Ordering::SeqCst) == gen {
+        set_state(
+            "starting",
+            "Verifying cloudflared and starting built-in tunnel...",
+            None,
+            false,
+        );
+        options::notify_changed(app);
+    }
+
     let spawned = thread::Builder::new()
         .name("muse-tunnel".to_string())
         .spawn(move || {
@@ -863,7 +873,12 @@ fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
         });
     if let Err(error) = spawned {
         let _ = ACTIVE_GEN.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
-        return Err(format!("could not spawn tunnel worker: {error}"));
+        let msg = format!("could not spawn tunnel worker: {error}");
+        if GENERATION.load(Ordering::SeqCst) == gen {
+            set_state("error", &msg, None, false);
+            options::notify_changed(app);
+        }
+        return Err(msg);
     }
     Ok(())
 }
@@ -2318,7 +2333,7 @@ mod tests {
     // options.js never poll "disabled" while SHA-256 verification runs.
     #[test]
     fn start_worker_sets_starting_phase_before_spawning_worker_thread() {
-        let src = include_str!("tunnel.rs");
+        let src = include_str!("tunnel.rs").replace('\r', "");
         let fn_body = src
             .split("fn start_worker(")
             .nth(1)
