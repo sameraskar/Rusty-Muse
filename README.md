@@ -207,10 +207,21 @@ Two tunnel modes are supported:
   environment variable (never command-line arguments or logs). Both
   `https://<hostname>/mcp` and the persistent bearer token stay fixed across
   restarts and updates, and the post-update reconnect popup is skipped.
-- **Quick tunnel (fallback, no Cloudflare account needed)**: used whenever no
-  stable endpoint is configured. Its `trycloudflare.com` Connector URL changes
-  on every tunnel or app restart (shown as a warning in **Rusty Options**),
-  while your persistent bearer token stays the same unless rotated.
+- **Quick tunnel (default, no Cloudflare account or domain needed)**: used
+  whenever no stable endpoint is configured. Its `trycloudflare.com` Connector
+  URL changes on every tunnel or app restart, while your persistent bearer
+  token stays the same until rotated or revoked by the Kill Switch. When a
+  quick tunnel becomes **Ready** after start, restart or update, the URL-only
+  reconnect window shows the new Connector URL with a one-click **Copy URL**
+  button and clear guidance (`Paste this link to Mira. Token unchanged, do not
+  paste token.`). Optional **Auto-copy new quick-tunnel URL on Ready** in
+  **Rusty Options** is off by default and copies the URL only (never the
+  token). If the reconnect window is not already visible (for example after a
+  hidden tray launch), Rusty Muse sends a desktop notification with no token
+  and no URL (clicking it on Linux, or clicking **Open tunnel link** in the
+  tray menu on Windows and Linux, opens the URL handoff window). While Rusty
+  Muse stays tray-resident across hide and show, the quick-tunnel URL stays
+  unchanged and no handoff runs.
 
 While the tunnel setting is on, the tunnel starts again at every launch of
 Rusty Muse (Windows sign-in start included) as soon as the bridge runs, and
@@ -230,7 +241,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.18`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.19`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -290,7 +301,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.18`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.19`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -298,10 +309,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.18-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.19-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -524,6 +535,9 @@ it yourself.
 - **Destroy now**: destroys the window and the WebView immediately instead of
   waiting for the hidden threshold. The tray icon stays, and summoning recreates
   the window.
+- **Open tunnel link**: enabled while a quick tunnel is Ready; opens the
+  URL-only handoff popup so you can copy the new Connector URL in one click
+  (greyed out when disabled or using a stable named endpoint).
 - **Rusty Options**: opens the isolated local settings window alongside the tray
   toggles and `config.json`.
 - **Kill Switch (Confirm; 2x Emergency Stop)**: stops the MCP bridge, tunnel,
@@ -576,12 +590,16 @@ automatically (while a disabled tunnel stays disabled):
 
 - **Stable named endpoint configured**: the fixed Connector URL
   (`https://<hostname>/mcp`) and the persistent bearer token stay the same, so
-  the **Tunnel reconnect needed** popup is skipped and the muse.ai connector
-  keeps working automatically once the tunnel reaches **Ready**.
-- **Quick tunnel fallback**: the quick-tunnel Connector URL changes (while your
-  persistent bearer token stays the same), and the **Tunnel reconnect needed**
-  popup opens once to show live startup progress and the new URL (with **Show**
-  and **Copy** for both URL and token; **Retry tunnel** appears on error).
+  the reconnect popup, auto-copy and Ready notification are all skipped and the
+  muse.ai connector keeps working automatically once the tunnel reaches
+  **Ready**.
+- **Quick tunnel (default)**: the quick-tunnel Connector URL changes while your
+  persistent bearer token stays the same. The URL-only handoff popup shows live
+  startup progress, then presents the new Connector URL with a one-click **Copy
+  URL** button and `Paste this link to Mira. Token unchanged, do not paste
+  token.` (the bearer token is never shown or copied in the handoff popup). If
+  the popup is not visible when Ready arrives, a notification fires with no
+  token and no URL, and **Open tunnel link** in the tray menu opens the popup.
 - **Open Options**: opens **Rusty Options** and keeps the tunnel running.
 - **Close** (also Escape or closing the window): closes the popup and keeps the
   tunnel running.
@@ -654,6 +672,7 @@ defaults instead of failing.
 | `computer_use.trust_cooldown_until` | number or null | `null` | Unix epoch seconds until which Trusted chat stays off, set to 30 minutes after a kill switch. |
 | `tunnel_enabled` | boolean | `false` | Built-in Cloudflare tunnel (named or quick fallback). While `true`, the tunnel starts again at every launch once the bridge runs and the verified `cloudflared` is in place. |
 | `tunnel_hostname` | string or null | `null` | Optional public hostname for a Cloudflare named tunnel (`https://<hostname>/mcp`). Combined with the stored tunnel token (`tunnel-token.secret`) it provides a fixed Connector URL across restarts and updates; blank or invalid values sanitize to `null`. |
+| `tunnel_auto_copy_url` | boolean | `false` | Optional: automatically copy the new quick-tunnel Connector URL (URL only, never the bearer token) to the clipboard when a quick tunnel reaches Ready. Ignored in stable named-endpoint mode and when the tunnel is disabled. |
 | `tunnel_reconnect_pending` | string or null | `null` | Version whose install stopped a running tunnel. Written before the update installs, cleared at startup (popup skipped when a stable named endpoint is active). |
 
 `config.json` holds the Trusted chat capability tokens in plain text, so

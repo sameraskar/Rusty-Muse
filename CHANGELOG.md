@@ -3,6 +3,35 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.19] - 2026-12-28
+Quick-tunnel URL-only handoff polish on `beta`, keeping the persistent bearer
+token from `beta.18` unchanged so only the new quick-tunnel link needs to be
+pasted to Mira after quit or update (no Cloudflare account or domain required;
+optional stable named endpoint stays available). Stable Windows `1.1.6` and
+`latest.json` remain untouched.
+- URL-only reconnect handoff (`src-tauri/src/reconnect_ui.rs`,
+  `ui/reconnect.html`, `ui/reconnect.js`): removed the bearer token from
+  `ReconnectState` and the reconnect popup completely. When a quick tunnel
+  reaches **Ready** after start, restart or update, the popup shows only the
+  validated `https://<slug>.trycloudflare.com/mcp` Connector URL with a
+  one-click **Copy URL** button and clear guidance:
+  `Paste this link to Mira. Token unchanged, do not paste token.`
+- Optional auto-copy quick-tunnel URL on Ready (`tunnel_auto_copy_url` in
+  `config.json`, default `false`): toggle added in **Rusty Options** tunnel
+  section. When enabled, copies ONLY the validated Connector URL to the OS
+  clipboard (Win32 `CF_UNICODETEXT` on Windows, GTK clipboard on Linux) and
+  displays a small status line. Never auto-copies the bearer token.
+- Ready notification & tray action (`src-tauri/src/notify.rs`,
+  `src-tauri/src/tray.rs`): when a quick tunnel reaches Ready while the
+  reconnect popup is not already visible (such as hidden tray startup or early
+  dismiss), sends a desktop notification with no token and no URL (clicking the
+  notification on Linux, or clicking **Open tunnel link** in the tray menu on
+  Windows and Linux, opens the URL handoff popup).
+- Zero noise for stable named endpoints, disabled tunnels, and tray hide/show:
+  named tunnels skip the popup, auto-copy and notification; disabled tunnels
+  start zero `cloudflared` processes with zero clipboard or notification
+  activity; tray-resident hide/show keeps the quick-tunnel URL unchanged with
+  no paste needed. Kill Switch and **Rotate token** remain unchanged.
 ## [1.2.0-beta.18] - 2026-12-28
 Bridge persistence prerelease on `beta`: persistent MCP bearer token and
 optional stable Cloudflare named tunnel endpoint so the muse.ai connector

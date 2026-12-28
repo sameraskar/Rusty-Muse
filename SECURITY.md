@@ -51,17 +51,19 @@ is useful, but read it first and remove anything personal.
   two commands: `update_get_offer` and `update_respond`), the same strict CSP,
   no click script, and no external navigation. Every command verifies that the
   caller window label is `"update"`.
-- **Reconnect popup (`label = "reconnect"`)** is shown once after an update
-  that stopped a running quick tunnel (skipped when a stable named tunnel
-  endpoint is configured, because both its Connector URL and the persistent
-  bearer token stay fixed). It runs in its own local window with its own
-  capability manifest (`src-tauri/capabilities/reconnect.json`, three
-  commands: `reconnect_get_state`, `reconnect_start` and
-  `reconnect_respond`), the same strict CSP and no click script. Every command
-  verifies that the caller window label is `"reconnect"`, and navigation is
-  locked to the exact `reconnect.html` URL. It sends the Connector URL and the
-  bearer token to its page only once the tunnel is ready, and shows the token
-  masked.
+- **Reconnect popup (`label = "reconnect"`)** is shown for quick-tunnel URL
+  handoff after restart or update (skipped when a stable named tunnel endpoint
+  is configured or when the tunnel is disabled). It runs in its own local
+  window with its own capability manifest
+  (`src-tauri/capabilities/reconnect.json`, three commands:
+  `reconnect_get_state`, `reconnect_start` and `reconnect_respond`), the same
+  strict CSP and no click script. Every command verifies that the caller window
+  label is `"reconnect"`, and navigation is locked to the exact
+  `reconnect.html` URL. It sends ONLY the validated plain `https://<host>/mcp`
+  Connector URL once the tunnel is ready, and NEVER sends, displays or copies
+  the persistent bearer token. Optional `tunnel_auto_copy_url` (default off)
+  copies only that validated URL and never the token; Ready notifications
+  contain neither the token nor the URL.
 - **Updates stop and cleanly restart an enabled tunnel.** Choosing **Install
   now** stops the tunnel, `cloudflared` and the MCP server before the installer
   download starts. On the next start, `tunnel_enabled` is preserved untouched:

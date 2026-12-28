@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.18` (`Rusty-Muse-1.2.0-beta.18-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.19` (`Rusty-Muse-1.2.0-beta.19-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.19
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.19-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.18`) and record pass or fail only after running them. Earlier
+open beta rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.19-A (Update to beta.19: quick tunnel Ready, copy URL, paste to Mira, token unchanged) | With quick tunnel enabled and persistent bearer token already configured on `1.2.0-beta.18`, accept the signed update to `1.2.0-beta.19`; wait for Ready, click **Copy URL** in the URL handoff popup, inspect clipboard, and paste only that link to Mira | Popup shows only the new Connector URL (no bearer token field or copy) and `Paste this link to Mira. Token unchanged, do not paste token.`; clipboard holds only `https://<slug>.trycloudflare.com/mcp` (no token); Mira reconnects with the unchanged persistent bearer token; optional auto-copy toggle is off by default | not run |
+| beta.19-B (Quit and relaunch: same URL-only handoff, token unchanged) | Quit Rusty Muse from the tray and relaunch; wait for quick tunnel **Ready**, copy URL from the handoff popup (or via tray **Open tunnel link** / notification if hidden), and paste only the link to Mira | Same URL-only handoff with one-click **Copy URL**, clipboard contains URL only (no token), persistent bearer token stays unchanged, and Mira bridge calls succeed | not run |
+| beta.19-C (Tray-resident hide and show: URL unchanged, no paste needed) | Close the main window to the tray (`X`), wait a moment, then summon Rusty Muse back via tray left-click or `Ctrl+Alt+M` and test a bridge call | Quick-tunnel URL and bearer token stay unchanged, no reconnect popup opens, no notification fires, clipboard is untouched, and no paste to Mira is needed | not run |
+| beta.19-D (Disable tunnel and relaunch: stays disabled) | Click **Stop tunnel** in **Rusty Options**, quit Rusty Muse, relaunch, and check `Get-Process cloudflared` in PowerShell | Tunnel stays **Disabled** (`tunnel_enabled: false`), zero `cloudflared` process runs, tray **Open tunnel link** is disabled, no notification fires, and clipboard is untouched | not run |
+| beta.19-E (Rotate token: old rejected, new works; stable endpoint skips handoff) | Click **Rotate token** in **Rusty Options** and confirm; verify old bearer token is rejected (`401`) and new token works after one connector update; optionally verify **Auto-copy new quick-tunnel URL on Ready** copies URL only (never token) and that a configured stable named endpoint skips popup, auto-copy and notification | Old token rejected (`401`), new token accepted; Kill Switch still stops bridge/tunnel and rotates bearer; stable named endpoint triggers zero handoff popup, zero auto-copy and zero notification spam | not run |
 
 ## Owner machine tests for 1.2.0-beta.18
 
