@@ -1742,4 +1742,257 @@ mod tests {
             );
         }
     }
+
+    // Group 1: reproduce paste/type into Public hostname (and every sibling
+    // editable Options field), blur to another field, trigger a background
+    // Options state refresh, and prove the unsaved value stays intact.
+    #[test]
+    fn options_text_fields_preserve_unsaved_edits_across_blur_and_refresh() {
+        let options_js = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("ui")
+            .join("options.js");
+        let harness = r#"
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const scriptPath = process.argv[1];
+const source = fs.readFileSync(scriptPath, "utf8");
+
+function makeElement(id) {
+  const listeners = {};
+  const el = {
+    id: id || "",
+    value: "",
+    checked: false,
+    type: "text",
+    textContent: "",
+    innerHTML: "",
+    placeholder: "",
+    style: {},
+    dataset: {},
+    className: "",
+    readOnly: false,
+    autocomplete: "",
+    children: [],
+    get firstChild() { return this.children[0] || null; },
+    setAttribute() {},
+    select() {},
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) this.children.splice(idx, 1);
+      return child;
+    },
+    addEventListener(type, fn) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(fn);
+    },
+    dispatchEvent(evt) {
+      const list = listeners[evt.type] || [];
+      const payload = Object.assign({ target: el, currentTarget: el }, evt);
+      for (const fn of list) fn(payload);
+    },
+  };
+  return el;
+}
+
+const elements = new Map();
+const doc = {
+  activeElement: null,
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, makeElement(id));
+    return elements.get(id);
+  },
+  createElement(tag) { return makeElement(tag); },
+};
+
+let serverState = {
+  version: "1.2.0-beta.19",
+  platform: "windows",
+  install_mode: "Windows NSIS",
+  update_channel: "beta",
+  update_check_enabled: true,
+  destroy_enabled: false,
+  hidden_threshold_minutes: 30,
+  start_with_system: false,
+  zoom_factor: 1.0,
+  download_complete_dialog: true,
+  icon_animation_enabled: true,
+  reduced_motion_active: false,
+  gpu_acceleration: true,
+  mcp_port: 38451,
+  mcp_running: true,
+  mcp_endpoint: "http://127.0.0.1:38451/mcp",
+  mcp_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  file_access_level: "read_only",
+  file_approval_default: "allow",
+  file_show_dotfiles: true,
+  file_follow_symlinks: true,
+  file_chunked_transfer: true,
+  file_max_file_mb: 25,
+  file_max_chunk_mb: 5,
+  allowed_folders: ["C:\\Work"],
+  computer_use_level: "off",
+  computer_elevated_policy: "ask",
+  computer_trusted_expiry: "30m",
+  computer_trusted_expires_at: null,
+  computer_trust_cooldown_until: null,
+  computer_denied_apps: ["keepass.exe"],
+  trusted_chats: [],
+  allowed_apps: ["old.exe"],
+  stable_endpoint: "usty.inventads.com",
+  tunnel_auto_copy_url: false,
+  tunnel: {
+    enabled: true,
+    state: "starting",
+    binary_installed: true,
+    pinned_version: "2026.12.2",
+    download_percent: 0,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    public_url: null,
+    connector_url: null,
+    health_ok: false,
+    detail: "Starting tunnel...",
+    url_rotates: false,
+    stable_endpoint: "usty.inventads.com",
+    auto_copied: false,
+  },
+};
+
+const sandbox = {
+  document: doc,
+  navigator: { clipboard: { writeText: () => Promise.resolve() } },
+  setInterval: () => 1,
+  clearInterval: () => {},
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  confirm: () => true,
+  addEventListener: () => {},
+  __TAURI_INTERNALS__: {
+    invoke(cmd, args) {
+      if (cmd === "options_get_state") return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+      if (cmd === "options_get_audit") return Promise.resolve([]);
+      if (cmd === "options_set_stable_endpoint") {
+        serverState.stable_endpoint = args.hostname || null;
+        serverState.tunnel.stable_endpoint = args.hostname || null;
+        return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+      }
+      if (cmd === "options_set_allowed_apps") {
+        serverState.allowed_apps = args.apps;
+        return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+      }
+      if (cmd === "options_set_denied_apps") {
+        serverState.computer_denied_apps = args.apps;
+        return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+      }
+      return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+    },
+  },
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+
+async function flush() {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+}
+
+(async () => {
+  vm.runInNewContext(source, sandbox, { filename: scriptPath });
+  await flush();
+
+  const hostEl = doc.getElementById("stable-hostname");
+  const tokenEl = doc.getElementById("stable-token");
+  assert.strictEqual(hostEl.value, "usty.inventads.com", "initial load populates saved hostname");
+
+  // Paste/type rusty.inventads.com, then click into tunnel token field (blur).
+  doc.activeElement = hostEl;
+  hostEl.value = "rusty.inventads.com";
+  hostEl.dispatchEvent({ type: "input" });
+  doc.activeElement = tokenEl;
+  hostEl.dispatchEvent({ type: "blur" });
+
+  // Background poll or notify_changed runs while user is in the token field.
+  sandbox.__rustyOptionsRefresh();
+  await flush();
+  assert.strictEqual(
+    hostEl.value,
+    "rusty.inventads.com",
+    "stable-hostname must keep unsaved value after blur and state refresh"
+  );
+
+  // Tunnel token field must also stay intact across blur and refresh.
+  tokenEl.value = "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ==";
+  tokenEl.dispatchEvent({ type: "input" });
+  doc.activeElement = doc.getElementById("stable-save");
+  tokenEl.dispatchEvent({ type: "blur" });
+  sandbox.__rustyOptionsRefresh();
+  await flush();
+  assert.strictEqual(
+    tokenEl.value,
+    "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ==",
+    "stable-token must stay intact across blur and state refresh"
+  );
+
+  // Sibling editable fields must also preserve unsaved edits across blur + refresh.
+  const siblings = [
+    ["allowed-apps", "notepad.exe\ncode"],
+    ["denied-apps", "1password.exe"],
+    ["trusted-chat-label", "Research chat"],
+    ["hidden-threshold", "45"],
+    ["mcp-port", "39000"],
+    ["file-max-file-mb", "12"],
+    ["file-max-chunk-mb", "3"],
+  ];
+  for (const [id, val] of siblings) {
+    const el = doc.getElementById(id);
+    doc.activeElement = el;
+    el.value = val;
+    el.dispatchEvent({ type: "input" });
+    doc.activeElement = tokenEl;
+    el.dispatchEvent({ type: "blur" });
+  }
+  sandbox.__rustyOptionsRefresh();
+  await flush();
+  for (const [id, val] of siblings) {
+    assert.strictEqual(
+      doc.getElementById(id).value,
+      val,
+      id + " must keep unsaved value across blur and state refresh"
+    );
+  }
+
+  // Saving stable endpoint clears dirty state so future server updates sync again.
+  doc.getElementById("stable-save").dispatchEvent({ type: "click" });
+  await flush();
+  assert.strictEqual(hostEl.value, "rusty.inventads.com");
+  serverState.stable_endpoint = "next.inventads.com";
+  doc.activeElement = null;
+  sandbox.__rustyOptionsRefresh();
+  await flush();
+  assert.strictEqual(
+    hostEl.value,
+    "next.inventads.com",
+    "after save clears dirty flag, subsequent server updates must populate stable-hostname"
+  );
+})().catch((err) => {
+  console.error(err && err.stack ? err.stack : String(err));
+  process.exit(1);
+});
+"#;
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(harness)
+            .arg(&options_js)
+            .output()
+            .expect("run node to test ui/options.js");
+        assert!(
+            output.status.success(),
+            "ui/options.js state sync test failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
