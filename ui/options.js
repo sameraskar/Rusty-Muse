@@ -470,6 +470,20 @@
   document.getElementById("copy-token").addEventListener("click", function () {
     copyInputValue("mcp-token", "Bearer token");
   });
+  document.getElementById("rotate-token").addEventListener("click", function () {
+    const question =
+      "Rotate the bearer token? The muse.ai connector stops working until you paste the new token into it.";
+    if (!window.confirm(question)) return;
+    invoke("options_rotate_token")
+      .then(function (next) {
+        renderState(next);
+        setStatus("Bearer token rotated. Paste the new token into the muse.ai connector.");
+        return loadAudit();
+      })
+      .catch(function (err) {
+        setStatus(String(err), true);
+      });
+  });
   bindReveal(document.getElementById("mcp-token"), document.getElementById("show-token"));
   bindReveal(
     document.getElementById("tunnel-bearer-token"),

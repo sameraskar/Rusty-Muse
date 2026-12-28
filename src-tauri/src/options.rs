@@ -346,10 +346,30 @@ fn run_kill_switch_tunnel_stop_and_config(stop_tunnel: impl FnOnce(), save_confi
     save_config();
 }
 
+/// Rotates the persisted bridge bearer token after the Kill Switch stopped the
+/// server, so a token that may have leaked no longer works. If the new token
+/// cannot be stored, the old one is deleted so the next start creates another.
+fn revoke_bearer(app: &AppHandle) {
+    let Some(dir) = app
+        .state::<AppCore>()
+        .paths
+        .config_file
+        .parent()
+        .map(std::path::Path::to_path_buf)
+    else {
+        return;
+    };
+    if let Err(error) = crate::secret_store::rotate_bearer(&dir) {
+        log::warn!("kill switch: {error}");
+        crate::secret_store::delete(&dir, crate::secret_store::BEARER_SECRET);
+    }
+}
+
 /// Executes the Kill Switch immediately: stops bridge, tunnel, and all Trusted
 /// chat sessions, stops the processes Rusty Muse started for the AI and the
 /// child processes it can still find (elevated ones may survive and are
-/// reported), and activates a 30-minute trust cooldown.
+/// reported), rotates the bridge bearer token, and activates a 30-minute trust
+/// cooldown.
 pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     computer_use::bump_kill_epoch();
     let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
@@ -359,6 +379,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
             report = computer_use::kill_ai_processes();
             tunnel::stop();
             mcp_server::stop();
+            revoke_bearer(app);
         },
         || {
             windowing::change_config(app, |cfg| {
@@ -766,6 +787,16 @@ pub fn options_kill_switch(
 ) -> Result<OptionsSnapshot, String> {
     ensure_options_window(window.label())?;
     trigger_kill_switch(&app);
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+pub fn options_rotate_token(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    mcp_server::rotate_token(&app)?;
     Ok(snapshot(&app))
 }
 

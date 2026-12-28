@@ -9,6 +9,7 @@ fn main() {
             "options_set_allowed_apps",
             "options_get_audit",
             "options_kill_switch",
+            "options_rotate_token",
             "options_tunnel_action",
             "options_create_trusted_chat",
             "options_revoke_trusted_chat",

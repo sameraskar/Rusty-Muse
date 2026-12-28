@@ -1,40 +1,181 @@
 //! Local store for secrets the shell must keep across restarts, such as the
 //! MCP bearer token that the muse.ai connector is configured with.
 //!
-//! This is the beta.17 behaviour placeholder: nothing is persisted yet, so the
-//! bearer token is still regenerated on every server start.
+//! Each secret lives in `<dir>/<name>.secret`, written through
+//! `util::write_atomically` (exclusive temp file, mode `0o600` on Unix).
+//!
+//! - Windows: the file holds the DPAPI (`CryptProtectData`, current user scope)
+//!   encrypted bytes, so the plaintext never reaches the disk.
+//! - Linux and other Unix systems: the file holds the UTF-8 secret in an
+//!   owner-only (`0o600`) file. No keyring crate is used, which keeps the
+//!   lockfile unchanged.
+//!
+//! Secret values are never logged, audited, or written to `config.json`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use windows::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB;
 
 /// Name under which the MCP bearer token is stored.
-#[allow(dead_code)]
 pub const BEARER_SECRET: &str = "bridge-token";
 
-/// Stores `secret` under `name` in `dir`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn save(_dir: &Path, _name: &str, _secret: &str) -> std::io::Result<()> {
-    Ok(())
+fn secret_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.secret"))
 }
 
-/// Reads the secret stored under `name` in `dir`, if any.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn load(_dir: &Path, _name: &str) -> Option<String> {
-    None
+/// Stores `secret` under `name` in `dir`, creating `dir` if it is missing.
+pub fn save(dir: &Path, name: &str, secret: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let stored = protect(secret.as_bytes())?;
+    crate::util::write_atomically(&secret_path(dir, name), &stored)
+}
+
+/// Reads the secret stored under `name` in `dir`. Returns `None` when the file
+/// is missing, unreadable, cannot be decrypted or is not UTF-8. Only a single
+/// trailing newline is removed.
+pub fn load(dir: &Path, name: &str) -> Option<String> {
+    let stored = std::fs::read(secret_path(dir, name)).ok()?;
+    let plain = unprotect(&stored)?;
+    let mut text = String::from_utf8(plain).ok()?;
+    if text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+    Some(text)
 }
 
 /// Removes the secret stored under `name` in `dir`, if any.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn delete(_dir: &Path, _name: &str) {}
+pub fn delete(dir: &Path, name: &str) {
+    let _ = std::fs::remove_file(secret_path(dir, name));
+}
 
-/// Returns the stored MCP bearer token, creating and storing one if none exists.
-pub fn load_or_create_bearer(_dir: &Path) -> Result<String, String> {
-    crate::mcp_server::random_hex(32)
+/// A bearer token is exactly 64 lowercase hex characters (256 bits).
+fn is_valid_bearer(token: &str) -> bool {
+    let lower_hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    token.len() == 64 && token.bytes().all(lower_hex)
+}
+
+/// Returns the stored MCP bearer token, creating and storing one if none exists
+/// or the stored one is not valid. If the new token cannot be stored it is
+/// still returned, so the server runs with a per-session token.
+pub fn load_or_create_bearer(dir: &Path) -> Result<String, String> {
+    if let Some(token) = load(dir, BEARER_SECRET) {
+        if is_valid_bearer(&token) {
+            return Ok(token);
+        }
+        log::warn!("stored MCP bearer token is not valid, creating a new one");
+    }
+    let token = crate::mcp_server::random_hex(32)?;
+    if let Err(error) = save(dir, BEARER_SECRET, &token) {
+        log::warn!("MCP bearer token is per session: {error}");
+    }
+    Ok(token)
 }
 
 /// Replaces the stored MCP bearer token with a fresh one and returns it.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn rotate_bearer(_dir: &Path) -> Result<String, String> {
-    crate::mcp_server::random_hex(32)
+pub fn rotate_bearer(dir: &Path) -> Result<String, String> {
+    let token = crate::mcp_server::random_hex(32)?;
+    if let Err(error) = save(dir, BEARER_SECRET, &token) {
+        return Err(format!("cannot store MCP bearer token: {error}"));
+    }
+    Ok(token)
+}
+
+/// Encrypts `plain` with DPAPI for the current user.
+#[cfg(windows)]
+fn protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    use windows::core::w;
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN};
+    let Ok(len) = u32::try_from(plain.len()) else {
+        return Err(std::io::Error::other("secret too large"));
+    };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: len,
+        pbData: plain.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    // SAFETY: `input` points at `plain`, which outlives the call and is only
+    // read. DPAPI allocates `output` with LocalAlloc; `take_blob` frees it.
+    let result = unsafe {
+        CryptProtectData(
+            &input,
+            w!("Rusty Muse secret"),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if let Err(error) = result {
+        return Err(std::io::Error::other(format!("DPAPI protect: {error}")));
+    }
+    // SAFETY: `output` was filled by a successful CryptProtectData call.
+    Ok(unsafe { take_blob(output) })
+}
+
+/// Decrypts DPAPI data written by `protect`.
+#[cfg(windows)]
+fn unprotect(stored: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN};
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(stored.len()).ok()?,
+        pbData: stored.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    // SAFETY: `input` points at `stored`, which outlives the call and is only
+    // read. DPAPI allocates `output` with LocalAlloc; `take_blob` frees it.
+    let result = unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    result.ok()?;
+    // SAFETY: `output` was filled by a successful CryptUnprotectData call.
+    Some(unsafe { take_blob(output) })
+}
+
+/// Copies a DPAPI output blob and frees it with `LocalFree`.
+///
+/// # Safety
+/// `blob.pbData` must be null or a LocalAlloc buffer of `blob.cbData` bytes.
+#[cfg(windows)]
+unsafe fn take_blob(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    if blob.pbData.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: guaranteed by the caller.
+    let bytes = unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) };
+    let copy = bytes.to_vec();
+    // SAFETY: the buffer came from LocalAlloc and is not used after this.
+    let _ = unsafe { LocalFree(Some(HLOCAL(blob.pbData.cast()))) };
+    copy
+}
+
+/// On Unix the secret is kept as UTF-8 in an owner-only file.
+#[cfg(not(windows))]
+fn protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+fn unprotect(stored: &[u8]) -> Option<Vec<u8>> {
+    Some(stored.to_vec())
 }
 
 #[cfg(test)]
@@ -149,5 +290,24 @@ mod tests {
         assert!(load(dir.path(), "t").is_some(), "stored before delete");
         delete(dir.path(), "t");
         assert_eq!(load(dir.path(), "t"), None, "gone after delete");
+    }
+
+    #[test]
+    fn invalid_stored_bearer_is_replaced_and_kept() {
+        let dir = TempDir::new("invalid_stored_bearer_is_replaced");
+        let bad = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        save(dir.path(), BEARER_SECRET, bad).expect("save bad token");
+        let token = load_or_create_bearer(dir.path()).expect("token");
+        assert_ne!(token, bad, "upper case hex is not a valid bearer");
+        assert!(is_token(&token), "replacement is 64 hex chars");
+        let stored = load(dir.path(), BEARER_SECRET);
+        assert_eq!(stored.as_deref(), Some(token.as_str()), "stored");
+    }
+
+    #[test]
+    fn load_removes_only_one_trailing_newline() {
+        let dir = TempDir::new("load_removes_only_one_trailing_newline");
+        save(dir.path(), "t", " value \n\n").expect("save secret");
+        assert_eq!(load(dir.path(), "t").as_deref(), Some(" value \n"));
     }
 }

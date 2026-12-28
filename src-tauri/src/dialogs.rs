@@ -12,6 +12,7 @@ const APPROVAL_TIMEOUT_SECS: u64 = 120;
 /// The exact effects of the Kill Switch, shown before it runs on both platforms.
 const KILL_SWITCH_EFFECTS: &str = "Exact effects:\n\
     - Stops the MCP bridge and the tunnel\n\
+    - Rotates the bridge bearer token; paste the new token into the muse.ai connector afterwards\n\
     - Revokes Trusted chat tokens and sets file access and computer use to Off\n\
     - Stops the processes Rusty Muse started for the AI and the child processes it can still find\n\
     - Processes it started with administrator or root rights may survive; the notification afterwards says how many, and the next press tries them again\n\

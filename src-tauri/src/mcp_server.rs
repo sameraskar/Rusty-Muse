@@ -165,6 +165,30 @@ pub fn stop() {
     }
 }
 
+/// Replaces the persisted bearer token, then restarts the server with it.
+/// `reconcile` restarts an enabled tunnel too. The token is never audited.
+pub fn rotate_token(app: &AppHandle) -> Result<(), String> {
+    let dir = app
+        .state::<AppCore>()
+        .paths
+        .config_file
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| "no config folder for the bearer token".to_string())?;
+    crate::secret_store::rotate_bearer(&dir)?;
+    crate::tunnel::stop();
+    stop();
+    reconcile(app);
+    crate::audit::record(
+        "bridge",
+        "rotate_token",
+        "allowed",
+        "bearer",
+        "rotated in Rusty Options",
+    );
+    Ok(())
+}
+
 /// Reconciles the running TCP listener with the current config.
 pub fn reconcile(app: &AppHandle) {
     let config = app.state::<AppCore>().config_snapshot();
