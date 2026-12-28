@@ -410,7 +410,10 @@ mod tests {
         let cfg_path = dir.path().join("config.json");
         crate::config::save(&cfg_path, &cfg).expect("save config");
         let on_disk = std::fs::read_to_string(&cfg_path).expect("read config");
-        assert!(!on_disk.contains(SAMPLE_TOKEN), "token never in config.json");
+        assert!(
+            !on_disk.contains(SAMPLE_TOKEN),
+            "token never in config.json"
+        );
         assert!(on_disk.contains(&id), "install_id persisted in config.json");
 
         // Idempotent repeat returns existing=true and same hostname.
@@ -501,9 +504,13 @@ mod tests {
             assert!(!msg.contains('{') && !msg.contains("invite required"));
             assert!(!msg.contains('\u{2014}'));
         }
-        let wrong_msg = ProvisionError::WrongAccessCode.user_message().to_ascii_lowercase();
+        let wrong_msg = ProvisionError::WrongAccessCode
+            .user_message()
+            .to_ascii_lowercase();
         assert!(wrong_msg.contains("access code"));
-        let unreach_msg = ProvisionError::Unreachable.user_message().to_ascii_lowercase();
+        let unreach_msg = ProvisionError::Unreachable
+            .user_message()
+            .to_ascii_lowercase();
         assert!(unreach_msg.contains("quick connection"));
     }
 
