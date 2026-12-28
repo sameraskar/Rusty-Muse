@@ -108,6 +108,7 @@
 
     renderTrustedChats(state.trusted_chats || []);
     renderTunnel(state.tunnel, state.mcp_token);
+    renderStableEndpoint(state);
 
     const list = document.getElementById("folder-list");
     list.innerHTML = "";
@@ -414,6 +415,60 @@
       tunnelPollTimer = null;
     }
   }
+
+  const QUICK_URL_ROTATES =
+    "Quick tunnel URL changes every time the tunnel or Rusty Muse restarts; " +
+    "set up a stable endpoint to keep the muse.ai connector URL fixed.";
+
+  // The tunnel token is never sent back to this page: the field stays empty
+  // and only its placeholder says whether a token is stored.
+  function renderStableEndpoint(state) {
+    const tunnel = state.tunnel || {};
+    const warning = document.getElementById("tunnel-url-rotates");
+    warning.textContent = tunnel.url_rotates ? QUICK_URL_ROTATES : "";
+    warning.style.display = tunnel.url_rotates ? "block" : "none";
+
+    document.getElementById("stable-service-url").textContent =
+      "http://127.0.0.1:" + state.mcp_port;
+    const hostInput = document.getElementById("stable-hostname");
+    if (document.activeElement !== hostInput) {
+      hostInput.value = state.stable_endpoint || "";
+    }
+    const host = state.stable_endpoint || "<hostname>";
+    document.getElementById("stable-connector-url").textContent = "https://" + host + "/mcp";
+    document.getElementById("stable-token").placeholder = tunnel.stable_endpoint
+      ? "Token stored (leave empty to keep it)"
+      : "Paste the tunnel token";
+  }
+
+  function saveStableEndpoint(hostname, token, message) {
+    invoke("options_set_stable_endpoint", { hostname: hostname, token: token })
+      .then(function (next) {
+        document.getElementById("stable-token").value = "";
+        renderState(next);
+        document.getElementById("stable-status").textContent = message;
+        setStatus(message);
+        return loadAudit();
+      })
+      .catch(function (err) {
+        document.getElementById("stable-status").textContent = String(err);
+        setStatus(String(err), true);
+      });
+  }
+
+  document.getElementById("stable-save").addEventListener("click", function () {
+    const hostname = document.getElementById("stable-hostname").value.trim();
+    const token = document.getElementById("stable-token").value.trim();
+    if (!hostname) {
+      setStatus("Enter the public hostname of your Cloudflare tunnel.", true);
+      return;
+    }
+    saveStableEndpoint(hostname, token, "Stable endpoint saved.");
+  });
+  document.getElementById("stable-clear").addEventListener("click", function () {
+    document.getElementById("stable-hostname").value = "";
+    saveStableEndpoint("", "", "Stable endpoint removed; the quick tunnel is used.");
+  });
 
   function copyInputValue(inputId, label) {
     const input = document.getElementById(inputId);

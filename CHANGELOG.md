@@ -3,6 +3,13 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+- Added an optional stable endpoint: a Cloudflare named tunnel on your own
+  domain, set up once in Rusty Options with a hostname and a tunnel token.
+  The token is kept in the local secret store and passed to `cloudflared` only
+  through `TUNNEL_TOKEN`, so the Connector URL `https://<hostname>/mcp` stays
+  the same across restarts and updates and the reconnect popup is skipped. The
+  quick tunnel stays the fallback and now warns that its URL changes on every
+  restart. The Kill Switch keeps the stored hostname and tunnel token.
 ## [1.2.0-beta.17] - 2026-12-27
 Final pre-merge deep-audit fix prerelease on `beta`. Stable Windows `1.1.6`
 and `latest.json` remain untouched.

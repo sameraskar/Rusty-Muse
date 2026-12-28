@@ -11,6 +11,7 @@ fn main() {
             "options_kill_switch",
             "options_rotate_token",
             "options_tunnel_action",
+            "options_set_stable_endpoint",
             "options_create_trusted_chat",
             "options_revoke_trusted_chat",
             "options_set_denied_apps",

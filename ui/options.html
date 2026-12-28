@@ -413,8 +413,32 @@
           <li>Paste the <strong>Session bearer token</strong> above, save, and test the connection.</li>
         </ol>
       </div>
+      <p id="tunnel-url-rotates" class="muted" role="status" style="display: none; color: #f0c674"></p>
+      <h3>Stable endpoint (recommended)</h3>
       <p class="muted">
-        No Cloudflare account is required. Enabling downloads the official pinned <code>cloudflared</code> binary once (about 53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, and runs a live MCP <code>initialize</code> check before showing Ready. Quick-tunnel URLs change on every restart.
+        A Cloudflare named tunnel on your own domain keeps the Connector URL the same across restarts and updates. One-time setup:
+      </p>
+      <ol class="steps">
+        <li>In the Cloudflare dashboard (Zero Trust, Networks, Tunnels) create a tunnel and copy its token.</li>
+        <li>Add a public hostname on your domain pointing to service <code id="stable-service-url">http://127.0.0.1:...</code>.</li>
+        <li>Paste the hostname and the token here and press Save.</li>
+        <li>In muse.ai set the connector URL to <code id="stable-connector-url">https://&lt;hostname&gt;/mcp</code> and the bearer token once; both stay the same across restarts.</li>
+      </ol>
+      <div class="row">
+        <label for="stable-hostname">Public hostname</label>
+        <input id="stable-hostname" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.example.com" />
+      </div>
+      <div class="row">
+        <label for="stable-token">Tunnel token</label>
+        <input id="stable-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the tunnel token" />
+      </div>
+      <div class="actions">
+        <button id="stable-save" type="button">Save</button>
+        <button id="stable-clear" class="secondary" type="button">Clear</button>
+      </div>
+      <p id="stable-status" class="muted" role="status"></p>
+      <p class="muted">
+        The quick tunnel needs no Cloudflare account. Enabling downloads the official pinned <code>cloudflared</code> binary once (about 53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, and runs a live MCP <code>initialize</code> check before showing Ready. Quick-tunnel URLs change on every restart.
       </p>
     </section>
 

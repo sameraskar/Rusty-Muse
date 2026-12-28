@@ -152,6 +152,8 @@ pub struct OptionsSnapshot {
     pub trusted_chats: Vec<TrustedChatSession>,
     pub allowed_apps: Vec<String>,
     pub tunnel: tunnel::TunnelSnapshot,
+    /// The saved named tunnel hostname, shown in the stable endpoint setup.
+    pub stable_endpoint: Option<String>,
 }
 
 fn install_mode_label() -> &'static str {
@@ -207,6 +209,7 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         trusted_chats: config.computer_use.trusted_chats,
         allowed_apps: config.computer_use.allowed_apps,
         tunnel: tunnel::snapshot(app),
+        stable_endpoint: config.tunnel_hostname,
     }
 }
 
@@ -849,6 +852,63 @@ pub fn options_tunnel_action(
             tunnel::remove_binary(&app)?;
         }
         _ => return Err(format!("unknown tunnel action: {action}")),
+    }
+    Ok(snapshot(&app))
+}
+
+/// One-time setup of the stable named tunnel endpoint. An empty hostname and
+/// an empty token clear it. Otherwise both are validated; an empty token keeps
+/// the one already stored. The token goes only to the secret store and is
+/// never logged, audited or returned. A running tunnel restarts in the new mode.
+#[tauri::command]
+pub fn options_set_stable_endpoint(
+    window: WebviewWindow,
+    app: AppHandle,
+    hostname: String,
+    token: String,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let Some(dir) = tunnel::config_dir(&app) else {
+        return Err("No config folder to store the tunnel token in.".to_string());
+    };
+    let hostname = hostname.trim();
+    let token = token.trim();
+    if hostname.is_empty() && token.is_empty() {
+        windowing::change_config(&app, |config| config.tunnel_hostname = None);
+        crate::secret_store::delete(&dir, tunnel::TUNNEL_SECRET);
+        audit::record(
+            "tunnel",
+            "clear_stable_endpoint",
+            "allowed",
+            "cloudflared",
+            "stable endpoint removed",
+        );
+    } else {
+        let host = tunnel::validate_hostname(hostname)?;
+        if token.is_empty() {
+            let stored = crate::secret_store::load(&dir, tunnel::TUNNEL_SECRET);
+            let stored = stored.unwrap_or_default();
+            if tunnel::validate_tunnel_token(&stored).is_err() {
+                return Err("Paste the tunnel token from the Cloudflare dashboard.".to_string());
+            }
+        } else {
+            tunnel::validate_tunnel_token(token)?;
+            if let Err(error) = crate::secret_store::save(&dir, tunnel::TUNNEL_SECRET, token) {
+                return Err(format!("Could not store the tunnel token: {error}"));
+            }
+        }
+        windowing::change_config(&app, |config| config.tunnel_hostname = Some(host.clone()));
+        audit::record(
+            "tunnel",
+            "set_stable_endpoint",
+            "allowed",
+            &host,
+            "stable endpoint saved",
+        );
+    }
+    if app.state::<AppCore>().config_snapshot().tunnel_enabled {
+        tunnel::stop();
+        mcp_server::reconcile(&app);
     }
     Ok(snapshot(&app))
 }

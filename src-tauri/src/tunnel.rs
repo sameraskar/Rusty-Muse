@@ -84,6 +84,10 @@ pub struct TunnelSnapshot {
     pub connector_url: Option<String>,
     pub health_ok: bool,
     pub detail: String,
+    /// True in quick mode, where the Connector URL changes on every start.
+    pub url_rotates: bool,
+    /// The named tunnel hostname when a stable endpoint is configured.
+    pub stable_endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -641,6 +645,11 @@ pub fn snapshot(app: &AppHandle) -> TunnelSnapshot {
     } else {
         0
     };
+    let kind = configured_mode(app);
+    let stable_endpoint = match &kind {
+        TunnelMode::Named { hostname } => Some(hostname.clone()),
+        TunnelMode::Quick => None,
+    };
     TunnelSnapshot {
         enabled: config.tunnel_enabled,
         state: rt.phase,
@@ -653,6 +662,8 @@ pub fn snapshot(app: &AppHandle) -> TunnelSnapshot {
         connector_url: rt.connector_url,
         health_ok: rt.health_ok,
         detail: rt.detail,
+        url_rotates: url_rotates_warning(&kind).is_some(),
+        stable_endpoint,
     }
 }
 
@@ -1324,25 +1335,82 @@ pub fn run_health_check_loop(
 }
 
 /// Secret store name of the Cloudflare named tunnel token.
-#[allow(dead_code)]
 pub const TUNNEL_SECRET: &str = "tunnel-token";
 
-/// Checks a named tunnel public hostname and returns it lowercased.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Checks a named tunnel public hostname and returns it trimmed and
+/// lowercased. Only a plain DNS name is accepted: LDH labels of 1 to 63
+/// characters that do not start or end with a hyphen, at least two labels,
+/// at most 253 characters, and never a `trycloudflare.com` name.
 pub fn validate_hostname(raw: &str) -> Result<String, String> {
-    Ok(raw.to_string())
+    let host = raw.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return Err("Enter the public hostname of your Cloudflare tunnel.".to_string());
+    }
+    if host.len() > 253 {
+        return Err("The hostname is longer than 253 characters.".to_string());
+    }
+    if host.ends_with("trycloudflare.com") {
+        return Err("Use a hostname on your own domain, not trycloudflare.com.".to_string());
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return Err("Enter a full hostname such as mcp.example.com.".to_string());
+    }
+    for label in labels {
+        if label.is_empty()
+            || label.len() > 63
+            || !label.bytes().all(is_ldh_byte)
+            || label.starts_with('-')
+            || label.ends_with('-')
+        {
+            return Err("Use only the hostname: letters, digits, hyphens and dots.".to_string());
+        }
+    }
+    Ok(host)
 }
 
-/// Checks the shape of a Cloudflare named tunnel token.
-#[cfg_attr(not(test), allow(dead_code))]
+/// A lowercase letter, a digit or a hyphen.
+fn is_ldh_byte(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+}
+
+/// Checks the shape of a Cloudflare named tunnel token: at most 4096
+/// characters, no whitespace, standard base64 (padded or not) of a JSON object
+/// with non-empty string fields `a`, `t` and `s`. The token is never echoed in
+/// the error text.
 pub fn validate_tunnel_token(raw: &str) -> Result<(), String> {
-    let _ = raw;
-    Ok(())
+    const INVALID: &str = "Not a Cloudflare tunnel token. Copy it from the tunnel page.";
+    if raw.is_empty() || raw.len() > 4096 || raw.chars().any(char::is_whitespace) {
+        return Err(INVALID.to_string());
+    }
+    let mut padded = raw.to_string();
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    let Ok(bytes) = crate::util::base64_decode(&padded) else {
+        return Err(INVALID.to_string());
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Err(INVALID.to_string());
+    };
+    let Some(object) = value.as_object() else {
+        return Err(INVALID.to_string());
+    };
+    let has = |key: &str| {
+        object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    };
+    if has("a") && has("t") && has("s") {
+        Ok(())
+    } else {
+        Err(INVALID.to_string())
+    }
 }
 
 /// Which kind of Cloudflare tunnel the worker runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum TunnelMode {
     /// Quick tunnel on trycloudflare.com. Its URL changes on every start.
     Quick,
@@ -1351,16 +1419,42 @@ pub enum TunnelMode {
 }
 
 /// Named mode needs both a saved hostname and a stored tunnel token.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn tunnel_mode(hostname: Option<&str>, has_token: bool) -> TunnelMode {
-    let _ = (hostname, has_token);
-    TunnelMode::Quick
+    match hostname {
+        Some(hostname) if has_token => TunnelMode::Named {
+            hostname: hostname.to_string(),
+        },
+        _ => TunnelMode::Quick,
+    }
+}
+
+/// The folder holding `config.json` and the secret store files.
+pub fn config_dir(app: &AppHandle) -> Option<PathBuf> {
+    let core = app.state::<AppCore>();
+    let dir = core.paths.config_file.parent()?.to_path_buf();
+    Some(dir)
+}
+
+/// The mode the saved configuration selects: named when a hostname is saved
+/// and a tunnel token is stored, quick otherwise.
+pub fn configured_mode(app: &AppHandle) -> TunnelMode {
+    let hostname = app.state::<AppCore>().config_snapshot().tunnel_hostname;
+    let has_token = config_dir(app)
+        .and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET))
+        .is_some();
+    tunnel_mode(hostname.as_deref(), has_token)
 }
 
 /// The cloudflared arguments for `mode`. The named tunnel token is never an
 /// argument; it is passed only through the `TUNNEL_TOKEN` environment variable.
 pub fn cloudflared_args(mode: &TunnelMode, local_url: &str, host_header: &str) -> Vec<String> {
-    let _ = mode;
+    if let TunnelMode::Named { .. } = mode {
+        return vec![
+            "tunnel".to_string(),
+            "--no-autoupdate".to_string(),
+            "run".to_string(),
+        ];
+    }
     vec![
         "tunnel".to_string(),
         "--no-autoupdate".to_string(),
@@ -1372,11 +1466,15 @@ pub fn cloudflared_args(mode: &TunnelMode, local_url: &str, host_header: &str) -
 }
 
 /// The warning shown when the Connector URL will not survive a restart.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn url_rotates_warning(mode: &TunnelMode) -> Option<&'static str> {
-    let _ = mode;
-    None
+    match mode {
+        TunnelMode::Quick => Some(QUICK_URL_ROTATES),
+        TunnelMode::Named { .. } => None,
+    }
 }
+
+const QUICK_URL_ROTATES: &str = "Quick tunnel URL changes every time the tunnel or Rusty Muse \
+    restarts; set up a stable endpoint to keep the muse.ai connector URL fixed.";
 
 fn start_and_monitor(
     app: &AppHandle,
@@ -1385,25 +1483,36 @@ fn start_and_monitor(
     port: u16,
     token: &str,
 ) -> Result<(), String> {
-    set_state(
-        "starting",
-        "Starting Cloudflare quick tunnel...",
-        None,
-        false,
-    );
+    let hostname = app.state::<AppCore>().config_snapshot().tunnel_hostname;
+    let tunnel_token = config_dir(app)
+        .and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET));
+    let kind = tunnel_mode(hostname.as_deref(), tunnel_token.is_some());
+    let (starting, named_url, endpoint_note) = match &kind {
+        TunnelMode::Named { hostname } => (
+            format!("Starting Cloudflare named tunnel for {hostname}..."),
+            Some(format!("https://{hostname}")),
+            format!("Stable endpoint https://{hostname}/mcp"),
+        ),
+        TunnelMode::Quick => (
+            "Starting Cloudflare quick tunnel...".to_string(),
+            None,
+            QUICK_URL_ROTATES.to_string(),
+        ),
+    };
+    set_state("starting", &starting, None, false);
     options::notify_changed(app);
 
     let local_url = format!("http://127.0.0.1:{port}");
     let host_header = format!("127.0.0.1:{port}");
     let mut cmd = Command::new(bin);
-    cmd.args(cloudflared_args(
-        &TunnelMode::Quick,
-        &local_url,
-        &host_header,
-    ))
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(cloudflared_args(&kind, &local_url, &host_header))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let (TunnelMode::Named { .. }, Some(secret)) = (&kind, tunnel_token.as_deref()) {
+        // The token goes only to the child's environment, never argv or logs.
+        cmd.env("TUNNEL_TOKEN", secret);
+    }
     configure_hidden(&mut cmd);
 
     #[cfg(target_os = "linux")]
@@ -1436,9 +1545,11 @@ fn start_and_monitor(
         });
     }
 
+    // A named tunnel's public URL is known up front, so only a quick tunnel
+    // waits for cloudflared to print its trycloudflare.com URL.
     let deadline = Instant::now() + Duration::from_secs(45);
-    let mut found_url: Option<String> = None;
-    while Instant::now() < deadline {
+    let mut found_url: Option<String> = named_url;
+    while found_url.is_none() && Instant::now() < deadline {
         if is_stale(gen) {
             kill_child(TUNNEL_CHILD.take_if_gen(gen));
             return Ok(());
@@ -1471,7 +1582,7 @@ fn start_and_monitor(
     set_state(
         "waiting_dns",
         &format!(
-            "Waiting for DNS propagation for {host} (up to 96 s; Connector URL is ready to copy)..."
+            "Waiting for DNS propagation for {host} (up to 96 s; Connector URL is ready to copy)... {endpoint_note}"
         ),
         Some(public_url.clone()),
         false,
@@ -1541,9 +1652,7 @@ fn start_and_monitor(
             audit::record("tunnel", "ready", "allowed", &host, mode);
             set_state(
                 "ready",
-                &format!(
-                    "Tunnel ready ({mode}). Quick-tunnel URL changes on restart; no Cloudflare account needed."
-                ),
+                &format!("Tunnel ready ({mode}). {endpoint_note}"),
                 Some(public_url),
                 true,
             );
@@ -1558,7 +1667,12 @@ fn start_and_monitor(
                 &host,
                 "local DNS failed after 96s; tunnel kept alive for Muse cloud",
             );
-            set_state("ready_dns_warning", &last_error, Some(public_url), false);
+            set_state(
+                "ready_dns_warning",
+                &format!("{last_error} {endpoint_note}"),
+                Some(public_url),
+                false,
+            );
             options::notify_changed(app);
         }
     }

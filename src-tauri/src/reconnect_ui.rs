@@ -81,8 +81,7 @@ pub fn startup_decision_for(
     tunnel_enabled: bool,
     stable_endpoint: bool,
 ) -> StartupAction {
-    let _ = stable_endpoint;
-    if !tunnel_enabled {
+    if !tunnel_enabled || stable_endpoint {
         return StartupAction::Normal;
     }
     match marker.map(str::trim).filter(|v| !v.is_empty()) {
@@ -158,8 +157,12 @@ pub fn prepare_startup(app: &AppHandle) -> Option<String> {
     windowing::change_config(app, |config| {
         prepare_config(config);
     });
+    let stable = matches!(
+        crate::tunnel::configured_mode(app),
+        crate::tunnel::TunnelMode::Named { .. }
+    );
     let StartupAction::ShowReconnect { version } =
-        startup_decision_for(marker.as_deref(), config.tunnel_enabled, false)
+        startup_decision_for(marker.as_deref(), config.tunnel_enabled, stable)
     else {
         return None;
     };
