@@ -2631,4 +2631,20 @@ mod tests {
             "start_worker must transition phase to starting before spawning worker thread"
         );
     }
+
+    // Group 4 hardening: configured_mode runs on every Options snapshot and must
+    // check secret presence without decrypting DPAPI on every poll.
+    #[test]
+    fn configured_mode_does_not_decrypt_secret_on_every_snapshot() {
+        let src = include_str!("tunnel.rs").replace('\r', "");
+        let fn_body = src
+            .split("pub fn configured_mode(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub fn cloudflared_args(").next())
+            .expect("configured_mode body");
+        assert!(
+            !fn_body.contains("secret_store::load"),
+            "configured_mode must not call secret_store::load (DPAPI decrypt) on every snapshot"
+        );
+    }
 }

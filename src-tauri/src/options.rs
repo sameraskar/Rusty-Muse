@@ -1647,4 +1647,53 @@ mod tests {
             "installer-hooks.nsh fallback must also match unquoted DisplayIcon"
         );
     }
+
+    // Group 4: UI labels, reconnect wording, README and SECURITY must match the
+    // persistent bearer token and optional stable named tunnel endpoint.
+    #[test]
+    fn ui_and_docs_match_persistent_bearer_and_stable_endpoint() {
+        let options_html = include_str!("../../ui/options.html");
+        let reconnect_html = include_str!("../../ui/reconnect.html");
+        let reconnect_js = include_str!("../../ui/reconnect.js");
+        let readme = include_str!("../../README.md");
+        let security = include_str!("../../SECURITY.md");
+
+        assert!(
+            !options_html.contains("Session bearer token"),
+            "options.html must not label the persistent bearer token as Session bearer token"
+        );
+        assert!(
+            !reconnect_html.contains("bearer token have changed"),
+            "reconnect.html must not claim the persistent bearer token changes on update"
+        );
+        assert!(
+            !reconnect_js.contains("bearer token have changed"),
+            "reconnect.js must not claim the persistent bearer token changes on update"
+        );
+        let reconnect_msg = crate::reconnect_ui::reconnect_message("1.2.0-beta.18");
+        assert!(
+            !reconnect_msg.contains("bearer token have changed"),
+            "reconnect_message must not claim the persistent bearer token changes on update"
+        );
+        assert!(
+            !readme.contains("bearer token both change on every"),
+            "README must not claim the persistent bearer token changes on every restart"
+        );
+        assert!(
+            !readme.contains("The Connector URL and the bearer token change on every"),
+            "README Known limits must not claim the bearer token changes on every restart"
+        );
+        assert!(
+            readme.contains("tunnel_hostname") && readme.contains("bridge-token.secret"),
+            "README must document tunnel_hostname and bridge-token.secret persistence"
+        );
+        assert!(
+            !security.contains("The main bearer token is never saved"),
+            "SECURITY.md must document the persistent bearer token store"
+        );
+        assert!(
+            security.contains("bridge-token.secret") && security.contains("tunnel-token.secret"),
+            "SECURITY.md must document bridge-token.secret and tunnel-token.secret"
+        );
+    }
 }

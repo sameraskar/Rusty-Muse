@@ -1154,4 +1154,30 @@ mod tests {
         );
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
+
+    // Group 4 hardening: hand-edited tunnel_hostname is normalized and invalid
+    // or trycloudflare.com values sanitize back to None.
+    #[test]
+    fn tunnel_hostname_is_sanitized_on_load() {
+        let path = temp_config_path("tunnel-hostname-sanitize");
+        fs::write(&path, r#"{"tunnel_hostname": "  MCP.Example.COM  "}"#).expect("write valid");
+        assert_eq!(
+            load(&path).tunnel_hostname.as_deref(),
+            Some("mcp.example.com")
+        );
+
+        for bad in [
+            r#"{"tunnel_hostname": "   "}"#,
+            r#"{"tunnel_hostname": "https://mcp.example.com/mcp"}"#,
+            r#"{"tunnel_hostname": "foo.trycloudflare.com"}"#,
+        ] {
+            fs::write(&path, bad).expect("write bad hostname");
+            assert_eq!(
+                load(&path).tunnel_hostname,
+                None,
+                "invalid tunnel_hostname must sanitize to None: {bad}"
+            );
+        }
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
 }
