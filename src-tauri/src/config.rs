@@ -283,6 +283,14 @@ pub struct Config {
     /// the quick tunnel is used and its URL changes on every restart.
     #[serde(default)]
     pub tunnel_hostname: Option<String>,
+    /// Persistent per-install UUID used for idempotent cloud provisioning.
+    /// Generated once and kept across updates, token rotation, and mode switches.
+    #[serde(default)]
+    pub install_id: Option<String>,
+    /// True when the stored `tunnel_hostname` was provisioned through the
+    /// Rusty Muse cloud service (false for manual own-domain setup or quick mode).
+    #[serde(default)]
+    pub tunnel_provisioned: bool,
     /// Optional: automatically copy the quick-tunnel Connector URL (URL only,
     /// never the bearer token) to the clipboard when a quick tunnel reaches
     /// Ready. Default off; ignored when a stable named endpoint is configured.
@@ -344,6 +352,8 @@ impl Default for Config {
             tunnel_enabled: false,
             tunnel_reconnect_pending: None,
             tunnel_hostname: None,
+            install_id: None,
+            tunnel_provisioned: false,
             tunnel_auto_copy_url: false,
             icon_animation_enabled: true,
         }
@@ -431,6 +441,14 @@ impl Config {
             .tunnel_hostname
             .as_deref()
             .and_then(|host| crate::tunnel::validate_hostname(host).ok());
+        if self.tunnel_hostname.is_none() {
+            self.tunnel_provisioned = false;
+        }
+        self.install_id = self
+            .install_id
+            .as_deref()
+            .map(|id| id.trim().to_ascii_lowercase())
+            .filter(|id| crate::provision::is_valid_install_id(id));
         // Tokens exist only in Trusted chat. An upgraded config whose level was
         // lowered by hand, or by an older build, loses them here.
         if self.computer_use.level != ComputerUseLevel::TrustedChat {
@@ -1223,7 +1241,8 @@ mod tests {
     }
 
     // Group 2: persistent per-install UUID install_id must exist in Config
-    // (default None, preserved across reload and never regenerated on clear).
+    // (default None, preserved across reload, sanitized when invalid, and
+    // retained when clearing stable endpoint).
     #[test]
     fn install_id_field_exists_and_persists_across_config_reload() {
         let val = serde_json::to_value(Config::default()).expect("serialize default config");
@@ -1232,5 +1251,33 @@ mod tests {
                 .is_some_and(|obj| obj.contains_key("install_id")),
             "Config must carry persistent install_id field"
         );
+
+        let path = temp_config_path("install-id-persist");
+        let id = crate::provision::generate_install_id().expect("generate install_id");
+        let cfg = Config {
+            install_id: Some(id.clone()),
+            tunnel_hostname: Some("u-1234567890ab.inventads.com".to_string()),
+            tunnel_provisioned: true,
+            ..Config::default()
+        };
+        save(&path, &cfg).expect("save config with install_id");
+        let mut loaded = load(&path);
+        assert_eq!(loaded.install_id.as_deref(), Some(id.as_str()));
+        assert!(loaded.tunnel_provisioned);
+
+        // Clearing stable endpoint keeps install_id intact and resets tunnel_provisioned.
+        loaded.tunnel_hostname = None;
+        save(&path, &loaded).expect("save cleared endpoint");
+        let after_clear = load(&path);
+        assert_eq!(after_clear.install_id.as_deref(), Some(id.as_str()));
+        assert!(!after_clear.tunnel_provisioned);
+
+        fs::write(&path, r#"{"install_id": "not-a-uuid"}"#).expect("write bad install_id");
+        assert_eq!(
+            load(&path).install_id,
+            None,
+            "invalid install_id must sanitize to None"
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

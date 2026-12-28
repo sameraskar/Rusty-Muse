@@ -15,6 +15,7 @@
     "allow-options-rotate-token",
     "allow-options-tunnel-action",
     "allow-options-set-stable-endpoint",
+    "allow-options-provision-cloud-endpoint",
     "allow-options-create-trusted-chat",
     "allow-options-revoke-trusted-chat",
     "allow-options-set-denied-apps"

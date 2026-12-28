@@ -12,6 +12,7 @@ fn main() {
             "options_rotate_token",
             "options_tunnel_action",
             "options_set_stable_endpoint",
+            "options_provision_cloud_endpoint",
             "options_create_trusted_chat",
             "options_revoke_trusted_chat",
             "options_set_denied_apps",

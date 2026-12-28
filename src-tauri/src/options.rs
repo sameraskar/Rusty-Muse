@@ -154,6 +154,8 @@ pub struct OptionsSnapshot {
     pub tunnel: tunnel::TunnelSnapshot,
     /// The saved named tunnel hostname, shown in the stable endpoint setup.
     pub stable_endpoint: Option<String>,
+    /// True when the active stable endpoint was provisioned via the cloud service.
+    pub tunnel_provisioned: bool,
     /// Optional auto-copy of quick-tunnel Connector URL on Ready (default off).
     pub tunnel_auto_copy_url: bool,
 }
@@ -211,6 +213,7 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         trusted_chats: config.computer_use.trusted_chats,
         allowed_apps: config.computer_use.allowed_apps,
         tunnel: tunnel::snapshot(app),
+        tunnel_provisioned: config.tunnel_provisioned && config.tunnel_hostname.is_some(),
         stable_endpoint: config.tunnel_hostname,
         tunnel_auto_copy_url: config.tunnel_auto_copy_url,
     }
@@ -892,7 +895,10 @@ pub fn options_set_stable_endpoint(
     let hostname = hostname.trim();
     let token = token.trim();
     if hostname.is_empty() && token.is_empty() {
-        windowing::change_config(&app, |config| config.tunnel_hostname = None);
+        windowing::change_config(&app, |config| {
+            config.tunnel_hostname = None;
+            config.tunnel_provisioned = false;
+        });
         crate::secret_store::delete(&dir, tunnel::TUNNEL_SECRET);
         audit::record(
             "tunnel",
@@ -915,7 +921,10 @@ pub fn options_set_stable_endpoint(
                 return Err(format!("Could not store the tunnel token: {error}"));
             }
         }
-        windowing::change_config(&app, |config| config.tunnel_hostname = Some(host.clone()));
+        windowing::change_config(&app, |config| {
+            config.tunnel_hostname = Some(host.clone());
+            config.tunnel_provisioned = false;
+        });
         audit::record(
             "tunnel",
             "set_stable_endpoint",
@@ -926,7 +935,86 @@ pub fn options_set_stable_endpoint(
     }
     if app.state::<AppCore>().config_snapshot().tunnel_enabled {
         tunnel::stop();
+        tray::sync_tunnel_link_item(&app, false);
         mcp_server::reconcile(&app);
+    }
+    Ok(snapshot(&app))
+}
+
+/// Provisions a stable per-install cloud endpoint via `provision.inventads.com`
+/// using the persistent `install_id` and user-entered beta access code, stores
+/// the returned hostname + tunnel token through the existing secret store, and
+/// starts the tunnel if a bridge is enabled. Never logs or returns the token.
+#[tauri::command]
+pub async fn options_provision_cloud_endpoint(
+    window: WebviewWindow,
+    app: AppHandle,
+    invite_code: String,
+) -> Result<OptionsSnapshot, String> {
+    ensure_options_window(window.label())?;
+    let code = invite_code.trim().to_string();
+    if code.is_empty() {
+        let msg = crate::provision::ProvisionError::WrongAccessCode.user_message();
+        return Err(msg.to_string());
+    }
+    let Some(dir) = tunnel::config_dir(&app) else {
+        return Err("No config folder to store the connection settings in.".to_string());
+    };
+
+    let mut id_result: Result<String, String> = Err("could not create install_id".to_string());
+    windowing::change_config(&app, |config| {
+        id_result = crate::provision::ensure_install_id(config);
+    });
+    let install_id = id_result?;
+
+    let req_id = install_id.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        crate::provision::send_provision_request(&req_id, &code)
+    })
+    .await
+    .map_err(|_| {
+        crate::provision::ProvisionError::ProvisionFailed
+            .user_message()
+            .to_string()
+    })?;
+
+    let provisioned = match outcome {
+        Ok(endpoint) => endpoint,
+        Err(err) => {
+            audit::record(
+                "tunnel",
+                "provision",
+                "denied",
+                "cloud",
+                &format!("{err:?}"),
+            );
+            return Err(err.user_message().to_string());
+        }
+    };
+
+    let mut store_result: Result<(), String> = Ok(());
+    windowing::change_config(&app, |config| {
+        store_result = crate::provision::apply_provisioned_endpoint(&dir, config, &provisioned);
+    });
+    store_result?;
+    audit::record(
+        "tunnel",
+        "provision",
+        "allowed",
+        &provisioned.hostname,
+        if provisioned.existing {
+            "reused existing cloud connection"
+        } else {
+            "created cloud connection"
+        },
+    );
+
+    mcp_server::reconcile(&app);
+    if mcp_server::status().0 {
+        tunnel::stop();
+        tray::sync_tunnel_link_item(&app, false);
+        tunnel::enable(&app)?;
+        windowing::change_config(&app, |config| config.tunnel_enabled = true);
     }
     Ok(snapshot(&app))
 }
