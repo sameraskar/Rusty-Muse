@@ -1589,7 +1589,9 @@ fn handle_tunnel_ready(app: &AppHandle, kind: &TunnelMode, connector_url: &str) 
             tunnel_enabled: config.tunnel_enabled,
             auto_copy_enabled: config.tunnel_auto_copy_url,
             reconnect_open: crate::reconnect_ui::is_open(app),
-            options_open: app.get_webview_window(options::OPTIONS_WINDOW_LABEL).is_some(),
+            options_open: app
+                .get_webview_window(options::OPTIONS_WINDOW_LABEL)
+                .is_some(),
             main_visible: app.state::<AppCore>().phase_now() == crate::state::Phase::Visible,
             dismissed_early: crate::reconnect_ui::was_dismissed_early(),
         },

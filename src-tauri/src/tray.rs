@@ -107,13 +107,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         config.destroy_enabled,
         None::<&str>,
     )?;
-    let tunnel_link = MenuItem::with_id(
-        app,
-        "tunnel-link",
-        "Open tunnel link",
-        false,
-        None::<&str>,
-    )?;
+    let tunnel_link =
+        MenuItem::with_id(app, "tunnel-link", "Open tunnel link", false, None::<&str>)?;
     let options = MenuItem::with_id(app, "rusty-options", "Rusty Options", true, None::<&str>)?;
     let kill_switch = MenuItem::with_id(
         app,

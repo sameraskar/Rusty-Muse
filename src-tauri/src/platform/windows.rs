@@ -232,11 +232,7 @@ pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
             let _ = GlobalFree(global);
             return Err("could not lock the clipboard memory".to_string());
         }
-        std::ptr::copy_nonoverlapping(
-            wide.as_ptr().cast::<u8>(),
-            target.cast::<u8>(),
-            byte_len,
-        );
+        std::ptr::copy_nonoverlapping(wide.as_ptr().cast::<u8>(), target.cast::<u8>(), byte_len);
         let _ = GlobalUnlock(global);
 
         let mut opened = false;
