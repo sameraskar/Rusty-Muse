@@ -18,10 +18,10 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.17-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  `Rusty-Muse-1.2.0-beta.18-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
   the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.17` or newer).
+  steps below on `1.2.0-beta.18` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.17-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.18-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,7 +47,7 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`.
 2. Run `./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
@@ -342,6 +342,18 @@ only after running them.
 | beta.17-L1 (Tunnel persistence across update and restart): enable MCP bridge + built-in tunnel, update AppImage from `beta.16` to `beta.17` (or quit and relaunch), then test Stop tunnel + relaunch | Enabled tunnel restarts automatically with rotated URL and token and shows the reconnect popup once without clearing `tunnel_enabled`; disabled tunnel stays disabled across restart | not run |
 | beta.17-L2 (No-tray stock GNOME clean teardown): with bridge active on stock GNOME without `StatusNotifierWatcher`, close the main window | App quits cleanly and stops `cloudflared` and local MCP listener with no orphaned process | not run |
 
+### 26. Owner machine tests for 1.2.0-beta.18 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage` or `.deb` and record results
+only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.18-L1 (Persistent bearer token and `0600` secret files): enable MCP bridge, check `~/.config/com.samer.musewrapper/bridge-token.secret` permissions (`0600`), quit and relaunch | Same 64-char hex bearer token persists across restart; `config.json` contains no bearer token; **Rotate token** rejects old token and accepts new token | not run |
+| beta.18-L2 (Stable Cloudflare named tunnel endpoint): save hostname + tunnel token in **Rusty Options**, verify `tunnel-token.secret` mode `0600` and `/proc/<pid>/cmdline` of `cloudflared` carries no token, quit and relaunch | Same `https://<hostname>/mcp` URL and bearer token survive restart and AppImage update without opening the reconnect popup | not run |
+| beta.18-L3 (Kill switch revokes bearer and keeps stable endpoint): trigger and confirm Kill Switch, verify `cloudflared` stops, re-enable bridge and check bearer token | Old bearer token is rejected (`401`), new token is active, and `tunnel_hostname` + `tunnel-token.secret` remain stored | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -371,6 +383,7 @@ only after running them.
 | beta.15 checks (section 23) | | | not run |
 | beta.16 checks (section 24) | | | not run |
 | beta.17 checks (section 25) | | | not run |
+| beta.18 checks (section 26) | | | not run |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
@@ -401,23 +414,23 @@ loaded, the switches apply even on the iGPU unless you explicitly set them to
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
 If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.17` and report each result:
+`1.2.0-beta.18` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.18-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux
@@ -464,8 +477,13 @@ If the window is still blank or hangs, please try the runs below on
   enabled in **Rusty Options**, downloads pinned `cloudflared 2026.12.2`
   (~39 MB), verifies SHA-256, and retries health checks for up to 96 seconds
   with DoH fallback, keeping the tunnel alive as **Ready (local DNS warning)**
-  if local DNS lags. While enabled it starts again at every launch, and the
-  Connector URL and bearer token change on every tunnel or app restart.
+  if local DNS lags. While enabled it starts again at every launch. The bridge
+  bearer token persists in `~/.config/com.samer.musewrapper/bridge-token.secret`
+  (mode `0600`) until rotated or revoked by the Kill Switch. Configuring a
+  Cloudflare named tunnel in **Rusty Options** (`tunnel-token.secret`, mode
+  `0600`, passed via `TUNNEL_TOKEN` env only) keeps `https://<hostname>/mcp`
+  fixed across restarts and updates; the quick-tunnel fallback URL still
+  changes on every tunnel or app restart.
 - **Redesigned update popup & Trusted chat**: since `1.2.0-beta.4`, verify the
   redesigned Update Available / Release Notes popup (`15.5px` body, `21px`
   title, light/dark themes, scroll-only notes), kill switch confirmation

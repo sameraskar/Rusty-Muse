@@ -1348,6 +1348,10 @@ mod tests {
             "TESTING-LINUX Results table must include beta.17 checks (section 25)"
         );
         assert!(
+            testing_linux.contains("beta.18 checks (section 26)"),
+            "TESTING-LINUX Results table must include beta.18 checks (section 26)"
+        );
+        assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),
             "mcp_server.rs must not keep stale side-chat token comment"
         );
@@ -1695,5 +1699,19 @@ mod tests {
             security.contains("bridge-token.secret") && security.contains("tunnel-token.secret"),
             "SECURITY.md must document bridge-token.secret and tunnel-token.secret"
         );
+        let testing = include_str!("../../TESTING.md");
+        for row in [
+            "Owner machine tests for 1.2.0-beta.18",
+            "beta.18-A",
+            "beta.18-B",
+            "beta.18-C",
+            "beta.18-D",
+            "beta.18-E",
+        ] {
+            assert!(
+                testing.contains(row),
+                "TESTING.md must include hardware row {row}"
+            );
+        }
     }
 }

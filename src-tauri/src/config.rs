@@ -421,6 +421,10 @@ impl Config {
         {
             self.tunnel_reconnect_pending = None;
         }
+        self.tunnel_hostname = self
+            .tunnel_hostname
+            .as_deref()
+            .and_then(|host| crate::tunnel::validate_hostname(host).ok());
         // Tokens exist only in Trusted chat. An upgraded config whose level was
         // lowered by hand, or by an older build, loses them here.
         if self.computer_use.level != ComputerUseLevel::TrustedChat {

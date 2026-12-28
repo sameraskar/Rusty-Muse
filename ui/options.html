@@ -350,7 +350,7 @@
         <code id="mcp-endpoint">http://127.0.0.1:38451/mcp</code>
       </div>
       <div id="token-row" class="row" style="display: none">
-        <label for="mcp-token">Session bearer token</label>
+        <label for="mcp-token">Bridge bearer token</label>
         <div class="actions" style="margin-top: 0">
           <input id="mcp-token" type="password" autocomplete="off" readonly />
           <button id="show-token" class="secondary" type="button" aria-controls="mcp-token">Show</button>
@@ -363,12 +363,12 @@
       </div>
       <ul id="folder-list" class="folder-list"></ul>
       <p class="muted">
-        To connect remote muse.ai (Settings, Connectors, Add custom connector), use the built-in Cloudflare quick tunnel below or expose this localhost endpoint through your own HTTPS tunnel with the bearer token above. Rusty Muse runs no project relay.
+        To connect remote muse.ai (Settings, Connectors, Add custom connector), use the built-in Cloudflare tunnel below (stable named endpoint or quick tunnel) or expose this localhost endpoint through your own HTTPS tunnel with the persistent bearer token above. Rusty Muse runs no project relay.
       </p>
     </section>
 
     <section>
-      <h2>Built-in HTTPS Tunnel (Cloudflare quick tunnel, optional)</h2>
+      <h2>Built-in HTTPS Tunnel (Cloudflare, optional)</h2>
       <div class="row">
         <span>Tunnel status</span>
         <span class="badge" id="tunnel-status">Disabled</span>
@@ -400,7 +400,7 @@
           </div>
         </div>
         <div class="row">
-          <label for="tunnel-bearer-token">Session bearer token</label>
+          <label for="tunnel-bearer-token">Bridge bearer token</label>
           <div class="actions" style="margin-top: 0; flex: 2">
             <input id="tunnel-bearer-token" class="copy-field" type="password" autocomplete="off" readonly />
             <button id="show-tunnel-token" class="secondary" type="button" aria-controls="tunnel-bearer-token">Show</button>
@@ -410,7 +410,7 @@
         <ol class="steps">
           <li>Open <strong>muse.ai</strong> and go to <strong>Settings, Connectors, Add custom connector</strong>.</li>
           <li>Paste the <strong>Connector URL</strong> (ending in <code>/mcp</code>) and choose Bearer token auth.</li>
-          <li>Paste the <strong>Session bearer token</strong> above, save, and test the connection.</li>
+          <li>Paste the <strong>Bridge bearer token</strong> above, save, and test the connection.</li>
         </ol>
       </div>
       <p id="tunnel-url-rotates" class="muted" role="status" style="display: none; color: #f0c674"></p>

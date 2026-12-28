@@ -134,7 +134,7 @@
           messageEl.textContent =
             "Rusty Muse installed version " +
             state.version +
-            " and restarted the built-in tunnel automatically. The Connector URL and the bearer token have changed, so muse.ai needs the new values.";
+            " and restarted the built-in quick tunnel automatically. The quick-tunnel Connector URL has changed, so muse.ai needs the new URL (your persistent bearer token stays the same unless you rotate it).";
         }
         const ready = READY_PHASES.indexOf(state.phase) !== -1;
         setStatus(phaseText(state), state.phase === "error");

@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.17` (`Rusty-Muse-1.2.0-beta.17-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.18` (`Rusty-Muse-1.2.0-beta.18-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.18
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.18-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.17`) and record pass or fail only after running them. Earlier
+open beta rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.18-A (Update with stable endpoint: auto Ready, no reconnect popup) | Configure a Cloudflare named tunnel in **Rusty Options** (**Stable endpoint**: hostname + tunnel token), verify tunnel is **Ready** and connected in muse.ai, then apply an in-app update (or restart with a pending update marker on `1.2.0-beta.18`) | On first start of the updated version, the MCP bridge and named tunnel reach **Ready** automatically with the same `https://<hostname>/mcp` URL and same bearer token, and the **Tunnel reconnect needed** popup does NOT open (quick-tunnel mode still opens the popup with the new URL while keeping the bearer token unchanged) | not run |
+| beta.18-B (Quit and relaunch: same URL, same token, bridge answers) | With stable endpoint active and muse.ai connector configured, quit Rusty Muse from the tray, relaunch, wait for **Ready**, and call a bridge tool from muse.ai without editing the connector | Same Connector URL (`https://<hostname>/mcp`) and same persistent bearer token (`bridge-token.secret` DPAPI-encrypted on disk); muse.ai bridge call (`initialize`, `tools/list`, `fs_read_file`) succeeds immediately | not run |
+| beta.18-C (Disable tunnel stays disabled, zero `cloudflared`) | Click **Stop tunnel** in **Rusty Options**, quit Rusty Muse, relaunch, and run `Get-Process cloudflared` in PowerShell | **Rusty Options** shows **Disabled** (`tunnel_enabled: false`), zero `cloudflared` process runs, and no tunnel starts on launch | not run |
+| beta.18-D (Rotate token: old rejected, new works after one connector update) | Click **Rotate token** in **Rusty Options** and confirm; test the existing muse.ai connector (expect rejection), then paste only the new **Bridge bearer token** into the same muse.ai connector (leaving the Connector URL unchanged) and test again | Old bearer token is rejected (`401 Unauthorized`); pasting the new bearer token once restores bridge calls on the same Connector URL; audit log records `rotate_token` without printing the token | not run |
+| beta.18-E (Kill switch stops bridge and tunnel and revokes bearer) | Trigger and confirm the **Kill Switch** (`Ctrl+Alt+Shift+K`, tray, or Options); check `Get-Process cloudflared`, re-enable the bridge and tunnel, and test the previous bearer token before updating muse.ai | Kill Switch stops the MCP bridge and `cloudflared`, rotates/revokes the persisted bearer token (previous token fails with `401` after re-enable until the new token is pasted), keeps the saved `tunnel_hostname` and `tunnel-token.secret` intact, and starts the 30-minute Trusted chat cooldown | not run |
 
 ## Owner machine tests for 1.2.0-beta.17
 

@@ -51,6 +51,12 @@ pub fn delete(dir: &Path, name: &str) {
     let _ = std::fs::remove_file(secret_path(dir, name));
 }
 
+/// Returns true when a non-empty secret file exists under `name` in `dir`,
+/// without reading or decrypting its contents (avoids per-snapshot DPAPI calls).
+pub fn exists(dir: &Path, name: &str) -> bool {
+    std::fs::metadata(secret_path(dir, name)).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 /// A bearer token is exactly 64 lowercase hex characters (256 bits).
 fn is_valid_bearer(token: &str) -> bool {
     let lower_hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
@@ -309,5 +315,17 @@ mod tests {
         let dir = TempDir::new("load_removes_only_one_trailing_newline");
         save(dir.path(), "t", " value \n\n").expect("save secret");
         assert_eq!(load(dir.path(), "t").as_deref(), Some(" value \n"));
+    }
+
+    #[test]
+    fn exists_checks_presence_without_decrypting() {
+        let dir = TempDir::new("exists_checks_presence");
+        assert!(!exists(dir.path(), "t"));
+        std::fs::write(secret_path(dir.path(), "t"), b"").expect("write empty");
+        assert!(!exists(dir.path(), "t"), "empty file does not count");
+        save(dir.path(), "t", "stored-secret-value").expect("save secret");
+        assert!(exists(dir.path(), "t"));
+        delete(dir.path(), "t");
+        assert!(!exists(dir.path(), "t"));
     }
 }

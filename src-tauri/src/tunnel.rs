@@ -1436,13 +1436,15 @@ pub fn config_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The mode the saved configuration selects: named when a hostname is saved
-/// and a tunnel token is stored, quick otherwise.
+/// and a tunnel token file is present, quick otherwise. Uses a metadata check
+/// instead of decrypting the secret on every UI snapshot.
 pub fn configured_mode(app: &AppHandle) -> TunnelMode {
-    let hostname = app.state::<AppCore>().config_snapshot().tunnel_hostname;
-    let has_token = config_dir(app)
-        .and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET))
-        .is_some();
-    tunnel_mode(hostname.as_deref(), has_token)
+    let Some(hostname) = app.state::<AppCore>().config_snapshot().tunnel_hostname else {
+        return TunnelMode::Quick;
+    };
+    let has_token =
+        config_dir(app).is_some_and(|dir| crate::secret_store::exists(&dir, TUNNEL_SECRET));
+    tunnel_mode(Some(&hostname), has_token)
 }
 
 /// The cloudflared arguments for `mode`. The named tunnel token is never an
@@ -1574,6 +1576,7 @@ fn start_and_monitor(
         kill_child(TUNNEL_CHILD.take_if_gen(gen));
         return Err("timed out waiting for trycloudflare.com URL".to_string());
     };
+    drop(rx);
     let connector_url = format!("{public_url}/mcp");
     let host = public_url
         .strip_prefix("https://")

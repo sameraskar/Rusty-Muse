@@ -123,8 +123,9 @@ pub fn answer_for(choice: &str) -> ReconnectAnswer {
 /// The explanation shown in the popup and in the native fallback dialog.
 pub fn reconnect_message(version: &str) -> String {
     format!(
-        "Rusty Muse installed version {version} and restarted the built-in tunnel automatically. \
-         The Connector URL and the bearer token have changed, so muse.ai needs the new values."
+        "Rusty Muse installed version {version} and restarted the built-in quick tunnel \
+         automatically. The quick-tunnel Connector URL has changed, so muse.ai needs the new \
+         URL (your persistent bearer token stays the same unless you rotate it)."
     )
 }
 
@@ -505,11 +506,11 @@ mod tests {
 
     #[test]
     fn message_names_the_version_and_the_changed_values() {
-        let text = reconnect_message("1.2.0-beta.17");
-        assert!(text.contains("installed version 1.2.0-beta.17"));
-        assert!(text.contains("restarted the built-in tunnel automatically"));
-        assert!(text.contains("Connector URL"));
-        assert!(text.contains("bearer token have changed"));
+        let text = reconnect_message("1.2.0-beta.18");
+        assert!(text.contains("installed version 1.2.0-beta.18"));
+        assert!(text.contains("restarted the built-in quick tunnel automatically"));
+        assert!(text.contains("Connector URL has changed"));
+        assert!(text.contains("persistent bearer token stays the same"));
         assert!(!text.contains('\u{2014}'));
     }
 

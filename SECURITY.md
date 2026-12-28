@@ -30,9 +30,10 @@ is useful, but read it first and remove anything personal.
   - Only while the optional built-in tunnel is enabled: the one-time download
     of the pinned `cloudflared` binary from github.com, a DNS-over-HTTPS query
     to `1.1.1.1` when the local resolver lags, the health check to the
-    tunnel's own `trycloudflare.com` URL, and `cloudflared` itself, which
-    connects to Cloudflare. An enabled tunnel starts again at every launch, as
-    soon as the bridge runs.
+    tunnel's own URL (`https://<hostname>/mcp` for a named tunnel or
+    `trycloudflare.com` for the quick tunnel fallback), and `cloudflared`
+    itself, which connects to Cloudflare. An enabled tunnel starts again at
+    every launch, as soon as the bridge runs.
 - Nothing else is sent anywhere except what muse.ai itself loads in the window.
 - No native API is exposed to the remote `muse.ai` page. The `main` window
   keeps `permissions: []` in `src-tauri/capabilities/default.json` and cannot
@@ -51,7 +52,9 @@ is useful, but read it first and remove anything personal.
   no click script, and no external navigation. Every command verifies that the
   caller window label is `"update"`.
 - **Reconnect popup (`label = "reconnect"`)** is shown once after an update
-  that stopped a running tunnel. It runs in its own local window with its own
+  that stopped a running quick tunnel (skipped when a stable named tunnel
+  endpoint is configured, because both its Connector URL and the persistent
+  bearer token stay fixed). It runs in its own local window with its own
   capability manifest (`src-tauri/capabilities/reconnect.json`, three
   commands: `reconnect_get_state`, `reconnect_start` and
   `reconnect_respond`), the same strict CSP and no click script. Every command
@@ -63,9 +66,11 @@ is useful, but read it first and remove anything personal.
   now** stops the tunnel, `cloudflared` and the MCP server before the installer
   download starts. On the next start, `tunnel_enabled` is preserved untouched:
   if it was enabled, the bridge and tunnel restart automatically (verifying
-  `cloudflared`'s FIPS 180-4 SHA-256 on the worker thread and rotating both the
-  Connector URL and 256-bit bearer token) and the reconnect popup opens once to
-  present the new values; if it was disabled, it stays disabled with zero
+  `cloudflared`'s FIPS 180-4 SHA-256 on the worker thread and reusing the
+  persisted 256-bit bearer token). With a stable named endpoint configured, the
+  Connector URL stays fixed and the reconnect popup is skipped; in quick-tunnel
+  mode, the quick URL rotates and the reconnect popup opens once to present
+  the new URL. If the tunnel was disabled, it stays disabled with zero
   download and zero tunnel. Closing the reconnect popup never changes
   `tunnel_enabled`.
 - **Optional local MCP bridges (disabled by default)**: file access and
@@ -73,7 +78,7 @@ is useful, but read it first and remove anything personal.
   zero TCP listeners until explicitly enabled (and, for file access, at least
   one folder is granted). When active, the Streamable HTTP server binds
   `127.0.0.1:<port>/mcp` only (default `38451`), validates loopback `Host`
-  headers against DNS rebinding, and checks either the per-session 256-bit
+  headers against DNS rebinding, and checks either the persisted 256-bit
   CSPRNG bearer token or a valid `TrustedChat` capability token in constant
   time.
   - File access denies filesystem/home roots, Rusty Muse app directories
@@ -132,19 +137,32 @@ is useful, but read it first and remove anything personal.
     deleted token receives HTTP `401 Unauthorized`. While active and not in
     cooldown they also authorize the file access tools; during the 30-minute
     kill-switch cooldown side-chat tokens are rejected with `401` even for file
-    tools while the main bearer token stays valid. The main bearer token is
-    never saved; it is generated at every bridge start.
-  - **Built-in Cloudflare quick tunnel (optional, disabled by default)**:
+    tools while the main bearer token stays valid. The main 256-bit bearer
+    token is persisted separately from `config.json` in `bridge-token.secret`
+    (DPAPI `CryptProtectData` current-user encrypted on Windows; owner-only
+    `0600` file on Linux), never logged or audited, rotated on demand via
+    **Rotate token** in **Rusty Options**, and rotated immediately by the Kill
+    Switch.
+  - **Built-in Cloudflare tunnel (optional, disabled by default)**:
     downloads official pinned `cloudflared 2026.12.2` only when enabled in
     **Rusty Options**, verifies exact byte size and a pure-Rust FIPS 180-4
-    SHA-256 digest before installing or executing, runs with
-    `--http-host-header 127.0.0.1:<port>`, retries health checks for up to 96
-    seconds with DoH fallback (`1.1.1.1/dns-query` pinning IP via `resolve`
-    while preserving SNI and `Host`), passes the bearer token and config to
-    `curl --config -` via stdin only (never argv, temp files or logs), logs
-    sanitized stderr only, keeps the tunnel alive on local DNS lag, and stops
-    immediately on kill switch, bridge disable, quit or before an update
-    installs. On Windows `cloudflared` runs in a job object with
+    SHA-256 digest before installing or executing, retries health checks for up
+    to 96 seconds with DoH fallback (`1.1.1.1/dns-query` pinning IP via
+    `resolve` while preserving SNI and `Host`), passes the bearer token and
+    config to `curl --config -` via stdin only (never argv, temp files or
+    logs), logs sanitized stderr only, keeps the tunnel alive on local DNS lag,
+    and stops immediately on kill switch, bridge disable, quit or before an
+    update installs. In **stable named endpoint** mode (configured with a
+    validated public hostname in `config.json` `tunnel_hostname` and a
+    validated Cloudflare tunnel token in `tunnel-token.secret`, DPAPI-encrypted
+    on Windows and `0600` on Linux), `cloudflared tunnel --no-autoupdate run`
+    receives the token solely via the `TUNNEL_TOKEN` environment variable
+    (never argv, logs, audit log or Options IPC) so `https://<hostname>/mcp`
+    stays fixed across restarts and updates; the Kill Switch keeps the saved
+    hostname and tunnel token. In **quick tunnel** fallback mode (no Cloudflare
+    account needed), `cloudflared` runs with `--http-host-header 127.0.0.1:<port>`
+    and its `trycloudflare.com` URL changes on every tunnel or app restart. On
+    Windows `cloudflared` runs in a job object with
     `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and on Linux it is started with
     `PR_SET_PDEATHSIG`, so it ends when Rusty Muse ends for any reason, a
     crash included. The `curl` or `wget` child that downloads `cloudflared`
@@ -153,9 +171,9 @@ is useful, but read it first and remove anything personal.
     process whose executable lies inside its own `tunnel/` folder, left by
     an earlier run, after re-verifying both executable path and process start
     time (holding the process handle on Windows and re-checking before Linux
-    `SIGKILL`), and never touches another `cloudflared`. Each tunnel start has its own
-    generation, and an old worker that is still finishing can only stop or
-    delete the child process and `.part` download it created itself, and an
+    `SIGKILL`), and never touches another `cloudflared`. Each tunnel start has
+    its own generation, and an old worker that is still finishing can only stop
+    or delete the child process and `.part` download it created itself, and an
     older generation never displaces a newer one's child. Stale `.part` files
     of earlier launches are deleted at startup and before each download. A
     displaced or failed download worker removes its own `.part` file via an
@@ -163,8 +181,7 @@ is useful, but read it first and remove anything personal.
     `tauri-plugin-single-instance` is registered first in `main.rs` so a
     second launch exits before `cleanup_stale` runs. Disabling, cancelling or
     removing the tunnel, and the kill switch, stop the worker before saving
-    `tunnel_enabled = false`. The
-    Connector URL and the bearer token change on every tunnel or app restart.
+    `tunnel_enabled = false`.
   - Computer use supports `off`, `observe_only`, `ask_every_action`,
     `trusted_allowlist` and `trusted_chat` (with `30m`, `2h` or `forever`
     expiry, separate side-chat capability tokens, user-managed `denied_apps`
@@ -228,16 +245,18 @@ is useful, but read it first and remove anything personal.
   - The kill switch asks for confirmation first from the tray menu, **Rusty
     Options**, or `Ctrl+Alt+Shift+K` (registered only while the MCP server is
     running). The confirmation lists the exact effects: it stops the MCP
-    bridge and the tunnel; revokes Trusted chat tokens and sets file access
-    and computer use to Off; it stops the processes Rusty Muse started for
-    the AI and the child processes it can still find (on Windows these are
-    found with a process snapshot, kept only if created after their parent,
-    and ended by handle while their creation time still matches, without
-    `taskkill /T`); processes that survive (elevated, stuck, or surviving
-    descendants) are counted and named by PID in the notification and audit
-    log, and stay tracked (with their handle or verified start time) so the
-    next press tries them again; it cancels any approval that is still open; and it starts a
-    30-minute cooldown before Trusted chat can be used again. Rusty Muse keeps the
+    bridge and the tunnel; rotates the bridge bearer token (keeping saved
+    named-tunnel hostname and tunnel token intact); revokes Trusted chat tokens
+    and sets file access and computer use to Off; it stops the processes Rusty
+    Muse started for the AI and the child processes it can still find (on
+    Windows these are found with a process snapshot, kept only if created after
+    their parent, and ended by handle while their creation time still matches,
+    without `taskkill /T`); processes that survive (elevated, stuck, or
+    surviving descendants) are counted and named by PID in the notification and
+    audit log, and stay tracked (with their handle or verified start time) so
+    the next press tries them again; it cancels any approval that is still
+    open; and it starts a 30-minute cooldown before Trusted chat can be used
+    again. Rusty Muse keeps the
     handle of every process it starts for the AI and prunes exited ones, so a
     PID the OS has reused for another program is never signalled. A second
     press of `Ctrl+Alt+Shift+K` while the dialog is open bypasses confirmation
