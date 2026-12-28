@@ -2109,4 +2109,359 @@ async function flush() {
             "remote main window capability must never allow provisioning"
         );
     }
+
+    fn strip_html_tags(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut in_tag = false;
+        for ch in input.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => {
+                    in_tag = false;
+                    out.push(' ');
+                }
+                _ if !in_tag => out.push(ch),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    // Group 3: Options connection section presents the three plain-word choices
+    // with zero jargon in choices 1 & 2 and the exact advanced-user copy in choice 3.
+    #[test]
+    fn connection_choice_ux_uses_plain_words_and_three_choices() {
+        let html = include_str!("../../ui/options.html");
+        let section_start = html
+            .find(r#"id="connection-section""#)
+            .expect("options.html must define #connection-section");
+        let section_rest = &html[section_start..];
+        let section_end = section_rest
+            .find("</section>")
+            .expect("#connection-section must close");
+        let section = &section_rest[..section_end];
+
+        let cloud_pos = section
+            .find(r#"id="choice-cloud""#)
+            .expect("missing #choice-cloud");
+        let quick_pos = section
+            .find(r#"id="choice-quick""#)
+            .expect("missing #choice-quick");
+        let own_pos = section
+            .find(r#"id="choice-own""#)
+            .expect("missing #choice-own");
+        assert!(
+            cloud_pos < quick_pos && quick_pos < own_pos,
+            "choices must appear in order: cloud, quick, own"
+        );
+
+        let before_own_text = strip_html_tags(&section[..own_pos]).to_ascii_lowercase();
+        for jargon in ["tunnel", "hostname", "endpoint", "provisioning", "bearer"] {
+            assert!(
+                !before_own_text.contains(jargon),
+                "plain-word connection UI before Use my own connection must not contain jargon {jargon:?}"
+            );
+        }
+
+        let cloud_block = &section[cloud_pos..quick_pos];
+        assert!(cloud_block.contains("Connect once with the cloud (recommended)"));
+        assert!(
+            cloud_block.contains(
+                "Connect once through our cloud service and stay connected. Closing and reopening Rusty will not interrupt the connection, and you will not have to paste anything again. Needs internet."
+            ),
+            "choice 1 must carry the prominent cloud explanation"
+        );
+        assert!(cloud_block.contains(r#"id="cloud-invite-code""#));
+        assert!(cloud_block.contains("Access code"));
+        assert!(cloud_block.to_ascii_lowercase().contains("early testers"));
+
+        let quick_block = &section[quick_pos..own_pos];
+        assert!(quick_block.contains("Private quick connection"));
+        assert!(
+            quick_block.contains(
+                "Nothing leaves this computer except the connection itself, but the address changes every time Rusty restarts, so you will paste a new link into Muse after every restart."
+            ),
+            "choice 2 must explain the private quick connection tradeoff"
+        );
+        assert!(quick_block.contains(r#"id="quick-connect""#));
+        assert!(quick_block.contains(r#"id="tunnel-auto-copy""#));
+
+        let own_block = &section[own_pos..];
+        assert!(own_block.contains("Use my own connection"));
+        assert!(
+            own_block.contains(
+                "For advanced users. Create your own Cloudflare tunnel, or an equivalent server setup, point its public hostname at Rusty on this computer"
+            ),
+            "choice 3 must carry the advanced-user explanation"
+        );
+        assert!(
+            own_block.contains("You manage the domain, the tunnel and its security yourself."),
+            "choice 3 must note self-management"
+        );
+        assert!(own_block.contains(r#"id="stable-hostname""#));
+        assert!(own_block.contains(r#"id="stable-token""#));
+        assert!(own_block.contains(r#"id="stable-save""#));
+        assert!(own_block.contains(r#"id="stable-clear""#));
+        assert!(
+            !own_block.contains("<a "),
+            "choice 3 must not include a placeholder docs link"
+        );
+    }
+
+    // Group 3: verify access code blur safety, zero auto-provisioning, hidden
+    // access code prompt for existing stable users (own or cloud), and disabled
+    // state staying untouched in ui/options.js via Node.
+    #[test]
+    fn connection_choice_ux_js_behavior_in_node() {
+        let options_js = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("ui")
+            .join("options.js");
+        let harness = r#"
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const scriptPath = process.argv[1];
+const source = fs.readFileSync(scriptPath, "utf8");
+
+function makeElement(id) {
+  const listeners = {};
+  const el = {
+    id: id || "",
+    value: "",
+    checked: false,
+    disabled: false,
+    type: "text",
+    textContent: "",
+    innerHTML: "",
+    placeholder: "",
+    style: {},
+    dataset: {},
+    className: "",
+    readOnly: false,
+    autocomplete: "",
+    children: [],
+    get firstChild() { return this.children[0] || null; },
+    setAttribute() {},
+    select() {},
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) this.children.splice(idx, 1);
+      return child;
+    },
+    addEventListener(type, fn) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(fn);
+    },
+    dispatchEvent(evt) {
+      const list = listeners[evt.type] || [];
+      const payload = Object.assign({ target: el, currentTarget: el }, evt);
+      for (const fn of list) fn(payload);
+    },
+  };
+  return el;
+}
+
+function makeBaseState(overrides) {
+  return Object.assign({
+    version: "1.2.0-beta.20",
+    platform: "windows",
+    install_mode: "Windows NSIS",
+    update_channel: "beta",
+    update_check_enabled: true,
+    destroy_enabled: false,
+    hidden_threshold_minutes: 30,
+    start_with_system: false,
+    zoom_factor: 1.0,
+    download_complete_dialog: true,
+    icon_animation_enabled: true,
+    reduced_motion_active: false,
+    gpu_acceleration: true,
+    mcp_port: 38451,
+    mcp_running: true,
+    mcp_endpoint: "http://127.0.0.1:38451/mcp",
+    mcp_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    file_access_level: "read_only",
+    file_approval_default: "allow",
+    file_show_dotfiles: true,
+    file_follow_symlinks: true,
+    file_chunked_transfer: true,
+    file_max_file_mb: 25,
+    file_max_chunk_mb: 5,
+    allowed_folders: ["C:\\Work"],
+    computer_use_level: "off",
+    computer_elevated_policy: "ask",
+    computer_trusted_expiry: "30m",
+    computer_trusted_expires_at: null,
+    computer_trust_cooldown_until: null,
+    computer_denied_apps: [],
+    trusted_chats: [],
+    allowed_apps: [],
+    stable_endpoint: null,
+    tunnel_provisioned: false,
+    tunnel_auto_copy_url: false,
+    tunnel: {
+      enabled: false,
+      state: "disabled",
+      binary_installed: false,
+      pinned_version: "2026.12.2",
+      download_percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      public_url: null,
+      connector_url: null,
+      health_ok: false,
+      detail: "Disabled",
+      url_rotates: false,
+      stable_endpoint: null,
+      auto_copied: false,
+    },
+  }, overrides || {});
+}
+
+async function flush() {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+function boot(initialState) {
+  const elements = new Map();
+  const doc = {
+    activeElement: null,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, makeElement(id));
+      return elements.get(id);
+    },
+    createElement(tag) { return makeElement(tag); },
+  };
+  let serverState = JSON.parse(JSON.stringify(initialState));
+  const calls = [];
+  const sandbox = {
+    document: doc,
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    confirm: () => true,
+    addEventListener: () => {},
+    __TAURI_INTERNALS__: {
+      invoke(cmd, args) {
+        calls.push({ cmd, args });
+        if (cmd === "options_get_state") return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+        if (cmd === "options_get_audit") return Promise.resolve([]);
+        if (cmd === "options_provision_cloud_endpoint") {
+          serverState.stable_endpoint = "u-112233445566.inventads.com";
+          serverState.tunnel_provisioned = true;
+          serverState.tunnel.enabled = true;
+          serverState.tunnel.state = "ready";
+          serverState.tunnel.stable_endpoint = serverState.stable_endpoint;
+          serverState.tunnel.connector_url = "https://u-112233445566.inventads.com/mcp";
+          return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+        }
+        return Promise.resolve(JSON.parse(JSON.stringify(serverState)));
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox, { filename: scriptPath });
+  return { doc, sandbox, calls, getState: () => serverState };
+}
+
+(async () => {
+  // Case 1: Fresh disabled user sees access code gate, never auto-provisions,
+  // access code survives blur + refresh, and clicking Connect once provisions.
+  const fresh = boot(makeBaseState());
+  await flush();
+  assert.strictEqual(
+    fresh.calls.filter((c) => c.cmd === "options_provision_cloud_endpoint").length,
+    0,
+    "must never auto-provision on load"
+  );
+  assert.strictEqual(
+    fresh.calls.filter((c) => c.cmd === "options_tunnel_action").length,
+    0,
+    "disabled connection must stay disabled on load"
+  );
+  assert.notStrictEqual(
+    fresh.doc.getElementById("cloud-gate-box").style.display,
+    "none",
+    "fresh user must see the access code box inside Connect once"
+  );
+  const codeEl = fresh.doc.getElementById("cloud-invite-code");
+  fresh.doc.activeElement = codeEl;
+  codeEl.value = "EARLY-BETA-2026";
+  codeEl.dispatchEvent({ type: "input" });
+  fresh.doc.activeElement = fresh.doc.getElementById("stable-hostname");
+  codeEl.dispatchEvent({ type: "blur" });
+  fresh.sandbox.__rustyOptionsRefresh();
+  await flush();
+  assert.strictEqual(
+    codeEl.value,
+    "EARLY-BETA-2026",
+    "cloud-invite-code must not drop characters across blur and state refresh"
+  );
+
+  fresh.doc.getElementById("cloud-connect").dispatchEvent({ type: "click" });
+  await flush();
+  const provCalls = fresh.calls.filter((c) => c.cmd === "options_provision_cloud_endpoint");
+  assert.strictEqual(provCalls.length, 1, "clicking Connect once must invoke provisioning once");
+  assert.strictEqual(provCalls[0].args.inviteCode, "EARLY-BETA-2026");
+  assert.strictEqual(
+    fresh.doc.getElementById("cloud-gate-box").style.display,
+    "none",
+    "after provisioning succeeds, access code prompt hides"
+  );
+  assert.strictEqual(
+    fresh.doc.getElementById("choice-cloud-badge").style.display,
+    "inline-block",
+    "cloud choice badge must show Active after provisioning"
+  );
+
+  // Case 2: Existing own stable endpoint user (Samer) sees NO access code prompt.
+  const ownState = makeBaseState({
+    stable_endpoint: "rusty.inventads.com",
+    tunnel_provisioned: false,
+  });
+  ownState.tunnel.enabled = true;
+  ownState.tunnel.state = "ready";
+  ownState.tunnel.stable_endpoint = "rusty.inventads.com";
+  ownState.tunnel.connector_url = "https://rusty.inventads.com/mcp";
+  const own = boot(ownState);
+  await flush();
+  assert.strictEqual(
+    own.doc.getElementById("cloud-gate-box").style.display,
+    "none",
+    "existing own stable endpoint user must see no access code prompt"
+  );
+  assert.strictEqual(
+    own.doc.getElementById("choice-own-badge").style.display,
+    "inline-block",
+    "own choice badge must show Active for existing manual endpoint"
+  );
+  assert.strictEqual(
+    own.calls.filter((c) => c.cmd === "options_provision_cloud_endpoint").length,
+    0,
+    "existing own stable user must never auto-provision"
+  );
+})().catch((err) => {
+  console.error(err && err.stack ? err.stack : String(err));
+  process.exit(1);
+});
+"#;
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(harness)
+            .arg(&options_js)
+            .output()
+            .expect("run node to test Group 3 connection choices");
+        assert!(
+            output.status.success(),
+            "Group 3 options.js test failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

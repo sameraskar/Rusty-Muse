@@ -657,4 +657,54 @@ mod tests {
             "logs must redact any bearer token"
         );
     }
+
+    // Group 3: quick-connection reconnect popup must use plain words (no jargon
+    // in visible body copy) and clearly point users to Connect once with the cloud.
+    #[test]
+    fn reconnect_popup_shows_connect_once_cloud_option_in_plain_words() {
+        let html = include_str!("../../ui/reconnect.html");
+        assert!(
+            html.contains(r#"id="connect-once-tip""#),
+            "reconnect.html must include the Connect once cloud callout"
+        );
+        assert!(
+            html.contains("Connect once through our cloud service and stay connected"),
+            "reconnect.html must carry the Connect once with the cloud line"
+        );
+        assert!(
+            html.contains("Connect once with the cloud"),
+            "reconnect.html must name Connect once with the cloud"
+        );
+        let body = html
+            .split("<body>")
+            .nth(1)
+            .and_then(|rest| rest.split("</body>").next())
+            .expect("reconnect.html body");
+        let mut visible = String::with_capacity(body.len());
+        let mut in_tag = false;
+        for ch in body.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => {
+                    in_tag = false;
+                    visible.push(' ');
+                }
+                _ if !in_tag => visible.push(ch),
+                _ => {}
+            }
+        }
+        let lower = visible.to_ascii_lowercase();
+        for jargon in ["tunnel", "hostname", "endpoint", "provisioning", "bearer"] {
+            assert!(
+                !lower.contains(jargon),
+                "reconnect popup visible body must not contain jargon {jargon:?}"
+            );
+        }
+        let msg = reconnect_message("1.2.0-beta.20");
+        assert!(
+            msg.contains("Connect once with the cloud"),
+            "reconnect_message must mention Connect once with the cloud: {msg}"
+        );
+        assert!(!msg.contains('\u{2014}'));
+    }
 }
