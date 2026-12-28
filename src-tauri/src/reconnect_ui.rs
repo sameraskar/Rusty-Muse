@@ -37,6 +37,10 @@ const POPUP_TITLE: &str = "Rusty Muse tunnel reconnect needed";
 /// Exact URL-only handoff instruction shown in reconnect UI and Options.
 pub const HANDOFF_GUIDANCE: &str = "Paste this link to Mira. Token unchanged, do not paste token.";
 
+/// Plain-word pointer to the permanent cloud connection shown on quick reconnect.
+pub const CONNECT_ONCE_TIP: &str = "To stop pasting a new link after every restart, open Rusty \
+    Options and choose Connect once with the cloud.";
+
 /// Version whose install stopped the tunnel, for `reconnect_get_state`.
 static VERSION: Mutex<Option<String>> = Mutex::new(None);
 /// True once **Start tunnel now** succeeded. Logged when the popup closes.
@@ -144,13 +148,13 @@ pub fn answer_for(choice: &str) -> ReconnectAnswer {
 pub fn reconnect_message(version: &str) -> String {
     if version.trim().is_empty() {
         format!(
-            "Rusty Muse restarted the built-in quick tunnel with a new link. \
-             {HANDOFF_GUIDANCE}"
+            "Rusty Muse restarted your private quick connection with a new link. \
+             {HANDOFF_GUIDANCE} {CONNECT_ONCE_TIP}"
         )
     } else {
         format!(
-            "Rusty Muse updated to version {version} and restarted the built-in quick tunnel \
-             automatically. {HANDOFF_GUIDANCE}"
+            "Rusty Muse updated to version {version} and restarted your private quick connection \
+             automatically. {HANDOFF_GUIDANCE} {CONNECT_ONCE_TIP}"
         )
     }
 }
@@ -256,8 +260,8 @@ pub fn open(app: &AppHandle, version: String) {
         )
         .title(POPUP_TITLE)
         .visible(false)
-        .inner_size(560.0, 480.0)
-        .min_inner_size(460.0, 400.0)
+        .inner_size(560.0, 540.0)
+        .min_inner_size(460.0, 440.0)
         .center()
         .on_navigation(|url| {
             if is_reconnect_url(url) {
@@ -551,14 +555,16 @@ mod tests {
 
     #[test]
     fn message_names_the_version_and_the_changed_values() {
-        let text = reconnect_message("1.2.0-beta.19");
-        assert!(text.contains("updated to version 1.2.0-beta.19"));
-        assert!(text.contains("restarted the built-in quick tunnel automatically"));
+        let text = reconnect_message("1.2.0-beta.20");
+        assert!(text.contains("updated to version 1.2.0-beta.20"));
+        assert!(text.contains("restarted your private quick connection automatically"));
         assert!(text.contains(HANDOFF_GUIDANCE));
+        assert!(text.contains(CONNECT_ONCE_TIP));
         assert!(!text.contains('\u{2014}'));
 
         let relaunch = reconnect_message("");
         assert!(relaunch.contains(HANDOFF_GUIDANCE));
+        assert!(relaunch.contains(CONNECT_ONCE_TIP));
         assert!(!relaunch.contains('\u{2014}'));
     }
 

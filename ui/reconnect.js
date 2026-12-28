@@ -52,14 +52,14 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(
         function () {
-          setStatus("Connector URL copied. " + HANDOFF_GUIDANCE, false);
+          setStatus("Connection link copied. " + HANDOFF_GUIDANCE, false);
         },
         function () {
-          setStatus("Could not copy the Connector URL. Select the link and press Ctrl+C.", true);
+          setStatus("Could not copy the connection link. Select the link and press Ctrl+C.", true);
         }
       );
     } else {
-      setStatus("Select the Connector URL above and press Ctrl+C.", false);
+      setStatus("Select the connection link above and press Ctrl+C.", false);
     }
   }
 
@@ -72,23 +72,23 @@
     const detail = state.detail ? ": " + state.detail : "";
     switch (state.phase) {
       case "downloading":
-        return "Downloading the tunnel tool" + detail;
+        return "Downloading the connection helper" + detail;
       case "verifying":
-        return "Verifying the tunnel tool" + detail;
+        return "Checking the downloaded helper" + detail;
       case "starting":
-        return "Starting the tunnel" + detail;
+        return "Starting your connection" + detail;
       case "waiting_dns":
-        return "Waiting for DNS propagation" + detail;
+        return "Waiting for the new link to become reachable" + detail;
       case "health_checking":
-        return "Checking the new tunnel" + detail;
+        return "Checking your new link" + detail;
       case "ready":
         return state.auto_copied
-          ? "Tunnel ready and URL copied to clipboard. " + HANDOFF_GUIDANCE
-          : "Tunnel ready. " + HANDOFF_GUIDANCE;
+          ? "Connection ready and link copied to clipboard. " + HANDOFF_GUIDANCE
+          : "Connection ready. " + HANDOFF_GUIDANCE;
       case "ready_dns_warning":
-        return "Tunnel running (local DNS lag). " + HANDOFF_GUIDANCE;
+        return "Connection running (local lookup delay). " + HANDOFF_GUIDANCE;
       case "error":
-        return "The tunnel could not start" + detail;
+        return "The connection could not start" + detail;
       default:
         return (state.phase || "Working") + detail;
     }
@@ -97,7 +97,7 @@
   function showResult(state) {
     urlField.value = state.connector_url || "";
     if (state.auto_copied) {
-      autoCopyEl.textContent = "Copied Connector URL to clipboard automatically (URL only).";
+      autoCopyEl.textContent = "Copied connection link to clipboard automatically (link only).";
       autoCopyEl.hidden = false;
     } else {
       autoCopyEl.textContent = "";
@@ -113,11 +113,11 @@
           messageEl.textContent =
             "Rusty Muse updated to version " +
             state.version +
-            " and restarted the built-in quick tunnel automatically. " +
+            " and restarted your private quick connection automatically. " +
             HANDOFF_GUIDANCE;
         } else {
           messageEl.textContent =
-            "Rusty Muse restarted the built-in quick tunnel with a new link. " +
+            "Rusty Muse restarted your private quick connection with a new link. " +
             HANDOFF_GUIDANCE;
         }
         const ready = READY_PHASES.indexOf(state.phase) !== -1;
@@ -132,14 +132,14 @@
           stopPolling();
           startBtn.hidden = false;
           startBtn.disabled = false;
-          startBtn.textContent = "Retry tunnel";
+          startBtn.textContent = "Retry connection";
         } else {
           startBtn.hidden = true;
         }
       })
       .catch(function (err) {
         stopPolling();
-        setStatus("Could not read the tunnel state: " + err, true);
+        setStatus("Could not read the connection status: " + err, true);
         startBtn.hidden = false;
         startBtn.disabled = false;
       });
@@ -148,7 +148,7 @@
   startBtn.addEventListener("click", function () {
     startBtn.disabled = true;
     resultEl.hidden = true;
-    setStatus("Starting the tunnel...", false);
+    setStatus("Starting your connection...", false);
     invoke("reconnect_start")
       .then(function () {
         stopPolling();
@@ -156,7 +156,7 @@
         poll();
       })
       .catch(function (err) {
-        setStatus("The tunnel could not start: " + err, true);
+        setStatus("The connection could not start: " + err, true);
         startBtn.hidden = false;
         startBtn.disabled = false;
       });

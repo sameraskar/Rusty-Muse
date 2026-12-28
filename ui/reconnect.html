@@ -179,27 +179,37 @@
       button.secondary:hover:not(:disabled) {
         background: var(--btn-sec-hover);
       }
+
+      .tip {
+        margin-top: 14px;
+        padding: 12px 14px;
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        background: var(--code-bg);
+        font-size: 14.5px;
+        line-height: 1.55;
+      }
     </style>
   </head>
   <body>
     <main class="shell">
       <header>
-        <h1 id="title">Quick-tunnel link</h1>
+        <h1 id="title">New quick connection link</h1>
       </header>
 
       <section class="card" aria-labelledby="title">
         <p id="message">
-          Rusty Muse restarted the built-in quick tunnel with a new link. Paste this link to Mira.
+          Rusty Muse restarted your private quick connection with a new link. Paste this link to Mira.
           Token unchanged, do not paste token.
         </p>
-        <p id="status" class="status" role="status" aria-live="polite">Starting the tunnel...</p>
+        <p id="status" class="status" role="status" aria-live="polite">Starting your connection...</p>
 
         <div id="result" hidden>
           <div class="field">
-            <label for="connector-url">Connector URL (URL only)</label>
+            <label for="connector-url">Connection link (link only)</label>
             <div class="field-row">
               <input id="connector-url" type="text" readonly spellcheck="false" />
-              <button id="btn-copy-url" class="primary" type="button" style="flex: 0 0 auto; min-width: 118px">Copy URL</button>
+              <button id="btn-copy-url" class="primary" type="button" style="flex: 0 0 auto; min-width: 118px">Copy link</button>
             </div>
           </div>
           <p id="guidance" style="margin-top: 12px">
@@ -207,10 +217,17 @@
           </p>
           <p id="auto-copy-status" class="status" role="status" hidden></p>
         </div>
+
+        <div id="connect-once-tip" class="tip">
+          <strong>Connect once with the cloud:</strong>
+          Connect once through our cloud service and stay connected. Closing and reopening Rusty
+          will not interrupt the connection, and you will not have to paste anything again. Needs
+          internet. Click <strong>Open Options</strong> below to switch.
+        </div>
       </section>
 
       <footer>
-        <button id="btn-start" class="primary" type="button" hidden>Retry tunnel</button>
+        <button id="btn-start" class="primary" type="button" hidden>Retry connection</button>
         <button id="btn-options" class="secondary" type="button">Open Options</button>
         <button id="btn-later" class="secondary" type="button">Close</button>
       </footer>

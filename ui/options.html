@@ -202,6 +202,38 @@
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 12px;
       }
+      .choice-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 12px;
+      }
+      .choice-card {
+        background: #101720;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+      }
+      .choice-card.recommended {
+        border-color: var(--accent);
+        background: #111c2b;
+      }
+      .choice-card.active {
+        border-color: #22c55e;
+      }
+      .choice-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+        font-size: 13.5px;
+      }
+      .choice-lead {
+        margin: 4px 0 8px 0;
+        font-size: 13px;
+        color: var(--text);
+      }
     </style>
   </head>
   <body>
@@ -350,7 +382,7 @@
         <code id="mcp-endpoint">http://127.0.0.1:38451/mcp</code>
       </div>
       <div id="token-row" class="row" style="display: none">
-        <label for="mcp-token">Bridge bearer token</label>
+        <label for="mcp-token">Access token</label>
         <div class="actions" style="margin-top: 0">
           <input id="mcp-token" type="password" autocomplete="off" readonly />
           <button id="show-token" class="secondary" type="button" aria-controls="mcp-token">Show</button>
@@ -363,52 +395,43 @@
       </div>
       <ul id="folder-list" class="folder-list"></ul>
       <p class="muted">
-        To connect remote muse.ai (Settings, Connectors, Add custom connector), use the built-in Cloudflare tunnel below (stable named endpoint or quick tunnel) or expose this localhost endpoint through your own HTTPS tunnel with the persistent bearer token above. Rusty Muse runs no project relay.
+        To connect muse.ai to this computer, choose a connection option below. Rusty Muse turns nothing on until you choose it here.
       </p>
     </section>
 
-    <section>
-      <h2>Built-in HTTPS Tunnel (Cloudflare, optional)</h2>
+    <section id="connection-section">
+      <h2>Connect to Muse (optional)</h2>
       <div class="row">
-        <span>Tunnel status</span>
-        <span class="badge" id="tunnel-status">Disabled</span>
-      </div>
-      <div class="row">
-        <span class="muted">Pinned cloudflared</span>
-        <span class="muted" id="tunnel-version">...</span>
+        <span>Connection status</span>
+        <span class="badge" id="tunnel-status">Off</span>
       </div>
       <p id="tunnel-detail" class="muted">
-        Disabled by default. Nothing is downloaded, no listener opens, and no tunnel runs until you enable it here.
+        Off by default. Nothing is downloaded and nothing connects until you choose an option below.
       </p>
       <div id="tunnel-progress-wrap" class="progress-wrap" style="display: none">
         <div id="tunnel-progress-bar" class="progress-bar"></div>
       </div>
       <div class="actions">
-        <button id="tunnel-toggle" type="button" aria-describedby="tunnel-autostart-note">Enable tunnel</button>
+        <button id="tunnel-toggle" type="button" aria-describedby="tunnel-autostart-note">Turn on connection</button>
         <button id="tunnel-cancel" class="secondary" type="button" style="display: none">Cancel download</button>
-        <button id="tunnel-remove" class="secondary" type="button" style="display: none">Remove tunnel tool</button>
+        <button id="tunnel-remove" class="secondary" type="button" style="display: none">Remove helper tool</button>
       </div>
       <p id="tunnel-autostart-note" class="muted">
-        While enabled, the tunnel starts again every time Rusty Muse starts.
+        While turned on, this connection starts automatically whenever Rusty Muse opens.
       </p>
-      <div class="row">
-        <label for="tunnel-auto-copy">Auto-copy new quick-tunnel URL on Ready (URL only, never token)</label>
-        <input id="tunnel-auto-copy" type="checkbox" />
-      </div>
-      <p id="tunnel-autocopy-status" class="muted" role="status" style="display: none"></p>
       <div id="tunnel-ready-panel" style="display: none; margin-top: 12px">
         <div class="row">
-          <label for="tunnel-connector-url">Connector URL (paste into muse.ai)</label>
+          <label for="tunnel-connector-url">Connector link (paste into muse.ai)</label>
           <div class="actions" style="margin-top: 0; flex: 2">
             <input id="tunnel-connector-url" class="copy-field" type="text" readonly />
-            <button id="copy-tunnel-url" class="secondary" type="button">Copy URL</button>
+            <button id="copy-tunnel-url" class="secondary" type="button">Copy link</button>
           </div>
         </div>
         <p id="tunnel-handoff-note" class="muted" style="display: none">
           Paste this link to Mira. Token unchanged, do not paste token.
         </p>
         <div class="row">
-          <label for="tunnel-bearer-token">Bridge bearer token</label>
+          <label for="tunnel-bearer-token">Access token</label>
           <div class="actions" style="margin-top: 0; flex: 2">
             <input id="tunnel-bearer-token" class="copy-field" type="password" autocomplete="off" readonly />
             <button id="show-tunnel-token" class="secondary" type="button" aria-controls="tunnel-bearer-token">Show</button>
@@ -417,36 +440,86 @@
         </div>
         <ol class="steps">
           <li>Open <strong>muse.ai</strong> and go to <strong>Settings, Connectors, Add custom connector</strong>.</li>
-          <li>Paste the <strong>Connector URL</strong> (ending in <code>/mcp</code>) and choose Bearer token auth.</li>
-          <li>Paste the <strong>Bridge bearer token</strong> above, save, and test the connection.</li>
+          <li>Paste the <strong>Connector link</strong> above and choose token authentication.</li>
+          <li>Paste the <strong>Access token</strong> above, save, and test the connection.</li>
         </ol>
       </div>
       <p id="tunnel-url-rotates" class="muted" role="status" style="display: none; color: #f0c674"></p>
-      <h3>Stable endpoint (recommended)</h3>
-      <p class="muted">
-        A Cloudflare named tunnel on your own domain keeps the Connector URL the same across restarts and updates. One-time setup:
-      </p>
-      <ol class="steps">
-        <li>In the Cloudflare dashboard (Zero Trust, Networks, Tunnels) create a tunnel and copy its token.</li>
-        <li>Add a public hostname on your domain pointing to service <code id="stable-service-url">http://127.0.0.1:...</code>.</li>
-        <li>Paste the hostname and the token here and press Save.</li>
-        <li>In muse.ai set the connector URL to <code id="stable-connector-url">https://&lt;hostname&gt;/mcp</code> and the bearer token once; both stay the same across restarts.</li>
-      </ol>
-      <div class="row">
-        <label for="stable-hostname">Public hostname</label>
-        <input id="stable-hostname" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.example.com" />
+
+      <div class="choice-list" role="group" aria-label="Connection choices">
+        <div id="choice-cloud" class="choice-card recommended">
+          <div class="choice-header">
+            <strong>Connect once with the cloud (recommended)</strong>
+            <span id="choice-cloud-badge" class="badge" style="display: none">Active</span>
+          </div>
+          <p class="choice-lead">
+            <strong>Connect once through our cloud service and stay connected. Closing and reopening Rusty will not interrupt the connection, and you will not have to paste anything again. Needs internet.</strong>
+          </p>
+          <p id="cloud-connected-note" class="muted" style="display: none">
+            Your permanent cloud connection is set up and ready. No access code needed.
+          </p>
+          <div id="cloud-gate-box">
+            <p class="muted" style="margin: 6px 0">
+              During the beta, an access code is required for early testers.
+            </p>
+            <div class="row">
+              <label for="cloud-invite-code">Access code</label>
+              <div class="actions" style="margin-top: 0; flex: 2">
+                <input id="cloud-invite-code" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="Enter your access code" />
+                <button id="cloud-connect" type="button">Connect once</button>
+              </div>
+            </div>
+          </div>
+          <p id="cloud-status" class="muted" role="status" aria-live="polite"></p>
+        </div>
+
+        <div id="choice-quick" class="choice-card">
+          <div class="choice-header">
+            <strong>Private quick connection</strong>
+            <span id="choice-quick-badge" class="badge" style="display: none">Active</span>
+          </div>
+          <p class="muted" style="margin: 6px 0">
+            Nothing leaves this computer except the connection itself, but the address changes every time Rusty restarts, so you will paste a new link into Muse after every restart.
+          </p>
+          <div class="actions">
+            <button id="quick-connect" class="secondary" type="button">Use private quick connection</button>
+          </div>
+          <div class="row" style="margin-top: 8px">
+            <label for="tunnel-auto-copy">Auto-copy new quick link when ready (link only, never token)</label>
+            <input id="tunnel-auto-copy" type="checkbox" />
+          </div>
+          <p id="tunnel-autocopy-status" class="muted" role="status" style="display: none"></p>
+        </div>
+
+        <div id="choice-own" class="choice-card">
+          <div class="choice-header">
+            <strong>Use my own connection</strong>
+            <span id="choice-own-badge" class="badge" style="display: none">Active</span>
+          </div>
+          <p class="muted" style="margin: 6px 0">
+            For advanced users. Create your own Cloudflare tunnel, or an equivalent server setup, point its public hostname at Rusty on this computer (<code id="stable-service-url">http://127.0.0.1:...</code>), then paste that hostname and the tunnel token here. You manage the domain, the tunnel and its security yourself.
+          </p>
+          <div class="row">
+            <label for="stable-hostname">Public hostname</label>
+            <input id="stable-hostname" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.example.com" />
+          </div>
+          <div class="row">
+            <label for="stable-token">Tunnel token</label>
+            <input id="stable-token" class="copy-field" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the tunnel token" />
+          </div>
+          <div class="actions">
+            <button id="stable-save" type="button">Save</button>
+            <button id="stable-clear" class="secondary" type="button">Clear</button>
+          </div>
+          <p class="muted" style="margin: 6px 0 0 0">
+            Connector link once saved: <code id="stable-connector-url">https://&lt;hostname&gt;/mcp</code>
+          </p>
+          <p id="stable-status" class="muted" role="status"></p>
+        </div>
       </div>
-      <div class="row">
-        <label for="stable-token">Tunnel token</label>
-        <input id="stable-token" class="copy-field" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the tunnel token" />
-      </div>
-      <div class="actions">
-        <button id="stable-save" type="button">Save</button>
-        <button id="stable-clear" class="secondary" type="button">Clear</button>
-      </div>
-      <p id="stable-status" class="muted" role="status"></p>
-      <p class="muted">
-        The quick tunnel needs no Cloudflare account. Enabling downloads the official pinned <code>cloudflared</code> binary once (about 53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, and runs a live MCP <code>initialize</code> check before showing Ready. Quick-tunnel URLs change on every restart.
+
+      <p class="muted" style="margin-top: 10px">
+        Helper tool version: <span id="tunnel-version">...</span>
       </p>
     </section>
 

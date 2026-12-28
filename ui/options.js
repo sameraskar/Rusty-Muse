@@ -76,6 +76,7 @@
     }
   }
   [
+    "cloud-invite-code",
     "stable-hostname",
     "allowed-apps",
     "denied-apps",
@@ -87,6 +88,7 @@
 
   let lastFoldersKey = null;
   let lastTrustedChatsKey = null;
+  let lastStableEndpoint = null;
 
   function renderState(state) {
     document.getElementById("version-badge").textContent = state.version + " (" + state.platform + ")";
@@ -388,16 +390,27 @@
 
   function tunnelLabel(phase) {
     switch (phase) {
-      case "downloading": return "Downloading";
-      case "verifying": return "Verifying SHA-256";
-      case "starting": return "Starting tunnel";
-      case "waiting_dns": return "Waiting for DNS";
-      case "health_checking": return "Health checking";
+      case "downloading": return "Downloading helper";
+      case "verifying": return "Checking download";
+      case "starting": return "Starting connection";
+      case "waiting_dns": return "Waiting for address";
+      case "health_checking": return "Checking connection";
       case "ready": return "Ready";
-      case "ready_dns_warning": return "Ready (local DNS warning)";
+      case "ready_dns_warning": return "Ready (local lookup delay)";
       case "error": return "Error";
-      default: return "Disabled";
+      default: return "Off";
     }
+  }
+
+  function isTunnelActive(tunnel) {
+    return (
+      !!tunnel &&
+      tunnel.state !== "error" &&
+      (tunnel.enabled ||
+        TUNNEL_TRANSITIONAL[tunnel.state] ||
+        tunnel.state === "ready" ||
+        tunnel.state === "ready_dns_warning")
+    );
   }
 
   function formatMb(bytes) {
@@ -413,9 +426,11 @@
 
     let detail = tunnel.detail || "";
     if (tunnel.state === "downloading") {
-      detail = "Downloading cloudflared " + tunnel.pinned_version + ": " +
+      detail = "Downloading helper " + tunnel.pinned_version + ": " +
         tunnel.download_percent + "% (" + formatMb(tunnel.downloaded_bytes) +
         " / " + formatMb(tunnel.total_bytes) + ")";
+    } else if (tunnel.state === "disabled" && !detail) {
+      detail = "Off by default. Nothing is downloaded and nothing connects until you choose an option below.";
     }
     document.getElementById("tunnel-detail").textContent = detail;
 
@@ -430,13 +445,8 @@
     }
 
     const toggleBtn = document.getElementById("tunnel-toggle");
-    const isActive =
-      tunnel.state !== "error" &&
-      (tunnel.enabled ||
-        TUNNEL_TRANSITIONAL[tunnel.state] ||
-        tunnel.state === "ready" ||
-        tunnel.state === "ready_dns_warning");
-    toggleBtn.textContent = isActive ? "Stop tunnel" : "Enable tunnel";
+    const isActive = isTunnelActive(tunnel);
+    toggleBtn.textContent = isActive ? "Turn off connection" : "Turn on connection";
     toggleBtn.dataset.action = isActive ? "disable" : "enable";
 
     document.getElementById("tunnel-cancel").style.display =
@@ -447,13 +457,13 @@
     const autoCopyStatus = document.getElementById("tunnel-autocopy-status");
     if (tunnel.auto_copied && tunnel.url_rotates) {
       autoCopyStatus.style.display = "block";
-      autoCopyStatus.textContent = "Connector URL copied to clipboard automatically (URL only, token unchanged).";
+      autoCopyStatus.textContent = "New quick link copied to clipboard automatically (link only, token unchanged).";
     } else {
       autoCopyStatus.style.display = "none";
       autoCopyStatus.textContent = "";
     }
 
-    // Keep Connector URL copyable immediately once parsed (even during DNS wait or warning).
+    // Keep Connector link copyable immediately once parsed (even during lookup wait or warning).
     const readyPanel = document.getElementById("tunnel-ready-panel");
     const handoffNote = document.getElementById("tunnel-handoff-note");
     if (tunnel.connector_url && mcpToken) {
@@ -479,8 +489,8 @@
   }
 
   const QUICK_URL_ROTATES =
-    "Quick tunnel URL changes every time the tunnel or Rusty Muse restarts; " +
-    "set up a stable endpoint to keep the muse.ai connector URL fixed.";
+    "This private quick link changes every time Rusty Muse restarts. " +
+    "Choose Connect once with the cloud below so you never have to paste a new link again.";
 
   // The tunnel token is never sent back to this page: the field stays empty
   // and only its placeholder says whether a token is stored.
@@ -490,12 +500,44 @@
     warning.textContent = tunnel.url_rotates ? QUICK_URL_ROTATES : "";
     warning.style.display = tunnel.url_rotates ? "block" : "none";
 
+    const hasStable = Boolean(state.stable_endpoint);
+    const isCloudProvisioned = hasStable && Boolean(state.tunnel_provisioned);
+    const isOwnStable = hasStable && !state.tunnel_provisioned;
+    const isQuickActive = !hasStable && isTunnelActive(tunnel);
+    lastStableEndpoint = state.stable_endpoint || null;
+
+    // Users already on a permanent connection (cloud or own) never see the beta
+    // access code prompt.
+    const cloudGateBox = document.getElementById("cloud-gate-box");
+    const cloudConnectedNote = document.getElementById("cloud-connected-note");
+    if (hasStable) {
+      cloudGateBox.style.display = "none";
+      cloudConnectedNote.style.display = "block";
+      cloudConnectedNote.textContent = isCloudProvisioned
+        ? "Your permanent cloud connection is set up and ready. No access code needed."
+        : "You are already using your own permanent connection below. No access code needed.";
+    } else {
+      cloudGateBox.style.display = "block";
+      cloudConnectedNote.style.display = "none";
+    }
+
+    document.getElementById("choice-cloud-badge").style.display = isCloudProvisioned ? "inline-block" : "none";
+    document.getElementById("choice-quick-badge").style.display = isQuickActive ? "inline-block" : "none";
+    document.getElementById("choice-own-badge").style.display = isOwnStable ? "inline-block" : "none";
+    document.getElementById("choice-cloud").className =
+      "choice-card recommended" + (isCloudProvisioned ? " active" : "");
+    document.getElementById("choice-quick").className =
+      "choice-card" + (isQuickActive ? " active" : "");
+    document.getElementById("choice-own").className =
+      "choice-card" + (isOwnStable ? " active" : "");
+
     document.getElementById("stable-service-url").textContent =
       "http://127.0.0.1:" + state.mcp_port;
-    syncEditableValue("stable-hostname", state.stable_endpoint || "");
-    const host = state.stable_endpoint || "<hostname>";
+    const ownHost = isOwnStable ? state.stable_endpoint : "";
+    syncEditableValue("stable-hostname", ownHost);
+    const host = ownHost || "<hostname>";
     document.getElementById("stable-connector-url").textContent = "https://" + host + "/mcp";
-    document.getElementById("stable-token").placeholder = tunnel.stable_endpoint
+    document.getElementById("stable-token").placeholder = isOwnStable
       ? "Token stored (leave empty to keep it)"
       : "Paste the tunnel token";
   }
@@ -516,6 +558,67 @@
       });
   }
 
+  document.getElementById("cloud-connect").addEventListener("click", function () {
+    const codeInput = document.getElementById("cloud-invite-code");
+    const connectBtn = document.getElementById("cloud-connect");
+    const cloudStatus = document.getElementById("cloud-status");
+    const inviteCode = codeInput.value.trim();
+    if (!inviteCode) {
+      const msg = "That access code was not accepted. Check the code and try again.";
+      cloudStatus.textContent = msg;
+      setStatus(msg, true);
+      return;
+    }
+    connectBtn.disabled = true;
+    cloudStatus.textContent = "Setting up your permanent cloud connection...";
+    setStatus("Setting up your permanent cloud connection...");
+    invoke("options_provision_cloud_endpoint", { inviteCode: inviteCode })
+      .then(function (next) {
+        connectBtn.disabled = false;
+        codeInput.value = "";
+        clearDirty("cloud-invite-code");
+        renderState(next);
+        const msg = next.mcp_running
+          ? "Permanent cloud connection ready. Starting connection now..."
+          : "Cloud connection saved. Enable File access (with a folder) or Computer use above, then click Turn on connection.";
+        cloudStatus.textContent = msg;
+        setStatus(msg);
+        return loadAudit();
+      })
+      .catch(function (err) {
+        connectBtn.disabled = false;
+        const msg = String(err);
+        cloudStatus.textContent = msg;
+        setStatus(msg, true);
+      });
+  });
+
+  document.getElementById("quick-connect").addEventListener("click", function () {
+    const startQuick = function () {
+      runTunnelAction("enable", "Starting private quick connection...");
+    };
+    if (lastStableEndpoint) {
+      invoke("options_set_stable_endpoint", { hostname: "", token: "" })
+        .then(function (next) {
+          clearDirty("stable-hostname");
+          document.getElementById("stable-hostname").value = "";
+          document.getElementById("stable-token").value = "";
+          renderState(next);
+          if (next.mcp_running && !isTunnelActive(next.tunnel)) {
+            startQuick();
+          } else {
+            setStatus("Switched to private quick connection.");
+          }
+          return loadAudit();
+        })
+        .catch(function (err) {
+          setStatus(String(err), true);
+        });
+    } else {
+      startQuick();
+    }
+  });
+
   document.getElementById("stable-save").addEventListener("click", function () {
     const hostname = document.getElementById("stable-hostname").value.trim();
     const token = document.getElementById("stable-token").value.trim();
@@ -523,11 +626,11 @@
       setStatus("Enter the public hostname of your Cloudflare tunnel.", true);
       return;
     }
-    saveStableEndpoint(hostname, token, "Stable endpoint saved.");
+    saveStableEndpoint(hostname, token, "Own connection saved.");
   });
   document.getElementById("stable-clear").addEventListener("click", function () {
     document.getElementById("stable-hostname").value = "";
-    saveStableEndpoint("", "", "Stable endpoint removed; the quick tunnel is used.");
+    saveStableEndpoint("", "", "Own connection cleared; private quick connection will be used.");
   });
 
   function copyInputValue(inputId, label) {
@@ -567,41 +670,41 @@
       "tunnel_auto_copy_url",
       e.target.checked,
       e.target.checked
-        ? "Auto-copy quick-tunnel URL on Ready enabled (URL only, never token)."
-        : "Auto-copy quick-tunnel URL on Ready disabled."
+        ? "Auto-copy quick link when ready enabled (link only, never token)."
+        : "Auto-copy quick link when ready disabled."
     );
   });
   document.getElementById("tunnel-toggle").addEventListener("click", function (e) {
     const action = e.currentTarget.dataset.action || "enable";
     runTunnelAction(
       action,
-      action === "enable" ? "Starting built-in tunnel..." : "Tunnel stopped."
+      action === "enable" ? "Starting connection..." : "Connection turned off."
     );
   });
   document.getElementById("tunnel-cancel").addEventListener("click", function () {
-    runTunnelAction("cancel", "Tunnel download cancelled.");
+    runTunnelAction("cancel", "Helper download cancelled.");
   });
   document.getElementById("tunnel-remove").addEventListener("click", function () {
-    runTunnelAction("remove", "Tunnel tool removed.");
+    runTunnelAction("remove", "Helper tool removed.");
   });
   document.getElementById("copy-tunnel-url").addEventListener("click", function () {
-    copyInputValue("tunnel-connector-url", "Connector URL");
+    copyInputValue("tunnel-connector-url", "Connector link");
   });
   document.getElementById("copy-tunnel-token").addEventListener("click", function () {
-    copyInputValue("tunnel-bearer-token", "Bearer token");
+    copyInputValue("tunnel-bearer-token", "Access token");
   });
 
   document.getElementById("copy-token").addEventListener("click", function () {
-    copyInputValue("mcp-token", "Bearer token");
+    copyInputValue("mcp-token", "Access token");
   });
   document.getElementById("rotate-token").addEventListener("click", function () {
     const question =
-      "Rotate the bearer token? The muse.ai connector stops working until you paste the new token into it.";
+      "Rotate the access token? The muse.ai connector stops working until you paste the new token into it.";
     if (!window.confirm(question)) return;
     invoke("options_rotate_token")
       .then(function (next) {
         renderState(next);
-        setStatus("Bearer token rotated. Paste the new token into the muse.ai connector.");
+        setStatus("Access token rotated. Paste the new token into the muse.ai connector.");
         return loadAudit();
       })
       .catch(function (err) {
