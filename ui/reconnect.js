@@ -9,8 +9,8 @@
   }
 
   const POLL_MS = 1000;
-  const REVEAL_MS = 30000;
   const READY_PHASES = ["ready", "ready_dns_warning"];
+  const HANDOFF_GUIDANCE = "Paste this link to Mira. Token unchanged, do not paste token.";
 
   const startBtn = document.getElementById("btn-start");
   const optionsBtn = document.getElementById("btn-options");
@@ -19,13 +19,10 @@
   const messageEl = document.getElementById("message");
   const resultEl = document.getElementById("result");
   const urlField = document.getElementById("connector-url");
-  const tokenField = document.getElementById("token");
-  const showTokenBtn = document.getElementById("btn-show-token");
   const copyUrlBtn = document.getElementById("btn-copy-url");
-  const copyTokenBtn = document.getElementById("btn-copy-token");
+  const autoCopyEl = document.getElementById("auto-copy-status");
 
   let pollTimer = null;
-  let revealTimer = null;
 
   function setStatus(text, isError) {
     statusEl.textContent = text;
@@ -46,54 +43,29 @@
     }
   }
 
-  // The token stays masked. Show reveals it for 30 seconds or until the
-  // window loses focus. Copy never unmasks it.
-  function hideToken() {
-    if (revealTimer) {
-      clearTimeout(revealTimer);
-      revealTimer = null;
-    }
-    tokenField.type = "password";
-    showTokenBtn.textContent = "Show";
-    showTokenBtn.setAttribute("aria-pressed", "false");
-  }
-
-  showTokenBtn.setAttribute("aria-pressed", "false");
-  showTokenBtn.addEventListener("click", function () {
-    if (tokenField.type === "text") {
-      hideToken();
-      return;
-    }
-    tokenField.type = "text";
-    showTokenBtn.textContent = "Hide";
-    showTokenBtn.setAttribute("aria-pressed", "true");
-    revealTimer = setTimeout(hideToken, REVEAL_MS);
-  });
-  window.addEventListener("blur", hideToken);
-
-  function copyValue(value, label) {
-    if (!value) {
+  // Copies ONLY the Connector URL. The persistent bearer token is never present
+  // on this page and is never copied here.
+  function copyUrlOnly(url) {
+    if (!url) {
       return;
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(value).then(
+      navigator.clipboard.writeText(url).then(
         function () {
-          setStatus(label + " copied.", false);
+          setStatus("Connector URL copied. " + HANDOFF_GUIDANCE, false);
         },
         function () {
-          setStatus("Could not copy the " + label.toLowerCase() + ".", true);
+          setStatus("Could not copy the Connector URL. Select the link and press Ctrl+C.", true);
         }
       );
     } else {
-      setStatus("Copying is not available here. Use Rusty Options instead.", true);
+      setStatus("Select the Connector URL above and press Ctrl+C.", false);
     }
   }
 
   copyUrlBtn.addEventListener("click", function () {
-    copyValue(urlField.value, "Connector URL");
-  });
-  copyTokenBtn.addEventListener("click", function () {
-    copyValue(tokenField.value, "Bearer token");
+    urlField.select();
+    copyUrlOnly(urlField.value);
   });
 
   function phaseText(state) {
@@ -110,9 +82,11 @@
       case "health_checking":
         return "Checking the new tunnel" + detail;
       case "ready":
-        return "Tunnel ready. Paste the new values into muse.ai.";
+        return state.auto_copied
+          ? "Tunnel ready and URL copied to clipboard. " + HANDOFF_GUIDANCE
+          : "Tunnel ready. " + HANDOFF_GUIDANCE;
       case "ready_dns_warning":
-        return "Tunnel running, but local DNS has not caught up yet" + detail;
+        return "Tunnel running (local DNS lag). " + HANDOFF_GUIDANCE;
       case "error":
         return "The tunnel could not start" + detail;
       default:
@@ -122,8 +96,13 @@
 
   function showResult(state) {
     urlField.value = state.connector_url || "";
-    tokenField.value = state.token || "";
-    hideToken();
+    if (state.auto_copied) {
+      autoCopyEl.textContent = "Copied Connector URL to clipboard automatically (URL only).";
+      autoCopyEl.hidden = false;
+    } else {
+      autoCopyEl.textContent = "";
+      autoCopyEl.hidden = true;
+    }
     resultEl.hidden = false;
   }
 
@@ -132,18 +111,23 @@
       .then(function (state) {
         if (state.version) {
           messageEl.textContent =
-            "Rusty Muse installed version " +
+            "Rusty Muse updated to version " +
             state.version +
-            " and restarted the built-in quick tunnel automatically. The quick-tunnel Connector URL has changed, so muse.ai needs the new URL (your persistent bearer token stays the same unless you rotate it).";
+            " and restarted the built-in quick tunnel automatically. " +
+            HANDOFF_GUIDANCE;
+        } else {
+          messageEl.textContent =
+            "Rusty Muse restarted the built-in quick tunnel with a new link. " +
+            HANDOFF_GUIDANCE;
         }
         const ready = READY_PHASES.indexOf(state.phase) !== -1;
         setStatus(phaseText(state), state.phase === "error");
-        if (ready && state.connector_url && state.token) {
+        if (ready && state.connector_url) {
           stopPolling();
           startBtn.hidden = true;
           showResult(state);
           laterBtn.textContent = "Close";
-          urlField.focus();
+          copyUrlBtn.focus();
         } else if (state.phase === "error" || state.phase === "disabled") {
           stopPolling();
           startBtn.hidden = false;

@@ -207,6 +207,78 @@ pub fn capture_screenshot_to_clipboard() -> Result<(), String> {
     crate::screenshot::capture_primary_to_clipboard()
 }
 
+/// Copies UTF-8 text to the Windows clipboard as `CF_UNICODETEXT`.
+pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalFree(hmem: HGLOBAL) -> HGLOBAL;
+    }
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = wide.len().saturating_mul(std::mem::size_of::<u16>());
+
+    unsafe {
+        let global = GlobalAlloc(GMEM_MOVEABLE, byte_len)
+            .map_err(|error| format!("could not allocate clipboard memory: {error}"))?;
+        let target = GlobalLock(global);
+        if target.is_null() {
+            let _ = GlobalFree(global);
+            return Err("could not lock the clipboard memory".to_string());
+        }
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            target.cast::<u8>(),
+            byte_len,
+        );
+        let _ = GlobalUnlock(global);
+
+        let mut opened = false;
+        let mut last_error = None;
+        for attempt in 0..5 {
+            match OpenClipboard(None) {
+                Ok(()) => {
+                    opened = true;
+                    break;
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+        if !opened {
+            let _ = GlobalFree(global);
+            let detail = last_error
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "the clipboard stayed locked".to_string());
+            return Err(format!("could not open the clipboard: {detail}"));
+        }
+
+        let handle = Some(HANDLE(global.0));
+        let placed = EmptyClipboard()
+            .map_err(|error| format!("could not clear the clipboard: {error}"))
+            .and_then(|()| {
+                SetClipboardData(CF_UNICODETEXT.0 as u32, handle)
+                    .map(|_| ())
+                    .map_err(|error| format!("clipboard write failed: {error}"))
+            });
+        if placed.is_err() {
+            let _ = GlobalFree(global);
+        }
+        let _ = CloseClipboard();
+        placed
+    }
+}
+
 /// Native Windows folder picker executed on a dedicated STA thread so COM
 /// apartment initialization never collides with WebView2.
 pub fn pick_folder() -> Option<PathBuf> {

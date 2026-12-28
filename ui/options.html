@@ -391,6 +391,11 @@
       <p id="tunnel-autostart-note" class="muted">
         While enabled, the tunnel starts again every time Rusty Muse starts.
       </p>
+      <div class="row">
+        <label for="tunnel-auto-copy">Auto-copy new quick-tunnel URL on Ready (URL only, never token)</label>
+        <input id="tunnel-auto-copy" type="checkbox" />
+      </div>
+      <p id="tunnel-autocopy-status" class="muted" role="status" style="display: none"></p>
       <div id="tunnel-ready-panel" style="display: none; margin-top: 12px">
         <div class="row">
           <label for="tunnel-connector-url">Connector URL (paste into muse.ai)</label>
@@ -399,6 +404,9 @@
             <button id="copy-tunnel-url" class="secondary" type="button">Copy URL</button>
           </div>
         </div>
+        <p id="tunnel-handoff-note" class="muted" style="display: none">
+          Paste this link to Mira. Token unchanged, do not paste token.
+        </p>
         <div class="row">
           <label for="tunnel-bearer-token">Bridge bearer token</label>
           <div class="actions" style="margin-top: 0; flex: 2">

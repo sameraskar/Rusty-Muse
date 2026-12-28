@@ -184,33 +184,28 @@
   <body>
     <main class="shell">
       <header>
-        <h1 id="title">Tunnel reconnect needed</h1>
+        <h1 id="title">Quick-tunnel link</h1>
       </header>
 
       <section class="card" aria-labelledby="title">
         <p id="message">
-          Rusty Muse installed an update and restarted the built-in quick tunnel automatically. The
-          quick-tunnel Connector URL has changed, so muse.ai needs the new URL (your persistent
-          bearer token stays the same unless you rotate it).
+          Rusty Muse restarted the built-in quick tunnel with a new link. Paste this link to Mira.
+          Token unchanged, do not paste token.
         </p>
         <p id="status" class="status" role="status" aria-live="polite">Starting the tunnel...</p>
 
         <div id="result" hidden>
           <div class="field">
-            <label for="connector-url">Connector URL</label>
+            <label for="connector-url">Connector URL (URL only)</label>
             <div class="field-row">
               <input id="connector-url" type="text" readonly spellcheck="false" />
-              <button id="btn-copy-url" class="secondary" type="button">Copy</button>
+              <button id="btn-copy-url" class="primary" type="button" style="flex: 0 0 auto; min-width: 118px">Copy URL</button>
             </div>
           </div>
-          <div class="field">
-            <label for="token">Bearer token</label>
-            <div class="field-row">
-              <input id="token" type="password" readonly spellcheck="false" autocomplete="off" />
-              <button id="btn-show-token" class="secondary" type="button">Show</button>
-              <button id="btn-copy-token" class="secondary" type="button">Copy</button>
-            </div>
-          </div>
+          <p id="guidance" style="margin-top: 12px">
+            Paste this link to Mira. Token unchanged, do not paste token.
+          </p>
+          <p id="auto-copy-status" class="status" role="status" hidden></p>
         </div>
       </section>
 

@@ -106,6 +106,7 @@
       cooldownEl.textContent = "";
     }
 
+    document.getElementById("tunnel-auto-copy").checked = !!state.tunnel_auto_copy_url;
     renderTrustedChats(state.trusted_chats || []);
     renderTunnel(state.tunnel, state.mcp_token);
     renderStableEndpoint(state);
@@ -394,16 +395,28 @@
     document.getElementById("tunnel-remove").style.display =
       tunnel.binary_installed ? "inline-block" : "none";
 
+    const autoCopyStatus = document.getElementById("tunnel-autocopy-status");
+    if (tunnel.auto_copied && tunnel.url_rotates) {
+      autoCopyStatus.style.display = "block";
+      autoCopyStatus.textContent = "Connector URL copied to clipboard automatically (URL only, token unchanged).";
+    } else {
+      autoCopyStatus.style.display = "none";
+      autoCopyStatus.textContent = "";
+    }
+
     // Keep Connector URL copyable immediately once parsed (even during DNS wait or warning).
     const readyPanel = document.getElementById("tunnel-ready-panel");
+    const handoffNote = document.getElementById("tunnel-handoff-note");
     if (tunnel.connector_url && mcpToken) {
       readyPanel.style.display = "block";
       document.getElementById("tunnel-connector-url").value = tunnel.connector_url;
       document.getElementById("tunnel-bearer-token").value = mcpToken;
+      handoffNote.style.display = tunnel.url_rotates ? "block" : "none";
     } else {
       readyPanel.style.display = "none";
       document.getElementById("tunnel-connector-url").value = "";
       document.getElementById("tunnel-bearer-token").value = "";
+      handoffNote.style.display = "none";
     }
 
     if (TUNNEL_TRANSITIONAL[tunnel.state]) {
@@ -502,6 +515,15 @@
       });
   }
 
+  document.getElementById("tunnel-auto-copy").addEventListener("change", function (e) {
+    updateSetting(
+      "tunnel_auto_copy_url",
+      e.target.checked,
+      e.target.checked
+        ? "Auto-copy quick-tunnel URL on Ready enabled (URL only, never token)."
+        : "Auto-copy quick-tunnel URL on Ready disabled."
+    );
+  });
   document.getElementById("tunnel-toggle").addEventListener("click", function (e) {
     const action = e.currentTarget.dataset.action || "enable";
     runTunnelAction(

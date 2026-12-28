@@ -641,6 +641,18 @@ pub fn capture_screenshot_to_clipboard() -> Result<(), String> {
     .unwrap_or_else(|| Err("the display was not reachable for the capture".to_string()))
 }
 
+/// Copies UTF-8 text to the desktop clipboard on the GTK main loop.
+pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    let owned = text.to_string();
+    on_main(move || {
+        let clipboard = gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"));
+        clipboard.set_text(&owned);
+        clipboard.store();
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("the display was not reachable for the clipboard".to_string()))
+}
+
 /// The download finished report on Linux: always sends a desktop notification
 /// (matching Windows and TESTING-LINUX.md), and when the tray toggle is on,
 /// opens the shared download-complete dialog without spawning an extra thread

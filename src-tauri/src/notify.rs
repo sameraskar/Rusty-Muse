@@ -37,6 +37,18 @@ mod windows_impl {
             }
         });
     }
+
+    /// Shows a Windows toast. Windows `notify-rust` does not expose an
+    /// activation callback, so the tray menu carries the one-click action.
+    pub fn toast_with_action(
+        app: &AppHandle,
+        title: &str,
+        body: &str,
+        _action_label: &str,
+        _on_click: impl FnOnce(AppHandle) + Send + 'static,
+    ) {
+        toast(app, title, body);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -63,9 +75,44 @@ mod linux_impl {
             }
         });
     }
+
+    /// Submits a desktop notification with a default click action that invokes
+    /// `on_click` when the user clicks the notification.
+    pub fn toast_with_action(
+        app: &AppHandle,
+        title: &str,
+        body: &str,
+        action_label: &str,
+        on_click: impl FnOnce(AppHandle) + Send + 'static,
+    ) {
+        let app = app.clone();
+        let title = title.to_string();
+        let body = body.to_string();
+        let action_label = action_label.to_string();
+        std::thread::spawn(move || {
+            let mut notification = notify_rust::Notification::new();
+            notification.summary(&title);
+            notification.body(&body);
+            notification.urgency(notify_rust::Urgency::Normal);
+            notification.action("default", &action_label);
+            match notification.show() {
+                Ok(handle) => {
+                    log::info!(
+                        "notification attempt: submitted to the notification service, title {title}"
+                    );
+                    handle.wait_for_action(move |action| {
+                        if action == "default" {
+                            on_click(app);
+                        }
+                    });
+                }
+                Err(error) => log::warn!("notification attempt failed: title {title}: {error}"),
+            }
+        });
+    }
 }
 
 #[cfg(target_os = "linux")]
-pub use linux_impl::toast;
+pub use linux_impl::{toast, toast_with_action};
 #[cfg(windows)]
-pub use windows_impl::toast;
+pub use windows_impl::{toast, toast_with_action};

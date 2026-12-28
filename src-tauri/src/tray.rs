@@ -36,6 +36,8 @@ pub struct TrayHandles {
     pub start_with_windows: Mutex<CheckMenuItem<Wry>>,
     pub update_checks: Mutex<CheckMenuItem<Wry>>,
     pub download_dialog: Mutex<CheckMenuItem<Wry>>,
+    /// Enabled only while a quick tunnel is Ready so one click opens the URL handoff.
+    pub tunnel_link: Mutex<MenuItem<Wry>>,
     /// One entry per zoom step, in menu order: the factor and its check item.
     pub zoom: Mutex<Vec<(f64, CheckMenuItem<Wry>)>>,
 }
@@ -105,6 +107,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         config.destroy_enabled,
         None::<&str>,
     )?;
+    let tunnel_link = MenuItem::with_id(
+        app,
+        "tunnel-link",
+        "Open tunnel link",
+        false,
+        None::<&str>,
+    )?;
     let options = MenuItem::with_id(app, "rusty-options", "Rusty Options", true, None::<&str>)?;
     let kill_switch = MenuItem::with_id(
         app,
@@ -148,6 +157,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &downloads,
             &destroy_now,
             &second_separator,
+            &tunnel_link,
             &options,
             &kill_switch,
             &quit,
@@ -188,6 +198,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         start_with_windows: Mutex::new(start_with_windows),
         update_checks: Mutex::new(update_checks),
         download_dialog: Mutex::new(download_dialog),
+        tunnel_link: Mutex::new(tunnel_link),
         zoom: Mutex::new(zoom_items),
     });
     Ok(())
@@ -351,6 +362,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                 None => log::warn!("unknown zoom menu id {id}"),
             }
         }
+        "tunnel-link" => crate::reconnect_ui::open_for_ready(app),
         "rusty-options" => crate::options::open(app),
         "kill-switch" => crate::options::request_kill_switch(app, "tray"),
         "quit" => windowing::quit(app),
@@ -380,6 +392,16 @@ pub fn sync_all(app: &AppHandle, config: &crate::config::Config) {
         }
         if let Ok(item) = handles.download_dialog.lock() {
             let _ = item.set_checked(config.download_complete_dialog);
+        }
+    }
+}
+
+/// Enables the quick-tunnel handoff tray item only while a quick tunnel is
+/// Ready (disabled in named-endpoint mode or while stopped).
+pub fn sync_tunnel_link_item(app: &AppHandle, enabled: bool) {
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        if let Ok(item) = handles.tunnel_link.lock() {
+            let _ = item.set_enabled(enabled);
         }
     }
 }

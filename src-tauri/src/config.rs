@@ -283,6 +283,11 @@ pub struct Config {
     /// the quick tunnel is used and its URL changes on every restart.
     #[serde(default)]
     pub tunnel_hostname: Option<String>,
+    /// Optional: automatically copy the quick-tunnel Connector URL (URL only,
+    /// never the bearer token) to the clipboard when a quick tunnel reaches
+    /// Ready. Default off; ignored when a stable named endpoint is configured.
+    #[serde(default)]
+    pub tunnel_auto_copy_url: bool,
     /// Animated tray and taskbar/window RM line icon (startup, hover and
     /// hourly morph). Default on; respects OS reduced-motion settings.
     pub icon_animation_enabled: bool,
@@ -339,6 +344,7 @@ impl Default for Config {
             tunnel_enabled: false,
             tunnel_reconnect_pending: None,
             tunnel_hostname: None,
+            tunnel_auto_copy_url: false,
             icon_animation_enabled: true,
         }
     }
@@ -1185,7 +1191,8 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 
-    // beta.19: auto-copy quick-tunnel URL on Ready must exist and default off.
+    // beta.19: auto-copy quick-tunnel URL on Ready must exist, default off,
+    // and persist cleanly across config save and reload.
     #[test]
     fn tunnel_auto_copy_url_defaults_off_in_serialized_config() {
         let val = serde_json::to_value(Config::default()).expect("serialize default config");
@@ -1195,5 +1202,23 @@ mod tests {
             Some(false),
             "tunnel_auto_copy_url must exist and default to false"
         );
+
+        let path = temp_config_path("tunnel-auto-copy");
+        fs::write(&path, r#"{"tunnel_enabled": true}"#).expect("write legacy config");
+        assert!(
+            !load(&path).tunnel_auto_copy_url,
+            "missing tunnel_auto_copy_url must default to false"
+        );
+
+        let enabled = Config {
+            tunnel_auto_copy_url: true,
+            ..Config::default()
+        };
+        save(&path, &enabled).expect("save auto-copy true");
+        assert!(
+            load(&path).tunnel_auto_copy_url,
+            "explicit true must persist across reload"
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

@@ -328,4 +328,35 @@ mod tests {
         delete(dir.path(), "t");
         assert!(!exists(dir.path(), "t"));
     }
+
+    // beta.19: persistent bearer token stays identical across normal quit,
+    // relaunch, and in-app update restart until explicit rotation or deletion.
+    #[test]
+    fn persistent_bearer_survives_restart_and_update_until_rotate_or_delete() {
+        let dir = TempDir::new("persistent_bearer_survives_restart_and_update");
+        let initial = load_or_create_bearer(dir.path()).expect("initial token");
+
+        // Normal quit and relaunch reloads the exact same bearer token.
+        let after_relaunch = load_or_create_bearer(dir.path()).expect("after relaunch");
+        assert_eq!(after_relaunch, initial);
+
+        // Simulated update restart clears only tunnel_reconnect_pending; bearer stays unchanged.
+        let mut cfg = Config {
+            tunnel_enabled: true,
+            tunnel_reconnect_pending: Some("1.2.0-beta.19".to_string()),
+            ..Config::default()
+        };
+        let _ = crate::reconnect_ui::prepare_config(&mut cfg);
+        assert!(cfg.tunnel_enabled);
+        let after_update = load_or_create_bearer(dir.path()).expect("after update");
+        assert_eq!(after_update, initial);
+
+        // Explicit rotation replaces it and rejects the previous token.
+        let rotated = rotate_bearer(dir.path()).expect("rotated token");
+        assert_ne!(rotated, initial);
+        let old = crate::mcp_server::authenticate_token(Some(&initial), &rotated, &cfg, 0);
+        assert!(old.is_err(), "old token must be rejected after rotation");
+        let new = crate::mcp_server::authenticate_token(Some(&rotated), &rotated, &cfg, 0);
+        assert!(new.is_ok(), "new token must be accepted after rotation");
+    }
 }

@@ -154,6 +154,8 @@ pub struct OptionsSnapshot {
     pub tunnel: tunnel::TunnelSnapshot,
     /// The saved named tunnel hostname, shown in the stable endpoint setup.
     pub stable_endpoint: Option<String>,
+    /// Optional auto-copy of quick-tunnel Connector URL on Ready (default off).
+    pub tunnel_auto_copy_url: bool,
 }
 
 fn install_mode_label() -> &'static str {
@@ -210,6 +212,7 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         allowed_apps: config.computer_use.allowed_apps,
         tunnel: tunnel::snapshot(app),
         stable_endpoint: config.tunnel_hostname,
+        tunnel_auto_copy_url: config.tunnel_auto_copy_url,
     }
 }
 
@@ -383,6 +386,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
             tunnel::stop();
             mcp_server::stop();
             revoke_bearer(app);
+            tray::sync_tunnel_link_item(app, false);
         },
         || {
             windowing::change_config(app, |cfg| {
@@ -623,6 +627,19 @@ pub fn options_set_setting(
                 "changed in Rusty Options",
             );
         }
+        "tunnel_auto_copy_url" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.tunnel_auto_copy_url = enabled);
+            audit::record(
+                "tunnel",
+                "set_auto_copy_url",
+                "allowed",
+                if enabled { "enabled" } else { "disabled" },
+                "changed in Rusty Options",
+            );
+        }
         _ => return Err(format!("unknown setting key: {key}")),
     }
     let config = app.state::<AppCore>().config_snapshot();
@@ -829,6 +846,7 @@ pub fn options_tunnel_action(
             run_tunnel_disable_steps(tunnel::stop, || {
                 windowing::change_config(&app, |config| config.tunnel_enabled = false);
             });
+            tray::sync_tunnel_link_item(&app, false);
             audit::record(
                 "tunnel",
                 "disable",

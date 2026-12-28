@@ -88,6 +88,9 @@ pub struct TunnelSnapshot {
     pub url_rotates: bool,
     /// The named tunnel hostname when a stable endpoint is configured.
     pub stable_endpoint: Option<String>,
+    /// True when the quick-tunnel Connector URL was auto-copied to the clipboard
+    /// on Ready (URL only, never the bearer token).
+    pub auto_copied: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +100,7 @@ struct RuntimeState {
     connector_url: Option<String>,
     health_ok: bool,
     detail: String,
+    auto_copied: bool,
 }
 
 impl Default for RuntimeState {
@@ -107,6 +111,7 @@ impl Default for RuntimeState {
             connector_url: None,
             health_ok: false,
             detail: "Tunnel is disabled (zero download, zero tunnel).".to_string(),
+            auto_copied: false,
         }
     }
 }
@@ -282,7 +287,16 @@ fn set_state(phase: &str, detail: &str, public_url: Option<String>, health_ok: b
             connector_url,
             health_ok,
             detail: detail.to_string(),
+            auto_copied: false,
         });
+    }
+}
+
+fn set_auto_copied(copied: bool) {
+    if let Ok(mut guard) = STATE.lock() {
+        if let Some(rt) = guard.as_mut() {
+            rt.auto_copied = copied;
+        }
     }
 }
 
@@ -664,6 +678,7 @@ pub fn snapshot(app: &AppHandle) -> TunnelSnapshot {
         detail: rt.detail,
         url_rotates: url_rotates_warning(&kind).is_some(),
         stable_endpoint,
+        auto_copied: rt.auto_copied,
     }
 }
 
@@ -752,6 +767,7 @@ pub fn cancel(app: &AppHandle) {
         "cloudflared",
         "user cancelled",
     );
+    crate::tray::sync_tunnel_link_item(app, false);
     options::notify_changed(app);
 }
 
@@ -775,6 +791,7 @@ pub fn remove_binary(app: &AppHandle) -> Result<(), String> {
         PINNED_VERSION,
         "deleted local cloudflared binary",
     );
+    crate::tray::sync_tunnel_link_item(app, false);
     options::notify_changed(app);
     Ok(())
 }
@@ -854,6 +871,8 @@ fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
     let app_clone = app.clone();
 
     if GENERATION.load(Ordering::SeqCst) == gen {
+        crate::reconnect_ui::reset_dismissed_early();
+        crate::tray::sync_tunnel_link_item(app, false);
         set_state(
             "starting",
             "Verifying cloudflared and starting built-in tunnel...",
@@ -872,6 +891,7 @@ fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
             // state. The guard only matters when `run_worker` panics.
             drop(guard);
             if GENERATION.load(Ordering::SeqCst) == gen {
+                crate::tray::sync_tunnel_link_item(&app_clone, false);
                 if let Err(reason) = outcome {
                     if !CANCEL_FLAG.load(Ordering::SeqCst) {
                         log::warn!("tunnel worker stopped: {reason}");
@@ -1478,6 +1498,143 @@ pub fn url_rotates_warning(mode: &TunnelMode) -> Option<&'static str> {
 const QUICK_URL_ROTATES: &str = "Quick tunnel URL changes every time the tunnel or Rusty Muse \
     restarts; set up a stable endpoint to keep the muse.ai connector URL fixed.";
 
+/// Validates and returns the URL-only clipboard payload for quick-tunnel
+/// handoff. Rejects anything that is not a plain `https://<host>/mcp` URL with
+/// no whitespace, credentials, query or fragment so a bearer token can never
+/// enter the handoff clipboard payload.
+pub fn handoff_copy_payload(connector_url: &str) -> Result<String, String> {
+    let trimmed = connector_url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err("invalid connector URL".to_string());
+    }
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| "invalid connector URL".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || parsed.path() != "/mcp"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("handoff payload must be a plain https://<host>/mcp URL".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Inputs for deciding what URL handoff actions run when a tunnel becomes Ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandoffContext {
+    pub tunnel_enabled: bool,
+    pub auto_copy_enabled: bool,
+    pub reconnect_open: bool,
+    pub options_open: bool,
+    pub main_visible: bool,
+    pub dismissed_early: bool,
+}
+
+/// Actions taken when a tunnel reaches Ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandoffPlan {
+    pub copy_url_to_clipboard: bool,
+    pub open_reconnect_ui: bool,
+    pub send_notification: bool,
+}
+
+/// Pure URL handoff decision when a tunnel reaches Ready.
+/// Disabled tunnels and stable named endpoints never trigger popups, auto-copy,
+/// or notifications.
+pub fn plan_ready_handoff(mode: &TunnelMode, ctx: HandoffContext) -> HandoffPlan {
+    if !ctx.tunnel_enabled || matches!(mode, TunnelMode::Named { .. }) {
+        return HandoffPlan {
+            copy_url_to_clipboard: false,
+            open_reconnect_ui: false,
+            send_notification: false,
+        };
+    }
+    let open_reconnect_ui =
+        !ctx.reconnect_open && !ctx.options_open && ctx.main_visible && !ctx.dismissed_early;
+    let send_notification = !ctx.reconnect_open && !open_reconnect_ui && !ctx.options_open;
+    HandoffPlan {
+        copy_url_to_clipboard: ctx.auto_copy_enabled,
+        open_reconnect_ui,
+        send_notification,
+    }
+}
+
+/// Notification title and body when a quick tunnel reaches Ready and the
+/// reconnect UI is not already visible. Contains no token and no URL.
+pub fn ready_notification_text(auto_copied: bool) -> (&'static str, &'static str) {
+    const TITLE: &str = "Rusty Muse tunnel ready";
+    if auto_copied {
+        (
+            TITLE,
+            "New quick-tunnel link copied to clipboard. Paste it to Mira. Token unchanged, do not paste token.",
+        )
+    } else {
+        (
+            TITLE,
+            "New quick-tunnel link is ready. Open tunnel link from the tray or click to copy it for Mira. Token unchanged, do not paste token.",
+        )
+    }
+}
+
+fn handle_tunnel_ready(app: &AppHandle, kind: &TunnelMode, connector_url: &str) {
+    let config = app.state::<AppCore>().config_snapshot();
+    let is_quick_ready = matches!(kind, TunnelMode::Quick) && config.tunnel_enabled;
+    crate::tray::sync_tunnel_link_item(app, is_quick_ready);
+
+    let plan = plan_ready_handoff(
+        kind,
+        HandoffContext {
+            tunnel_enabled: config.tunnel_enabled,
+            auto_copy_enabled: config.tunnel_auto_copy_url,
+            reconnect_open: crate::reconnect_ui::is_open(app),
+            options_open: app.get_webview_window(options::OPTIONS_WINDOW_LABEL).is_some(),
+            main_visible: app.state::<AppCore>().phase_now() == crate::state::Phase::Visible,
+            dismissed_early: crate::reconnect_ui::was_dismissed_early(),
+        },
+    );
+
+    let mut auto_copied = false;
+    if plan.copy_url_to_clipboard {
+        if let Ok(payload) = handoff_copy_payload(connector_url) {
+            match crate::platform::copy_text_to_clipboard(&payload) {
+                Ok(()) => {
+                    auto_copied = true;
+                    set_auto_copied(true);
+                    log::info!("quick-tunnel Connector URL auto-copied to clipboard");
+                    audit::record(
+                        "tunnel",
+                        "auto_copy_url",
+                        "allowed",
+                        "clipboard",
+                        "copied URL only (token excluded)",
+                    );
+                }
+                Err(error) => {
+                    log::warn!("could not auto-copy quick-tunnel URL: {error}");
+                }
+            }
+        }
+    }
+    options::notify_changed(app);
+
+    if plan.open_reconnect_ui {
+        let app_open = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            crate::reconnect_ui::open_for_ready(&app_open);
+        });
+    } else if plan.send_notification {
+        let (title, body) = ready_notification_text(auto_copied);
+        crate::notify::toast_with_action(app, title, body, "Open tunnel link", |app_cb| {
+            let app_open = app_cb.clone();
+            let _ = app_cb.run_on_main_thread(move || {
+                crate::reconnect_ui::open_for_ready(&app_open);
+            });
+        });
+    }
+}
+
 fn start_and_monitor(
     app: &AppHandle,
     gen: u64,
@@ -1659,7 +1816,7 @@ fn start_and_monitor(
                 Some(public_url),
                 true,
             );
-            options::notify_changed(app);
+            handle_tunnel_ready(app, &kind, &connector_url);
         }
         HealthLoopOutcome::ReadyDnsWarning { last_error } => {
             log::warn!("built-in tunnel running with local DNS warning host={host}: {last_error}");
@@ -1676,7 +1833,7 @@ fn start_and_monitor(
                 Some(public_url),
                 false,
             );
-            options::notify_changed(app);
+            handle_tunnel_ready(app, &kind, &connector_url);
         }
     }
 
@@ -2674,5 +2831,143 @@ mod tests {
             options_html.contains(r#"id="tunnel-auto-copy""#),
             "options.html must expose the optional auto-copy URL toggle"
         );
+    }
+
+    #[test]
+    fn handoff_copy_payload_allows_only_plain_https_mcp_url_and_never_token() {
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let ok_url = "https://bright-river-demo.trycloudflare.com/mcp";
+        let payload = handoff_copy_payload(ok_url).expect("valid connector URL");
+        assert_eq!(payload, ok_url);
+        assert!(!payload.contains(token));
+
+        let with_query = format!("{ok_url}?token={token}");
+        let with_fragment = format!("{ok_url}#{token}");
+        let with_userinfo = format!("https://user:{token}@bright-river-demo.trycloudflare.com/mcp");
+        let with_newline = format!("{ok_url}\nBearer {token}");
+        for bad in [
+            "",
+            token,
+            "http://bright-river-demo.trycloudflare.com/mcp",
+            "https://bright-river-demo.trycloudflare.com/",
+            with_query.as_str(),
+            with_fragment.as_str(),
+            with_userinfo.as_str(),
+            with_newline.as_str(),
+        ] {
+            assert!(
+                handoff_copy_payload(bad).is_err(),
+                "handoff_copy_payload must reject {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plan_ready_handoff_skips_named_and_disabled_and_respects_visibility() {
+        let named = TunnelMode::Named {
+            hostname: "mcp.example.com".to_string(),
+        };
+        let all_on = HandoffContext {
+            tunnel_enabled: true,
+            auto_copy_enabled: true,
+            reconnect_open: false,
+            options_open: false,
+            main_visible: true,
+            dismissed_early: false,
+        };
+        assert_eq!(
+            plan_ready_handoff(&named, all_on),
+            HandoffPlan {
+                copy_url_to_clipboard: false,
+                open_reconnect_ui: false,
+                send_notification: false,
+            },
+            "stable named endpoint must skip popup, auto-copy, and notification"
+        );
+
+        let disabled = HandoffContext {
+            tunnel_enabled: false,
+            ..all_on
+        };
+        assert_eq!(
+            plan_ready_handoff(&TunnelMode::Quick, disabled),
+            HandoffPlan {
+                copy_url_to_clipboard: false,
+                open_reconnect_ui: false,
+                send_notification: false,
+            },
+            "disabled tunnel must never copy, popup, or notify"
+        );
+
+        // Quick tunnel, default auto_copy=false, main visible: opens reconnect UI without auto-copy or toast spam.
+        let relaunch = HandoffContext {
+            auto_copy_enabled: false,
+            ..all_on
+        };
+        assert_eq!(
+            plan_ready_handoff(&TunnelMode::Quick, relaunch),
+            HandoffPlan {
+                copy_url_to_clipboard: false,
+                open_reconnect_ui: true,
+                send_notification: false,
+            }
+        );
+
+        // Quick tunnel, reconnect UI already visible (e.g. post-update): no duplicate popup or notification.
+        let update_open = HandoffContext {
+            reconnect_open: true,
+            ..all_on
+        };
+        assert_eq!(
+            plan_ready_handoff(&TunnelMode::Quick, update_open),
+            HandoffPlan {
+                copy_url_to_clipboard: true,
+                open_reconnect_ui: false,
+                send_notification: false,
+            }
+        );
+
+        // Quick tunnel, hidden in tray or dismissed early: sends notification instead of stealing focus.
+        let hidden = HandoffContext {
+            main_visible: false,
+            auto_copy_enabled: false,
+            ..all_on
+        };
+        assert_eq!(
+            plan_ready_handoff(&TunnelMode::Quick, hidden),
+            HandoffPlan {
+                copy_url_to_clipboard: false,
+                open_reconnect_ui: false,
+                send_notification: true,
+            }
+        );
+        let dismissed = HandoffContext {
+            dismissed_early: true,
+            auto_copy_enabled: false,
+            ..all_on
+        };
+        assert_eq!(
+            plan_ready_handoff(&TunnelMode::Quick, dismissed),
+            HandoffPlan {
+                copy_url_to_clipboard: false,
+                open_reconnect_ui: false,
+                send_notification: true,
+            }
+        );
+    }
+
+    #[test]
+    fn ready_notification_text_has_no_token_and_no_url() {
+        for auto_copied in [false, true] {
+            let (title, body) = ready_notification_text(auto_copied);
+            let combined = format!("{title} {body}").to_ascii_lowercase();
+            assert!(!combined.contains("http://"));
+            assert!(!combined.contains("https://"));
+            assert!(!combined.contains("trycloudflare"));
+            assert!(!combined.contains("bearer"));
+            assert!(!title.contains('\u{2014}') && !body.contains('\u{2014}'));
+            assert!(body.contains("Mira"));
+            assert!(body.contains("Token unchanged"));
+        }
     }
 }

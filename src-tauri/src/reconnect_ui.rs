@@ -34,10 +34,29 @@ const RECONNECT_PAGE: &str = "tauri://localhost/reconnect.html";
 
 const POPUP_TITLE: &str = "Rusty Muse tunnel reconnect needed";
 
+/// Exact URL-only handoff instruction shown in reconnect UI and Options.
+pub const HANDOFF_GUIDANCE: &str = "Paste this link to Mira. Token unchanged, do not paste token.";
+
 /// Version whose install stopped the tunnel, for `reconnect_get_state`.
 static VERSION: Mutex<Option<String>> = Mutex::new(None);
 /// True once **Start tunnel now** succeeded. Logged when the popup closes.
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// True when the user closed the reconnect popup before the tunnel reached
+/// Ready during this launch, so Ready sends a quiet notification instead of
+/// popping the window back up.
+static DISMISSED_EARLY: AtomicBool = AtomicBool::new(false);
+
+pub fn reset_dismissed_early() {
+    DISMISSED_EARLY.store(false, Ordering::SeqCst);
+}
+
+pub fn was_dismissed_early() -> bool {
+    DISMISSED_EARLY.load(Ordering::SeqCst)
+}
+
+pub fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(RECONNECT_WINDOW_LABEL).is_some()
+}
 
 /// What startup does about the reconnect popup.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,15 +74,16 @@ pub enum ReconnectAnswer {
     Closed,
 }
 
-/// What the popup shows. The Connector URL and token are only sent once the
-/// tunnel is ready.
+/// What the popup shows. Only the validated Connector URL is ever sent to this
+/// page, and only once the tunnel is ready. The persistent bearer token is
+/// never included in the URL handoff.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReconnectState {
     pub version: String,
     pub phase: String,
     pub detail: String,
     pub connector_url: Option<String>,
-    pub token: Option<String>,
+    pub auto_copied: bool,
 }
 
 /// Decides from the saved reconnect-pending marker whether to show the popup.
@@ -122,11 +142,17 @@ pub fn answer_for(choice: &str) -> ReconnectAnswer {
 
 /// The explanation shown in the popup and in the native fallback dialog.
 pub fn reconnect_message(version: &str) -> String {
-    format!(
-        "Rusty Muse installed version {version} and restarted the built-in quick tunnel \
-         automatically. The quick-tunnel Connector URL has changed, so muse.ai needs the new \
-         URL (your persistent bearer token stays the same unless you rotate it)."
-    )
+    if version.trim().is_empty() {
+        format!(
+            "Rusty Muse restarted the built-in quick tunnel with a new link. \
+             {HANDOFF_GUIDANCE}"
+        )
+    } else {
+        format!(
+            "Rusty Muse updated to version {version} and restarted the built-in quick tunnel \
+             automatically. {HANDOFF_GUIDANCE}"
+        )
+    }
 }
 
 /// Tunnel phases in which the Connector URL works.
@@ -168,6 +194,7 @@ pub fn prepare_startup(app: &AppHandle) -> Option<String> {
         return None;
     };
     STARTED.store(false, Ordering::SeqCst);
+    reset_dismissed_early();
     log::info!("update to {version} restarted the enabled tunnel, showing the reconnect popup");
     Some(version)
 }
@@ -180,11 +207,26 @@ pub fn show_on_startup(app: &AppHandle) {
     }
 }
 
+/// Opens or focuses the URL-only reconnect handoff popup when a quick tunnel
+/// reaches Ready (after restart, update, or clicking Open tunnel link).
+pub fn open_for_ready(app: &AppHandle) {
+    reset_dismissed_early();
+    let version = VERSION
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_default();
+    open(app, version);
+}
+
 /// Clears any remaining marker when the popup closes without altering
 /// `config.tunnel_enabled`.
 fn finish(app: &AppHandle, answer: ReconnectAnswer) {
     let started = STARTED.load(Ordering::SeqCst);
     let worker_active = crate::tunnel::current_worker_active();
+    if !is_ready_phase(&crate::tunnel::snapshot(app).state) {
+        DISMISSED_EARLY.store(true, Ordering::SeqCst);
+    }
     log::info!(
         "reconnect popup closed: started_from_popup={started} tunnel_running={worker_active}"
     );
@@ -277,14 +319,17 @@ pub fn reconnect_get_state(
         .unwrap_or_default();
     let tunnel = crate::tunnel::snapshot(&app);
     let ready = is_ready_phase(&tunnel.state);
-    let connector_url = tunnel.connector_url.filter(|_| ready);
-    let token = mcp_server::status().1.filter(|_| ready);
+    let connector_url = tunnel
+        .connector_url
+        .filter(|_| ready)
+        .and_then(|url| crate::tunnel::handoff_copy_payload(&url).ok());
+    let auto_copied = ready && tunnel.auto_copied;
     Ok(ReconnectState {
         version,
         phase: tunnel.state,
         detail: tunnel.detail,
         connector_url,
-        token,
+        auto_copied,
     })
 }
 
@@ -506,12 +551,15 @@ mod tests {
 
     #[test]
     fn message_names_the_version_and_the_changed_values() {
-        let text = reconnect_message("1.2.0-beta.18");
-        assert!(text.contains("installed version 1.2.0-beta.18"));
+        let text = reconnect_message("1.2.0-beta.19");
+        assert!(text.contains("updated to version 1.2.0-beta.19"));
         assert!(text.contains("restarted the built-in quick tunnel automatically"));
-        assert!(text.contains("Connector URL has changed"));
-        assert!(text.contains("persistent bearer token stays the same"));
+        assert!(text.contains(HANDOFF_GUIDANCE));
         assert!(!text.contains('\u{2014}'));
+
+        let relaunch = reconnect_message("");
+        assert!(relaunch.contains(HANDOFF_GUIDANCE));
+        assert!(!relaunch.contains('\u{2014}'));
     }
 
     #[test]
@@ -576,18 +624,21 @@ mod tests {
     fn reconnect_ui_is_url_only_and_never_exposes_bearer_token() {
         let html = include_str!("../../ui/reconnect.html");
         let js = include_str!("../../ui/reconnect.js");
+        let fake_token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let state = ReconnectState {
             version: "1.2.0-beta.19".to_string(),
             phase: "ready".to_string(),
             detail: "Tunnel ready.".to_string(),
             connector_url: Some("https://demo.trycloudflare.com/mcp".to_string()),
-            token: None,
+            auto_copied: false,
         };
         let json = serde_json::to_value(&state).expect("serialize ReconnectState");
         assert!(
             json.get("token").is_none(),
             "ReconnectState must not carry a bearer token field"
         );
+        let serialized = serde_json::to_string(&state).expect("serialize JSON string");
+        assert!(!serialized.contains(fake_token));
         assert!(
             !html.contains(r#"id="token""#) && !html.contains(r#"id="btn-copy-token""#),
             "reconnect.html must not render or copy the bearer token"
@@ -596,10 +647,14 @@ mod tests {
             !js.contains("btn-copy-token") && !js.contains("state.token"),
             "reconnect.js must never read or copy the bearer token"
         );
-        let guidance = "Paste this link to Mira. Token unchanged, do not paste token.";
         assert!(
-            html.contains(guidance) && js.contains(guidance),
+            html.contains(HANDOFF_GUIDANCE) && js.contains(HANDOFF_GUIDANCE),
             "reconnect UI must show the exact Mira URL-only handoff guidance"
+        );
+        let redacted = crate::logging::redact(&format!("Authorization: Bearer {fake_token}"));
+        assert!(
+            !redacted.contains(fake_token),
+            "logs must redact any bearer token"
         );
     }
 }
