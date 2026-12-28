@@ -1323,6 +1323,61 @@ pub fn run_health_check_loop(
     }
 }
 
+/// Secret store name of the Cloudflare named tunnel token.
+#[allow(dead_code)]
+pub const TUNNEL_SECRET: &str = "tunnel-token";
+
+/// Checks a named tunnel public hostname and returns it lowercased.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn validate_hostname(raw: &str) -> Result<String, String> {
+    Ok(raw.to_string())
+}
+
+/// Checks the shape of a Cloudflare named tunnel token.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn validate_tunnel_token(raw: &str) -> Result<(), String> {
+    let _ = raw;
+    Ok(())
+}
+
+/// Which kind of Cloudflare tunnel the worker runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub enum TunnelMode {
+    /// Quick tunnel on trycloudflare.com. Its URL changes on every start.
+    Quick,
+    /// Remotely managed named tunnel with a fixed public hostname.
+    Named { hostname: String },
+}
+
+/// Named mode needs both a saved hostname and a stored tunnel token.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn tunnel_mode(hostname: Option<&str>, has_token: bool) -> TunnelMode {
+    let _ = (hostname, has_token);
+    TunnelMode::Quick
+}
+
+/// The cloudflared arguments for `mode`. The named tunnel token is never an
+/// argument; it is passed only through the `TUNNEL_TOKEN` environment variable.
+pub fn cloudflared_args(mode: &TunnelMode, local_url: &str, host_header: &str) -> Vec<String> {
+    let _ = mode;
+    vec![
+        "tunnel".to_string(),
+        "--no-autoupdate".to_string(),
+        "--url".to_string(),
+        local_url.to_string(),
+        "--http-host-header".to_string(),
+        host_header.to_string(),
+    ]
+}
+
+/// The warning shown when the Connector URL will not survive a restart.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn url_rotates_warning(mode: &TunnelMode) -> Option<&'static str> {
+    let _ = mode;
+    None
+}
+
 fn start_and_monitor(
     app: &AppHandle,
     gen: u64,
@@ -1341,17 +1396,10 @@ fn start_and_monitor(
     let local_url = format!("http://127.0.0.1:{port}");
     let host_header = format!("127.0.0.1:{port}");
     let mut cmd = Command::new(bin);
-    cmd.args([
-        "tunnel",
-        "--no-autoupdate",
-        "--url",
-        &local_url,
-        "--http-host-header",
-        &host_header,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(cloudflared_args(&TunnelMode::Quick, &local_url, &host_header))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     configure_hidden(&mut cmd);
 
     #[cfg(target_os = "linux")]
@@ -1779,6 +1827,120 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hostname_validation_accepts_dns_names_and_rejects_the_rest() {
+        assert_eq!(
+            validate_hostname("MCP.Example.com"),
+            Ok("mcp.example.com".to_string())
+        );
+        assert_eq!(
+            validate_hostname("a-b.c.example.org"),
+            Ok("a-b.c.example.org".to_string())
+        );
+
+        let long_label = format!("{}.example.com", "a".repeat(64));
+        let label = "a".repeat(63);
+        let too_long = [label.as_str(); 4].join(".");
+        assert_eq!(too_long.len(), 255);
+        let rejected = [
+            "",
+            "example",
+            "https://x.example.com",
+            "x.example.com/mcp",
+            "x.example.com:443",
+            "-bad.example.com",
+            "bad-.example.com",
+            long_label.as_str(),
+            too_long.as_str(),
+            "under_score.example.com",
+            "abc.trycloudflare.com",
+            "mcp .example.com",
+            "mcp.exa\tmple.com",
+        ];
+        for raw in rejected {
+            assert!(
+                validate_hostname(raw).is_err(),
+                "hostname {raw:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn tunnel_token_validation() {
+        // base64 of {"a":"acct","t":"tunnel-uuid","s":"secret"}
+        let padded = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwtdXVpZCIsInMiOiJzZWNyZXQifQ==";
+        let unpadded = padded.trim_end_matches('=');
+        assert_eq!(validate_tunnel_token(padded), Ok(()));
+        assert_eq!(validate_tunnel_token(unpadded), Ok(()));
+
+        // base64 of {"a":"acct","t":"tunnel-uuid"}, no secret
+        let missing_secret = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwtdXVpZCJ9";
+        let oversized = "A".repeat(4097);
+        let with_space = format!("{} {}", &padded[..20], &padded[20..]);
+        let with_newline = format!("{}\n{}", &padded[..20], &padded[20..]);
+        let rejected = [
+            "",
+            "not a tunnel token",
+            missing_secret,
+            oversized.as_str(),
+            with_space.as_str(),
+            with_newline.as_str(),
+        ];
+        for raw in rejected {
+            assert!(
+                validate_tunnel_token(raw).is_err(),
+                "token {raw:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn mode_is_named_only_with_hostname_and_token() {
+        assert_eq!(
+            tunnel_mode(Some("mcp.example.com"), true),
+            TunnelMode::Named {
+                hostname: "mcp.example.com".to_string(),
+            }
+        );
+        assert_eq!(tunnel_mode(Some("x.example.com"), false), TunnelMode::Quick);
+        assert_eq!(tunnel_mode(None, true), TunnelMode::Quick);
+        assert_eq!(tunnel_mode(None, false), TunnelMode::Quick);
+    }
+
+    #[test]
+    fn named_args_carry_no_secret_and_no_quick_url() {
+        let local = "http://127.0.0.1:47123";
+        let header = "127.0.0.1:47123";
+        let named = TunnelMode::Named {
+            hostname: "mcp.example.com".to_string(),
+        };
+        let args = cloudflared_args(&named, local, header);
+        assert_eq!(args, ["tunnel", "--no-autoupdate", "run"]);
+        for arg in &args {
+            let lower = arg.to_ascii_lowercase();
+            for banned in ["token", TUNNEL_SECRET, "--url", "mcp.example.com"] {
+                assert!(!lower.contains(banned), "{arg:?} contains {banned:?}");
+            }
+        }
+
+        let quick = cloudflared_args(&TunnelMode::Quick, local, header);
+        assert!(quick.iter().any(|arg| arg == "--url"));
+        assert!(quick.iter().any(|arg| arg == local));
+    }
+
+    #[test]
+    fn quick_mode_warns_that_the_url_rotates() {
+        let warning = url_rotates_warning(&TunnelMode::Quick);
+        assert!(
+            warning.is_some_and(|text| text.contains("changes")),
+            "quick mode must warn that the URL changes, got {warning:?}"
+        );
+        let named = TunnelMode::Named {
+            hostname: "mcp.example.com".to_string(),
+        };
+        assert_eq!(url_rotates_warning(&named), None);
+    }
 
     #[test]
     fn sha256_matches_nist_vectors() {

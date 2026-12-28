@@ -69,13 +69,19 @@ pub struct ReconnectState {
 /// Decides from the saved reconnect-pending marker whether to show the popup.
 #[cfg(test)]
 pub fn startup_decision(marker: Option<&str>) -> StartupAction {
-    startup_decision_for(marker, true)
+    startup_decision_for(marker, true, false)
 }
 
 /// Decides whether to show the post-update reconnect popup given both the
 /// saved marker and `tunnel_enabled`. A disabled tunnel stays disabled and
 /// never opens the reconnect popup even if a stale marker remained (A16-01).
-pub fn startup_decision_for(marker: Option<&str>, tunnel_enabled: bool) -> StartupAction {
+/// `stable_endpoint` is true when a named tunnel gives a fixed Connector URL.
+pub fn startup_decision_for(
+    marker: Option<&str>,
+    tunnel_enabled: bool,
+    stable_endpoint: bool,
+) -> StartupAction {
+    let _ = stable_endpoint;
     if !tunnel_enabled {
         return StartupAction::Normal;
     }
@@ -153,7 +159,7 @@ pub fn prepare_startup(app: &AppHandle) -> Option<String> {
         prepare_config(config);
     });
     let StartupAction::ShowReconnect { version } =
-        startup_decision_for(marker.as_deref(), config.tunnel_enabled)
+        startup_decision_for(marker.as_deref(), config.tunnel_enabled, false)
     else {
         return None;
     };
@@ -392,7 +398,7 @@ mod tests {
         assert_eq!(off_cfg.tunnel_reconnect_pending, None);
         assert!(!off_cfg.tunnel_enabled);
         assert_eq!(
-            startup_decision_for(Some("1.2.0-beta.17"), false),
+            startup_decision_for(Some("1.2.0-beta.17"), false, false),
             StartupAction::Normal
         );
     }
@@ -434,10 +440,38 @@ mod tests {
         };
         let _ = prepare_config(&mut cfg);
         assert_eq!(
-            startup_decision_for(cfg.tunnel_reconnect_pending.as_deref(), cfg.tunnel_enabled),
+            startup_decision_for(
+                cfg.tunnel_reconnect_pending.as_deref(),
+                cfg.tunnel_enabled,
+                false,
+            ),
             StartupAction::Normal
         );
         assert!(cfg.tunnel_enabled);
+    }
+
+    // A named tunnel keeps the same Connector URL across restarts and updates,
+    // so the reconnect popup has nothing new to tell the user.
+    #[test]
+    fn stable_endpoint_skips_the_reconnect_popup() {
+        assert_eq!(
+            startup_decision_for(Some("1.2.0-beta.18"), true, true),
+            StartupAction::Normal
+        );
+        assert_eq!(
+            startup_decision_for(Some("1.2.0-beta.18"), true, false),
+            StartupAction::ShowReconnect {
+                version: "1.2.0-beta.18".to_string(),
+            }
+        );
+        assert_eq!(
+            startup_decision_for(Some("1.2.0-beta.18"), false, true),
+            StartupAction::Normal
+        );
+        assert_eq!(
+            startup_decision_for(Some("1.2.0-beta.18"), false, false),
+            StartupAction::Normal
+        );
     }
 
     #[test]

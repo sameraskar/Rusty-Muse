@@ -278,6 +278,11 @@ pub struct Config {
     /// popup once at the next launch, then clears (A-11, Req 6.2).
     #[serde(default)]
     pub tunnel_reconnect_pending: Option<String>,
+    /// Optional public hostname of the user's own Cloudflare named tunnel.
+    /// With a stored tunnel token it gives a fixed Connector URL; without it
+    /// the quick tunnel is used and its URL changes on every restart.
+    #[serde(default)]
+    pub tunnel_hostname: Option<String>,
     /// Animated tray and taskbar/window RM line icon (startup, hover and
     /// hourly morph). Default on; respects OS reduced-motion settings.
     pub icon_animation_enabled: bool,
@@ -333,6 +338,7 @@ impl Default for Config {
             computer_use: ComputerUseConfig::default(),
             tunnel_enabled: false,
             tunnel_reconnect_pending: None,
+            tunnel_hostname: None,
             icon_animation_enabled: true,
         }
     }
