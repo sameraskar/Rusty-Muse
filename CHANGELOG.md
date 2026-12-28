@@ -3,13 +3,34 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
-- Added an optional stable endpoint: a Cloudflare named tunnel on your own
-  domain, set up once in Rusty Options with a hostname and a tunnel token.
-  The token is kept in the local secret store and passed to `cloudflared` only
-  through `TUNNEL_TOKEN`, so the Connector URL `https://<hostname>/mcp` stays
-  the same across restarts and updates and the reconnect popup is skipped. The
-  quick tunnel stays the fallback and now warns that its URL changes on every
-  restart. The Kill Switch keeps the stored hostname and tunnel token.
+## [1.2.0-beta.18] - 2026-12-28
+Bridge persistence prerelease on `beta`: persistent MCP bearer token and
+optional stable Cloudflare named tunnel endpoint so the muse.ai connector
+survives restarts and updates without manual reconfiguration. Stable Windows
+`1.1.6` and `latest.json` remain untouched.
+- Persistent MCP bridge bearer token (`src-tauri/src/secret_store.rs`): stored
+  outside `config.json` in `bridge-token.secret` (DPAPI `CryptProtectData`
+  current-user encrypted on Windows; owner-only `0600` file on Linux), never
+  logged or audited. Added **Rotate token** in **Rusty Options** (with
+  confirmation and audit entry); the **Kill Switch** rotates and revokes the
+  bearer token immediately while keeping saved named-tunnel settings intact.
+- Optional stable Cloudflare named tunnel endpoint (`tunnel_hostname` in
+  `config.json` + `tunnel-token.secret` in the local secret store): one-time
+  setup in **Rusty Options**. The tunnel token is never logged, audited or
+  returned to the UI, and is passed to `cloudflared tunnel --no-autoupdate run`
+  only via the `TUNNEL_TOKEN` environment variable. In named mode,
+  `https://<hostname>/mcp` stays fixed across restarts and updates and the
+  post-update reconnect popup is skipped. Quick tunnel stays available as a
+  zero-account fallback and warns visibly that its `trycloudflare.com` URL
+  changes on every restart.
+- Hardening and UI/docs alignment: avoided per-snapshot DPAPI decrypt by
+  checking secret file presence (`secret_store::exists`) in
+  `tunnel::configured_mode`, sanitized hand-edited `tunnel_hostname` values in
+  `Config::sanitize()`, dropped the quick-tunnel line channel after URL
+  discovery, updated **Rusty Options** labels from `Session bearer token` to
+  `Bridge bearer token`, updated reconnect popup text, and updated `README.md`,
+  `SECURITY.md`, `TESTING.md` (`beta.18-A` through `beta.18-E`) and
+  `TESTING-LINUX.md`.
 ## [1.2.0-beta.17] - 2026-12-27
 Final pre-merge deep-audit fix prerelease on `beta`. Stable Windows `1.1.6`
 and `latest.json` remain untouched.
