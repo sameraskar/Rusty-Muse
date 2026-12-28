@@ -1396,10 +1396,14 @@ fn start_and_monitor(
     let local_url = format!("http://127.0.0.1:{port}");
     let host_header = format!("127.0.0.1:{port}");
     let mut cmd = Command::new(bin);
-    cmd.args(cloudflared_args(&TunnelMode::Quick, &local_url, &host_header))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(cloudflared_args(
+        &TunnelMode::Quick,
+        &local_url,
+        &host_header,
+    ))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     configure_hidden(&mut cmd);
 
     #[cfg(target_os = "linux")]
