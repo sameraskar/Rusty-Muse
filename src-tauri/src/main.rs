@@ -26,6 +26,7 @@ mod reconnect_ui;
 mod report;
 #[cfg(windows)]
 mod screenshot;
+mod secret_store;
 mod state;
 #[cfg(test)]
 mod test_support;

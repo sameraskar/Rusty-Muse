@@ -187,7 +187,20 @@ pub fn reconcile(app: &AppHandle) {
     }
     crate::tunnel::stop();
     stop();
-    let token = match random_hex(32) {
+    let config_dir = app
+        .state::<AppCore>()
+        .paths
+        .config_file
+        .parent()
+        .map(std::path::Path::to_path_buf);
+    let bearer = match config_dir {
+        Some(dir) => crate::secret_store::load_or_create_bearer(&dir),
+        None => {
+            log::warn!("no config folder, MCP bearer token is per session");
+            random_hex(32)
+        }
+    };
+    let token = match bearer {
         Ok(token) => token,
         Err(error) => {
             log::warn!("cannot start local MCP server: {error}");
