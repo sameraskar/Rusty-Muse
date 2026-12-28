@@ -1484,8 +1484,8 @@ fn start_and_monitor(
     token: &str,
 ) -> Result<(), String> {
     let hostname = app.state::<AppCore>().config_snapshot().tunnel_hostname;
-    let tunnel_token = config_dir(app)
-        .and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET));
+    let tunnel_token =
+        config_dir(app).and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET));
     let kind = tunnel_mode(hostname.as_deref(), tunnel_token.is_some());
     let (starting, named_url, endpoint_note) = match &kind {
         TunnelMode::Named { hostname } => (
