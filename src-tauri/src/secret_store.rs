@@ -7,7 +7,7 @@
 use std::path::Path;
 
 /// Name under which the MCP bearer token is stored.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub const BEARER_SECRET: &str = "bridge-token";
 
 /// Stores `secret` under `name` in `dir`.
