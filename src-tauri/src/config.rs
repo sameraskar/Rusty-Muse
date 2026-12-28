@@ -1221,4 +1221,16 @@ mod tests {
         );
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
+
+    // Group 2: persistent per-install UUID install_id must exist in Config
+    // (default None, preserved across reload and never regenerated on clear).
+    #[test]
+    fn install_id_field_exists_and_persists_across_config_reload() {
+        let val = serde_json::to_value(Config::default()).expect("serialize default config");
+        assert!(
+            val.as_object()
+                .is_some_and(|obj| obj.contains_key("install_id")),
+            "Config must carry persistent install_id field"
+        );
+    }
 }

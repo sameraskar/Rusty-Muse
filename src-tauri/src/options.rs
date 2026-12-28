@@ -1995,4 +1995,30 @@ async function flush() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
+    // Group 2: provisioning command must be wired in main.rs, build.rs, and
+    // capabilities/options.json only (never exposed to the remote main window).
+    #[test]
+    fn provisioning_command_is_wired_only_for_options_window() {
+        let main_rs = include_str!("main.rs");
+        let build_rs = include_str!("../build.rs");
+        let options_cap = include_str!("../capabilities/options.json");
+        let default_cap = include_str!("../capabilities/default.json");
+        assert!(
+            main_rs.contains("options::options_provision_cloud_endpoint"),
+            "main.rs must register options_provision_cloud_endpoint"
+        );
+        assert!(
+            build_rs.contains("options_provision_cloud_endpoint"),
+            "build.rs must declare options_provision_cloud_endpoint"
+        );
+        assert!(
+            options_cap.contains("allow-options-provision-cloud-endpoint"),
+            "capabilities/options.json must allow options_provision_cloud_endpoint"
+        );
+        assert!(
+            !default_cap.contains("provision"),
+            "remote main window capability must never allow provisioning"
+        );
+    }
 }
