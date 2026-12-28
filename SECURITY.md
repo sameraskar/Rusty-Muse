@@ -27,13 +27,22 @@ is useful, but read it first and remove anything personal.
     whenever you ask. Nothing about you is sent: the
     request carries no identifiers, and the response is a public release
     manifest.
-  - Only while the optional built-in tunnel is enabled: the one-time download
-    of the pinned `cloudflared` binary from github.com, a DNS-over-HTTPS query
-    to `1.1.1.1` when the local resolver lags, the health check to the
-    tunnel's own URL (`https://<hostname>/mcp` for a named tunnel or
-    `trycloudflare.com` for the quick tunnel fallback), and `cloudflared`
-    itself, which connects to Cloudflare. An enabled tunnel starts again at
-    every launch, as soon as the bridge runs.
+  - Only when you explicitly choose **Connect once with the cloud** in **Rusty
+    Options** and click **Connect once** with an early-tester access code: a
+    `POST https://provision.inventads.com/v1/provision` request carrying your
+    persistent per-install `install_id` UUID, `X-Invite-Code` header, and
+    `User-Agent: RustyMuse/<version>` (passed via `curl --config -` stdin so
+    the access code never appears in argv or logs; retries at most once on a
+    dropped connection or timeout with the same `install_id`). Never called
+    automatically on startup or update.
+  - Only while an optional remote connection is turned on: the one-time
+    download of the pinned `cloudflared` binary from github.com, a
+    DNS-over-HTTPS query to `1.1.1.1` when the local resolver lags, the health
+    check to the connection's own URL (`https://<hostname>/mcp` for a permanent
+    cloud or own connection, or `trycloudflare.com` for the private quick
+    connection), and `cloudflared` itself, which connects to Cloudflare. While
+    turned on, the connection starts again at every launch, as soon as the
+    bridge runs.
 - Nothing else is sent anywhere except what muse.ai itself loads in the window.
 - No native API is exposed to the remote `muse.ai` page. The `main` window
   keeps `permissions: []` in `src-tauri/capabilities/default.json` and cannot
@@ -154,16 +163,20 @@ is useful, but read it first and remove anything personal.
     config to `curl --config -` via stdin only (never argv, temp files or
     logs), logs sanitized stderr only, keeps the tunnel alive on local DNS lag,
     and stops immediately on kill switch, bridge disable, quit or before an
-    update installs. In **stable named endpoint** mode (configured with a
-    validated public hostname in `config.json` `tunnel_hostname` and a
-    validated Cloudflare tunnel token in `tunnel-token.secret`, DPAPI-encrypted
-    on Windows and `0600` on Linux), `cloudflared tunnel --no-autoupdate run`
-    receives the token solely via the `TUNNEL_TOKEN` environment variable
-    (never argv, logs, audit log or Options IPC) so `https://<hostname>/mcp`
-    stays fixed across restarts and updates; the Kill Switch keeps the saved
-    hostname and tunnel token. In **quick tunnel** fallback mode (no Cloudflare
-    account needed), `cloudflared` runs with `--http-host-header 127.0.0.1:<port>`
-    and its `trycloudflare.com` URL changes on every tunnel or app restart. On
+    update installs. In **permanent connection** mode (either **Connect once
+    with the cloud** via `provision.inventads.com` or **Use my own connection**
+    with your own domain, storing a validated public hostname in `config.json`
+    `tunnel_hostname` and a validated Cloudflare tunnel token in
+    `tunnel-token.secret`, DPAPI-encrypted on Windows and `0600` on Linux),
+    `cloudflared tunnel --no-autoupdate run` receives the token solely via the
+    `TUNNEL_TOKEN` environment variable (never argv, logs, audit log or Options
+    IPC) so `https://<hostname>/mcp` stays fixed across restarts and updates;
+    clearing the endpoint or switching to private quick connection preserves
+    `install_id` so re-enabling cloud connection returns the same hostname, and
+    the Kill Switch keeps the saved hostname and tunnel token. In **private
+    quick connection** mode (no account or access code needed), `cloudflared`
+    runs with `--http-host-header 127.0.0.1:<port>` and its `trycloudflare.com`
+    link changes on every restart. On
     Windows `cloudflared` runs in a job object with
     `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and on Linux it is started with
     `PR_SET_PDEATHSIG`, so it ends when Rusty Muse ends for any reason, a

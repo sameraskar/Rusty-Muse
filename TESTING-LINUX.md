@@ -18,10 +18,10 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.19-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
+  `Rusty-Muse-1.2.0-beta.20-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
   the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.19` or newer).
+  steps below on `1.2.0-beta.20` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.19-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.20-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,7 +47,7 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`.
 2. Run `./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
@@ -366,6 +366,18 @@ only after running them.
 | beta.19-L2 (Optional auto-copy toggle and hidden Ready notification click): confirm auto-copy defaults off; enable it and test hidden launch notification click (and tray **Open tunnel link**) | Auto-copy copies URL only (never token); notification body contains no token and no URL; clicking the notification opens the URL handoff popup | not run |
 | beta.19-L3 (Stable named endpoint and disabled tunnel stay quiet): test hide/show tray resident, stable named endpoint, and disabled tunnel restart | Hide/show keeps URL unchanged with no handoff; stable endpoint skips popup/auto-copy/notification; disabled tunnel stays disabled with zero `cloudflared` | not run |
 
+### 28. Owner machine tests for 1.2.0-beta.20 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage` or `.deb` and record results
+only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.20-L1 (Options field blur fix and plain-word connection choices): open **Rusty Options**, paste into **Access code** and **Public hostname**, click another field while a connection poll runs | No leading character is dropped or overwritten; choices 1 and 2 show plain words without jargon; existing permanent endpoint users see no access code prompt | not run |
+| beta.20-L2 (Connect once with the cloud on fresh profile): enter beta access code, click **Connect once**, verify `tunnel-token.secret` mode `0600` and `install_id` in `config.json`, quit and relaunch | Provisions permanent subdomain cleanly, returns to **Ready** on restart with no reconnect popup and no link paste | not run |
+| beta.20-L3 (Private quick connection popup and disabled persistence): switch to **Private quick connection**, restart, then turn connection off and restart | Quick restart popup shows link-only copy + **Connect once with the cloud** tip; turning connection off stays **Off** across restart with zero `cloudflared` and `install_id` preserved | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -397,6 +409,7 @@ only after running them.
 | beta.17 checks (section 25) | | | not run |
 | beta.18 checks (section 26) | | | not run |
 | beta.19 checks (section 27) | | | not run |
+| beta.20 checks (section 28) | | | not run |
 | Wayland NVIDIA rendering | | | |
 | AppImage GStreamer lines | | | |
 
@@ -427,23 +440,23 @@ loaded, the switches apply even on the iGPU unless you explicitly set them to
 `~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
 
 If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.19` and report each result:
+`1.2.0-beta.20` and report each result:
 
 1. Run with no variables set and paste the log lines from
    `~/.config/com.samer.musewrapper/logs/muse.log`, including any
    `Wayland NVIDIA workaround applied` line:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
 
 2. Report the session and desktop:
    `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
 3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
 4. Run each switch on its own, one run each, and say which one, if any,
    makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same blank window as the AppImage.
 
 ## Known limits to expect on Linux

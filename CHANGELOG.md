@@ -3,6 +3,43 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.20] - 2026-12-28
+Connect-once cloud provisioning, plain-word connection choices, and Options
+field blur fix on `beta` ahead of the stable `1.2.0` merge. Existing permanent
+connections (own or cloud) survive the update untouched with no reconnect popup
+and no access code prompt; stable Windows `1.1.6` and `latest.json` remain
+untouched.
+- Options text-field blur fix (`ui/options.js`, `ui/options.html`): tracked
+  unsaved user edits (`dirtyFields`) across background tunnel polls and Rust
+  `notify_changed` refreshes so pasting or typing into `Public hostname`
+  (`stable-hostname`) and moving focus to `Tunnel token` never drops characters
+  or reverts to the previous saved value, and skipped redundant DOM rebuilds of
+  `#folder-list` and `#trusted-chat-list`. Applied the same fix to all sibling
+  editable Options inputs (`cloud-invite-code`, `allowed-apps`, `denied-apps`,
+  `hidden-threshold`, `mcp-port`, `file-max-file-mb`, `file-max-chunk-mb`).
+- Cloud provisioning client (`src-tauri/src/provision.rs`,
+  `src-tauri/src/config.rs`, `src-tauri/src/options.rs`): added opt-in
+  `options_provision_cloud_endpoint` (Options window only) calling
+  `POST https://provision.inventads.com/v1/provision` with `X-Invite-Code`
+  (beta access code), `User-Agent: RustyMuse/<version>`, and a persistent
+  per-install `install_id` UUID (preserved across updates, token rotation and
+  mode changes). Retries once automatically with the same idempotent
+  `install_id` on a dropped connection or timeout, maps 403/400/502 and network
+  failures to plain-word messages with no raw codes or JSON, stores the
+  returned hostname in `config.json` and tunnel token in `tunnel-token.secret`
+  (Windows DPAPI, Linux `0600`; never logged, shown or copied), and starts the
+  connection on the permanent endpoint.
+- Plain-word connection choices (`ui/options.html`, `ui/options.js`,
+  `ui/reconnect.html`, `ui/reconnect.js`, `src-tauri/src/reconnect_ui.rs`):
+  replaced jargon (`tunnel`, `hostname`, `endpoint`, `provisioning`, `bearer`)
+  in the everyday connection flow with three plain-word choices: **Connect once
+  with the cloud (recommended)** (beta access code gate for early testers,
+  hidden automatically for users already on a permanent connection, never
+  auto-provisioned), **Private quick connection** (clearly stating that the
+  link changes on every restart and must be pasted again), and **Use my own
+  connection** (existing advanced fields with concise self-managed
+  explanation). Added the same clear **Connect once with the cloud** guidance
+  to the quick-connection reconnect popup.
 ## [1.2.0-beta.19] - 2026-12-28
 Quick-tunnel URL-only handoff polish on `beta`, keeping the persistent bearer
 token from `beta.18` unchanged so only the new quick-tunnel link needs to be

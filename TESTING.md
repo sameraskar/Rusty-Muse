@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.19` (`Rusty-Muse-1.2.0-beta.19-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.20` (`Rusty-Muse-1.2.0-beta.20-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,21 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.20
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.20-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.19`) and record pass or fail only after running them. Earlier
+open beta rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.20-A (Update beta.19 to beta.20 with stable endpoint active) | Update from `1.2.0-beta.19` to `1.2.0-beta.20` with Samer's existing stable endpoint active | Connection auto-starts to **Ready** on the same hostname and tokens, with no reconnect popup and no access code prompt in **Rusty Options** | not run |
+| beta.20-B (Options hostname field blur fix) | Open **Rusty Options**, paste a hostname into **Use my own connection** -> **Public hostname**, then click into the **Tunnel token** field and wait a few seconds | Value stays completely intact (no leading character dropped, no blink clobber across background refreshes) | not run |
+| beta.20-C (Fresh profile Connect once with the cloud) | On a fresh profile or cleared config (with File access or Computer use enabled), choose **Connect once with the cloud**, enter the access code, click **Connect once**, connect in Muse once, then quit and relaunch Rusty Muse | Provisioning succeeds, connection reaches **Ready**, and after quit + relaunch Rusty Muse returns to **Ready** automatically with no reconnect popup and no link paste | not run |
+| beta.20-D (Private quick connection reconnect popup) | Choose **Private quick connection**, wait for **Ready**, then quit and relaunch Rusty Muse | The quick-connection reconnect popup opens with the link-only copy button and carries the clear **Connect once with the cloud** callout | not run |
+| beta.20-E (Disabled connection stays disabled) | Turn off the connection in **Rusty Options**, update or quit and relaunch, and check `Get-Process cloudflared` in PowerShell | Connection stays **Off** after update and restart, with zero `cloudflared` processes and zero automatic cloud provisioning | not run |
 
 ## Owner machine tests for 1.2.0-beta.19
 

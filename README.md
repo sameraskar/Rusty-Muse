@@ -17,13 +17,18 @@ separate, independent project with its own focus:
     the `stable` channel, `beta-latest.json` on the `beta` channel), once shortly
     after startup and then at most once every 24 hours; a failed check waits six
     hours before trying again.
-  - Only while the optional built-in tunnel is enabled: the one-time download of
-    the pinned `cloudflared` binary from github.com, a DNS-over-HTTPS query to
-    `1.1.1.1` when the local resolver does not know the tunnel hostname yet,
-    the health check to the tunnel's own URL (`https://<hostname>/mcp` for a
-    named tunnel or `trycloudflare.com` for the quick tunnel fallback), and
-    `cloudflared` itself, which connects to Cloudflare. An enabled tunnel
-    starts again at every launch.
+  - Only when you explicitly choose **Connect once with the cloud** in **Rusty
+    Options** and submit an early-tester access code: a setup request to
+    `https://provision.inventads.com/v1/provision` sending only a persistent
+    random per-install `install_id` UUID and your access code, to assign your
+    install its own permanent subdomain and connection token.
+  - Only while an optional remote connection is turned on: the one-time
+    download of the pinned `cloudflared` helper from github.com, a
+    DNS-over-HTTPS query to `1.1.1.1` when the local resolver does not know the
+    address yet, the health check to your connection URL
+    (`https://<hostname>/mcp` for a permanent connection or `trycloudflare.com`
+    for a private quick connection), and `cloudflared` itself, which connects
+    to Cloudflare. While turned on, the connection starts again at every launch.
 - **Rust based.** Built with Rust, Tauri v2 and the WebView2 runtime that
   Windows already ships, so there is no bundled Chromium.
 - **Light.** The installer is about 2.7 MB. With **Enable destroy** ticked, the
@@ -187,41 +192,58 @@ in **Rusty Options** to replace it on demand; the **Kill switch** also rotates
 it immediately.
 
 To connect remote `muse.ai` (**Settings, Connectors, Add custom connector**),
-use the optional **Built-in HTTPS Tunnel** in **Rusty Options**, which
-downloads pinned official `cloudflared 2026.12.2` only on first enable (about
-53 MB on Windows, 39 MB on Linux), verifies its SHA-256 checksum, retries
-health checks for up to 96 seconds with DNS-over-HTTPS fallback (keeping the
-tunnel alive with a **Ready (local DNS warning)** state if local DNS lags),
-and stops on kill switch, bridge disable, quit, or before an update installs.
-Rusty Muse ships no project relay.
+**Rusty Options** (**Connect to Muse (optional)**) stays off by default:
+nothing is downloaded and nothing connects until you choose one of three
+plain-word options:
 
-Two tunnel modes are supported:
+- **Connect once with the cloud (recommended)**: connect once through our cloud
+  service and stay connected. Closing and reopening Rusty Muse will not
+  interrupt the connection, and you will not have to paste anything again.
+  Needs internet. During the beta gate, this choice asks for an **Access code**
+  for early testers (never auto-provisioned without you entering a code and
+  clicking **Connect once**). Rusty Muse generates a persistent per-install
+  `install_id` UUID once (stored in `config.json`, kept across updates, token
+  rotations and mode switches so re-enabling returns the same address) and
+  saves the returned hostname in `config.json` (`tunnel_hostname`) and its
+  token in `tunnel-token.secret` (DPAPI-encrypted on Windows, mode `0600` on
+  Linux; never logged, displayed or copied).
+- **Private quick connection**: nothing leaves this computer except the
+  connection itself, and no account or access code is needed, but the
+  `trycloudflare.com` address changes every time Rusty Muse restarts, so you
+  paste a new link into Muse after every restart. Your persistent access token
+  in `bridge-token.secret` stays unchanged until you click **Rotate token** or
+  trigger the **Kill Switch**. When a private quick connection becomes **Ready**
+  after start, restart or update, the link-only handoff popup displays only the
+  new link with a one-click **Copy link** button (`Paste this link to Mira.
+  Token unchanged, do not paste token.`) plus a clear note pointing to
+  **Connect once with the cloud**. Optional auto-copy in **Rusty Options** is
+  off by default and copies the link only (never the token). If the handoff
+  window is not already visible (for example after a hidden tray launch), Rusty
+  Muse sends a desktop notification with no token and no URL (clicking it on
+  Linux, or clicking **Open tunnel link** in the tray menu on Windows and
+  Linux, opens the link handoff window). While Rusty Muse stays tray-resident
+  across hide and show, the link stays unchanged and no handoff runs.
+- **Use my own connection**: for advanced users. Create your own Cloudflare
+  tunnel, or an equivalent server setup, point its public hostname at Rusty on
+  this computer (`http://127.0.0.1:<port>`), then paste that hostname and the
+  tunnel token into **Rusty Options**. You manage the domain, the tunnel and
+  its security yourself. The hostname is saved in `config.json`
+  (`tunnel_hostname`) and the tunnel token in `tunnel-token.secret`, never
+  returned to the Options page, and passed to `cloudflared` only through the
+  `TUNNEL_TOKEN` environment variable.
 
-- **Stable endpoint (recommended)**: a Cloudflare named tunnel on your own
-  domain. One-time setup in Cloudflare Zero Trust (**Networks, Tunnels**):
-  create a tunnel, copy its tunnel token, map a public hostname (such as
-  `mcp.example.com`) to `http://127.0.0.1:<port>`, and paste the hostname and
-  token into **Rusty Options** (**Stable endpoint**). The tunnel token is kept
-  in the local secret store (`tunnel-token.secret`), never returned to the
-  Options page, and passed to `cloudflared` only via the `TUNNEL_TOKEN`
-  environment variable (never command-line arguments or logs). Both
-  `https://<hostname>/mcp` and the persistent bearer token stay fixed across
-  restarts and updates, and the post-update reconnect popup is skipped.
-- **Quick tunnel (default, no Cloudflare account or domain needed)**: used
-  whenever no stable endpoint is configured. Its `trycloudflare.com` Connector
-  URL changes on every tunnel or app restart, while your persistent bearer
-  token stays the same until rotated or revoked by the Kill Switch. When a
-  quick tunnel becomes **Ready** after start, restart or update, the URL-only
-  reconnect window shows the new Connector URL with a one-click **Copy URL**
-  button and clear guidance (`Paste this link to Mira. Token unchanged, do not
-  paste token.`). Optional **Auto-copy new quick-tunnel URL on Ready** in
-  **Rusty Options** is off by default and copies the URL only (never the
-  token). If the reconnect window is not already visible (for example after a
-  hidden tray launch), Rusty Muse sends a desktop notification with no token
-  and no URL (clicking it on Linux, or clicking **Open tunnel link** in the
-  tray menu on Windows and Linux, opens the URL handoff window). While Rusty
-  Muse stays tray-resident across hide and show, the quick-tunnel URL stays
-  unchanged and no handoff runs.
+Users already on a permanent connection (cloud or own) need to do nothing when
+updating: the same address and tokens stay in place, the connection auto-starts
+to **Ready**, and neither the quick-connection reconnect popup nor the access
+code prompt appears. Disabled connections stay disabled across updates and
+restarts with zero downloads and zero background processes.
+
+When enabled for the first time, the connection helper downloads pinned
+official `cloudflared 2026.12.2` once (about 53 MB on Windows, 39 MB on Linux),
+verifies its SHA-256 checksum, retries health checks for up to 96 seconds with
+DNS-over-HTTPS fallback (staying alive as **Ready (local lookup delay)** if
+local DNS lags), and stops on kill switch, bridge disable, quit, or before an
+update installs. Rusty Muse ships no project relay.
 
 While the tunnel setting is on, the tunnel starts again at every launch of
 Rusty Muse (Windows sign-in start included) as soon as the bridge runs, and
@@ -241,7 +263,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.19`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.20`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -301,7 +323,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.19`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.20`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -309,10 +331,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.19-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.20-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.19-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -791,14 +813,16 @@ off and it is on by default. That dialog is the one report Windows cannot refuse
 
 ## Known limits
 
-- Optional local MCP file access, computer use, and built-in Cloudflare
-  tunnel are off by default on beta builds and listen only on `127.0.0.1` when
-  enabled. The bridge bearer token persists in the local secret store until
-  you rotate it or trigger the kill switch; in quick-tunnel fallback mode the
-  `trycloudflare.com` Connector URL changes on every tunnel or app restart
-  (configure a Cloudflare named tunnel in **Rusty Options** for a fixed
-  Connector URL). Wayland refuses direct screen capture and input injection
-  explicitly.
+- Optional local MCP file access, computer use, and remote connection options
+  are off by default on beta builds and listen only on `127.0.0.1` when
+  enabled. The persistent access token stays in the local secret store until
+  you rotate it or trigger the kill switch. **Connect once with the cloud**
+  keeps the same address across restarts (requires internet and an early-tester
+  access code during the beta gate); **Private quick connection** needs no
+  account or access code, but its `trycloudflare.com` link changes on every
+  Rusty Muse restart and must be pasted again; **Use my own connection** lets
+  advanced users supply their own domain and tunnel token. Wayland refuses
+  direct screen capture and input injection explicitly.
 - The kill switch cannot always stop a process the AI started with
   administrator or root rights; its notification says how many may still be
   running, and you close those yourself.

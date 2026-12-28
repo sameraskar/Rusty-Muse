@@ -1462,6 +1462,10 @@ mod tests {
             "TESTING-LINUX Results table must include beta.19 checks (section 27)"
         );
         assert!(
+            testing_linux.contains("beta.20 checks (section 28)"),
+            "TESTING-LINUX Results table must include beta.20 checks (section 28)"
+        );
+        assert!(
             !mcp_src.contains("The token still authorizes the file tools at any level"),
             "mcp_server.rs must not keep stale side-chat token comment"
         );
@@ -1823,6 +1827,12 @@ mod tests {
             "beta.19-C",
             "beta.19-D",
             "beta.19-E",
+            "Owner machine tests for 1.2.0-beta.20",
+            "beta.20-A",
+            "beta.20-B",
+            "beta.20-C",
+            "beta.20-D",
+            "beta.20-E",
         ] {
             assert!(
                 testing.contains(row),
