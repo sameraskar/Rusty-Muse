@@ -50,13 +50,51 @@
   }
   window.addEventListener("blur", hideAllReveals);
 
+  // Tracks editable inputs with unsaved user edits so 1s tunnel polls or Rust
+  // notify_changed refreshes never clobber a field after the user moves focus
+  // to another control (for example from Public hostname to Tunnel token).
+  const dirtyFields = new Set();
+  function trackDirty(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", function () {
+      dirtyFields.add(id);
+    });
+  }
+  function clearDirty(id) {
+    dirtyFields.delete(id);
+  }
+  function syncEditableValue(id, serverValue) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const next = serverValue == null ? "" : String(serverValue);
+    if (document.activeElement === el || dirtyFields.has(id)) {
+      return;
+    }
+    if (el.value !== next) {
+      el.value = next;
+    }
+  }
+  [
+    "stable-hostname",
+    "allowed-apps",
+    "denied-apps",
+    "hidden-threshold",
+    "mcp-port",
+    "file-max-file-mb",
+    "file-max-chunk-mb",
+  ].forEach(trackDirty);
+
+  let lastFoldersKey = null;
+  let lastTrustedChatsKey = null;
+
   function renderState(state) {
     document.getElementById("version-badge").textContent = state.version + " (" + state.platform + ")";
     document.getElementById("install-mode").textContent = state.install_mode;
     document.getElementById("update-channel").value = state.update_channel;
     document.getElementById("update-auto").checked = !!state.update_check_enabled;
     document.getElementById("destroy-enabled").checked = !!state.destroy_enabled;
-    document.getElementById("hidden-threshold").value = state.hidden_threshold_minutes;
+    syncEditableValue("hidden-threshold", state.hidden_threshold_minutes);
     document.getElementById("start-with-system").checked = !!state.start_with_system;
     document.getElementById("zoom-factor").value = String(state.zoom_factor);
     document.getElementById("download-dialog").checked = !!state.download_complete_dialog;
@@ -66,7 +104,7 @@
       reducedEl.style.display = state.reduced_motion_active ? "block" : "none";
     }
     document.getElementById("gpu-acceleration").checked = !!state.gpu_acceleration;
-    document.getElementById("mcp-port").value = state.mcp_port;
+    syncEditableValue("mcp-port", state.mcp_port);
     document.getElementById("mcp-endpoint").textContent = state.mcp_endpoint;
     document.getElementById("mcp-status").textContent = state.mcp_running
       ? "Listening on 127.0.0.1"
@@ -87,13 +125,13 @@
     document.getElementById("file-show-dotfiles").checked = state.file_show_dotfiles !== false;
     document.getElementById("file-follow-symlinks").checked = state.file_follow_symlinks !== false;
     document.getElementById("file-chunked-transfer").checked = state.file_chunked_transfer !== false;
-    document.getElementById("file-max-file-mb").value = state.file_max_file_mb || 25;
-    document.getElementById("file-max-chunk-mb").value = state.file_max_chunk_mb || 5;
+    syncEditableValue("file-max-file-mb", state.file_max_file_mb || 25);
+    syncEditableValue("file-max-chunk-mb", state.file_max_chunk_mb || 5);
     document.getElementById("computer-use-level").value = state.computer_use_level;
     document.getElementById("computer-elevated-policy").value = state.computer_elevated_policy || "ask";
     document.getElementById("computer-trusted-expiry").value = state.computer_trusted_expiry || "30m";
-    document.getElementById("allowed-apps").value = (state.allowed_apps || []).join("\n");
-    document.getElementById("denied-apps").value = (state.computer_denied_apps || []).join("\n");
+    syncEditableValue("allowed-apps", (state.allowed_apps || []).join("\n"));
+    syncEditableValue("denied-apps", (state.computer_denied_apps || []).join("\n"));
 
     const cooldownEl = document.getElementById("cooldown-banner");
     const nowSec = Math.floor(Date.now() / 1000);
@@ -111,31 +149,36 @@
     renderTunnel(state.tunnel, state.mcp_token);
     renderStableEndpoint(state);
 
-    const list = document.getElementById("folder-list");
-    list.innerHTML = "";
-    (state.allowed_folders || []).forEach(function (folder) {
-      const li = document.createElement("li");
-      const span = document.createElement("span");
-      span.textContent = folder;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "secondary";
-      btn.textContent = "Remove";
-      btn.addEventListener("click", function () {
-        invoke("options_remove_folder", { folder: folder })
-          .then(function (next) {
-            renderState(next);
-            setStatus("Folder removed.");
-            return loadAudit();
-          })
-          .catch(function (err) {
-            setStatus(String(err), true);
-          });
+    const folders = state.allowed_folders || [];
+    const foldersKey = JSON.stringify(folders);
+    if (foldersKey !== lastFoldersKey) {
+      lastFoldersKey = foldersKey;
+      const list = document.getElementById("folder-list");
+      list.innerHTML = "";
+      folders.forEach(function (folder) {
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        span.textContent = folder;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.textContent = "Remove";
+        btn.addEventListener("click", function () {
+          invoke("options_remove_folder", { folder: folder })
+            .then(function (next) {
+              renderState(next);
+              setStatus("Folder removed.");
+              return loadAudit();
+            })
+            .catch(function (err) {
+              setStatus(String(err), true);
+            });
+        });
+        li.appendChild(span);
+        li.appendChild(btn);
+        list.appendChild(li);
       });
-      li.appendChild(span);
-      li.appendChild(btn);
-      list.appendChild(li);
-    });
+    }
   }
 
   function loadState() {
@@ -157,9 +200,10 @@
       });
   }
 
-  function updateSetting(key, value, message) {
+  function updateSetting(key, value, message, fieldId) {
     invoke("options_set_setting", { key: key, value: value })
       .then(function (next) {
+        if (fieldId) clearDirty(fieldId);
         renderState(next);
         setStatus(message || "Saved.");
         return loadAudit();
@@ -192,7 +236,7 @@
   document.getElementById("hidden-threshold").addEventListener("change", function (e) {
     const minutes = parseInt(e.target.value, 10);
     if (!Number.isFinite(minutes)) return;
-    updateSetting("hidden_threshold_minutes", minutes, "Hidden threshold updated.");
+    updateSetting("hidden_threshold_minutes", minutes, "Hidden threshold updated.", "hidden-threshold");
   });
   document.getElementById("start-with-system").addEventListener("change", function (e) {
     updateSetting("start_with_system", e.target.checked, "Autostart setting updated.");
@@ -247,7 +291,7 @@
   document.getElementById("mcp-port").addEventListener("change", function (e) {
     const port = parseInt(e.target.value, 10);
     if (!Number.isFinite(port)) return;
-    updateSetting("mcp_port", port, "MCP port updated.");
+    updateSetting("mcp_port", port, "MCP port updated.", "mcp-port");
   });
   document.getElementById("add-folder").addEventListener("click", function () {
     invoke("options_pick_folder")
@@ -261,6 +305,11 @@
       });
   });
   function renderTrustedChats(sessions) {
+    const key = JSON.stringify(sessions);
+    if (key === lastTrustedChatsKey) {
+      return;
+    }
+    lastTrustedChatsKey = key;
     const list = document.getElementById("trusted-chat-list");
     while (list.firstChild) {
       list.removeChild(list.firstChild);
@@ -443,10 +492,7 @@
 
     document.getElementById("stable-service-url").textContent =
       "http://127.0.0.1:" + state.mcp_port;
-    const hostInput = document.getElementById("stable-hostname");
-    if (document.activeElement !== hostInput) {
-      hostInput.value = state.stable_endpoint || "";
-    }
+    syncEditableValue("stable-hostname", state.stable_endpoint || "");
     const host = state.stable_endpoint || "<hostname>";
     document.getElementById("stable-connector-url").textContent = "https://" + host + "/mcp";
     document.getElementById("stable-token").placeholder = tunnel.stable_endpoint
@@ -457,6 +503,7 @@
   function saveStableEndpoint(hostname, token, message) {
     invoke("options_set_stable_endpoint", { hostname: hostname, token: token })
       .then(function (next) {
+        clearDirty("stable-hostname");
         document.getElementById("stable-token").value = "";
         renderState(next);
         document.getElementById("stable-status").textContent = message;
@@ -582,12 +629,12 @@
   document.getElementById("file-max-file-mb").addEventListener("change", function (e) {
     const mb = parseInt(e.target.value, 10);
     if (!Number.isFinite(mb)) return;
-    updateSetting("file_max_file_mb", mb, "Max file size updated.");
+    updateSetting("file_max_file_mb", mb, "Max file size updated.", "file-max-file-mb");
   });
   document.getElementById("file-max-chunk-mb").addEventListener("change", function (e) {
     const mb = parseInt(e.target.value, 10);
     if (!Number.isFinite(mb)) return;
-    updateSetting("file_max_chunk_mb", mb, "Max chunk size updated.");
+    updateSetting("file_max_chunk_mb", mb, "Max chunk size updated.", "file-max-chunk-mb");
   });
 
   document.getElementById("computer-use-level").addEventListener("change", function (e) {
@@ -609,6 +656,7 @@
       .filter(Boolean);
     invoke("options_set_denied_apps", { apps: apps })
       .then(function (next) {
+        clearDirty("denied-apps");
         renderState(next);
         setStatus("User app denylist saved.");
         return loadAudit();
@@ -641,6 +689,7 @@
       .filter(Boolean);
     invoke("options_set_allowed_apps", { apps: apps })
       .then(function (next) {
+        clearDirty("allowed-apps");
         renderState(next);
         setStatus("App allowlist saved.");
         return loadAudit();
