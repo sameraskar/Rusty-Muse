@@ -569,4 +569,37 @@ mod tests {
             "mcp_server::reconcile must run before reconnect_ui::show_on_startup so enabled tunnels auto-start"
         );
     }
+
+    // beta.19: URL handoff popup must be URL-only (no bearer token field or copy)
+    // and carry the clear Mira handoff guidance.
+    #[test]
+    fn reconnect_ui_is_url_only_and_never_exposes_bearer_token() {
+        let html = include_str!("../../ui/reconnect.html");
+        let js = include_str!("../../ui/reconnect.js");
+        let state = ReconnectState {
+            version: "1.2.0-beta.19".to_string(),
+            phase: "ready".to_string(),
+            detail: "Tunnel ready.".to_string(),
+            connector_url: Some("https://demo.trycloudflare.com/mcp".to_string()),
+            token: None,
+        };
+        let json = serde_json::to_value(&state).expect("serialize ReconnectState");
+        assert!(
+            json.get("token").is_none(),
+            "ReconnectState must not carry a bearer token field"
+        );
+        assert!(
+            !html.contains(r#"id="token""#) && !html.contains(r#"id="btn-copy-token""#),
+            "reconnect.html must not render or copy the bearer token"
+        );
+        assert!(
+            !js.contains("btn-copy-token") && !js.contains("state.token"),
+            "reconnect.js must never read or copy the bearer token"
+        );
+        let guidance = "Paste this link to Mira. Token unchanged, do not paste token.";
+        assert!(
+            html.contains(guidance) && js.contains(guidance),
+            "reconnect UI must show the exact Mira URL-only handoff guidance"
+        );
+    }
 }

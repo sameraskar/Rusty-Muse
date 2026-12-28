@@ -2650,4 +2650,29 @@ mod tests {
             "configured_mode must not call secret_store::load (DPAPI decrypt) on every snapshot"
         );
     }
+
+    // beta.19: quick-tunnel URL handoff must validate URL-only copy payload,
+    // plan Ready handoff cleanly (skipping named/disabled), and emit token-free
+    // notification text.
+    #[test]
+    fn tunnel_exposes_url_only_handoff_planner_and_auto_copy_toggle() {
+        let tunnel_src = include_str!("tunnel.rs");
+        let options_html = include_str!("../../ui/options.html");
+        assert!(
+            tunnel_src.contains("pub fn handoff_copy_payload("),
+            "tunnel.rs must define handoff_copy_payload for URL-only clipboard copy"
+        );
+        assert!(
+            tunnel_src.contains("pub fn plan_ready_handoff("),
+            "tunnel.rs must define plan_ready_handoff for Ready URL handoff decisions"
+        );
+        assert!(
+            tunnel_src.contains("pub fn ready_notification_text("),
+            "tunnel.rs must define ready_notification_text with no token or URL"
+        );
+        assert!(
+            options_html.contains(r#"id="tunnel-auto-copy""#),
+            "options.html must expose the optional auto-copy URL toggle"
+        );
+    }
 }

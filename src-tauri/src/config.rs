@@ -1184,4 +1184,16 @@ mod tests {
         }
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
+
+    // beta.19: auto-copy quick-tunnel URL on Ready must exist and default off.
+    #[test]
+    fn tunnel_auto_copy_url_defaults_off_in_serialized_config() {
+        let val = serde_json::to_value(Config::default()).expect("serialize default config");
+        assert_eq!(
+            val.get("tunnel_auto_copy_url")
+                .and_then(serde_json::Value::as_bool),
+            Some(false),
+            "tunnel_auto_copy_url must exist and default to false"
+        );
+    }
 }
