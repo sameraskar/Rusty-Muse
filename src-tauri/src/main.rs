@@ -14,6 +14,7 @@ mod downloads;
 mod file_bridge;
 mod hotkeys;
 mod icon_anim;
+mod linux_render;
 mod logging;
 mod mcp_server;
 mod navigation;
