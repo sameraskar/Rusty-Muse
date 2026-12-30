@@ -129,6 +129,9 @@ pub struct OptionsSnapshot {
     pub zoom_factor: f64,
     pub download_complete_dialog: bool,
     pub gpu_acceleration: bool,
+    pub linux_safe_mode: bool,
+    pub linux_safe_mode_active: bool,
+    pub linux_render_summary: Option<String>,
     pub icon_animation_enabled: bool,
     pub reduced_motion_active: bool,
     pub mcp_port: u16,
@@ -190,6 +193,15 @@ pub fn snapshot(app: &AppHandle) -> OptionsSnapshot {
         zoom_factor: config.zoom_factor,
         download_complete_dialog: config.download_complete_dialog,
         gpu_acceleration: config.gpu_acceleration,
+        linux_safe_mode: config.linux_safe_mode,
+        #[cfg(target_os = "linux")]
+        linux_safe_mode_active: platform::linux_safe_mode_active(),
+        #[cfg(not(target_os = "linux"))]
+        linux_safe_mode_active: false,
+        #[cfg(target_os = "linux")]
+        linux_render_summary: Some(platform::linux_render_summary()),
+        #[cfg(not(target_os = "linux"))]
+        linux_render_summary: None,
         icon_animation_enabled: config.icon_animation_enabled,
         reduced_motion_active: platform::prefers_reduced_motion(),
         mcp_port: config.mcp_port,
@@ -497,6 +509,12 @@ pub fn options_set_setting(
                 .as_bool()
                 .ok_or_else(|| "expected boolean".to_string())?;
             windowing::change_config(&app, |config| config.gpu_acceleration = enabled);
+        }
+        "linux_safe_mode" => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "expected boolean".to_string())?;
+            windowing::change_config(&app, |config| config.linux_safe_mode = enabled);
         }
         "icon_animation_enabled" => {
             let enabled = value

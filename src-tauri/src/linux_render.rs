@@ -5,7 +5,7 @@
 //! platforms; only `platform::linux` and `windowing` under `cfg(target_os = "linux")`
 //! call these helpers at runtime. Windows runtime behavior is untouched.
 
-#![allow(dead_code)]
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
@@ -91,15 +91,30 @@ impl ResetLoopTracker {
     pub fn record(
         &mut self,
         now_ms: u64,
-        _kind: WebProcessExitKind,
-        _deliberate_destroy: bool,
+        kind: WebProcessExitKind,
+        deliberate_destroy: bool,
     ) -> ResetDecision {
-        // Pre-fix beta.20 behavior: every termination triggers an unbounded rebuild.
+        if deliberate_destroy || kind == WebProcessExitKind::TerminatedByApi {
+            return ResetDecision::Ignore;
+        }
+        let window_ms = RESET_LOOP_WINDOW_SECS * 1000;
+        self.recent_ms
+            .retain(|&ts| now_ms.saturating_sub(ts) <= window_ms);
         self.recent_ms.push(now_ms);
-        ResetDecision::Rebuild(self.recent_ms.len())
+        let recent_count = self.recent_ms.len();
+        if recent_count >= RESET_LOOP_LIMIT {
+            ResetDecision::StopAndRecover {
+                recent_count,
+                window_secs: RESET_LOOP_WINDOW_SECS,
+            }
+        } else {
+            ResetDecision::Rebuild(recent_count)
+        }
     }
 }
 
+/// Detects the active Linux display session, honoring an explicit `GDK_BACKEND`
+/// first so `GDK_BACKEND=x11` on a Wayland desktop is treated as X11.
 pub fn detect_session(
     session_type: Option<&str>,
     wayland_display: Option<&str>,
@@ -134,87 +149,237 @@ pub fn detect_session(
     }
 }
 
+/// Proprietary NVIDIA driver detection via `/proc/driver/nvidia/version`,
+/// `/sys/module/nvidia`, or `/sys/module/nvidia_drm`.
 pub fn nvidia_driver_present(
     proc_version: &Path,
     sys_module_nvidia: &Path,
-    _sys_module_nvidia_drm: &Path,
+    sys_module_nvidia_drm: &Path,
 ) -> bool {
-    // Pre-fix beta.20 behavior: misses /sys/module/nvidia_drm.
-    proc_version.exists() || sys_module_nvidia.exists()
+    proc_version.exists() || sys_module_nvidia.exists() || sys_module_nvidia_drm.exists()
 }
 
-pub fn parse_safe_mode_cli_flag<I, S>(_args: I) -> Option<bool>
+/// Parses `--safe-mode`, `--linux-safe-mode`, or `--no-safe-mode` from process
+/// arguments. Returns `None` when no safe-mode CLI switch was passed.
+pub fn parse_safe_mode_cli_flag<I, S>(args: I) -> Option<bool>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    // Pre-fix beta.20 behavior: no CLI safe mode flag supported.
-    None
+    let mut choice = None;
+    for arg in args {
+        let value = arg.as_ref();
+        if value == SAFE_MODE_ARG || value == LINUX_SAFE_MODE_ARG {
+            choice = Some(true);
+        } else if value == NO_SAFE_MODE_ARG {
+            choice = Some(false);
+        }
+    }
+    choice
 }
 
+/// Resolves whether safe mode or software rendering was requested via CLI or
+/// config. `--no-safe-mode` overrides persisted safe-mode config for that run.
 pub fn resolve_safe_mode_source(
-    _cli_override: Option<bool>,
-    _config_safe_mode: bool,
-    _config_gpu_acceleration: bool,
+    cli_override: Option<bool>,
+    config_safe_mode: bool,
+    config_gpu_acceleration: bool,
 ) -> SafeModeSource {
-    // Pre-fix beta.20 behavior: no safe mode or pre-GTK GPU-off path.
-    SafeModeSource::None
+    match cli_override {
+        Some(true) => SafeModeSource::CliFlag,
+        Some(false) => SafeModeSource::None,
+        None if config_safe_mode => SafeModeSource::ConfigSafeMode,
+        None if !config_gpu_acceleration => SafeModeSource::ConfigGpuOff,
+        None => SafeModeSource::None,
+    }
 }
 
+fn push_if_unset(
+    assignments: &mut Vec<(&'static str, &'static str)>,
+    name: &'static str,
+    value: &'static str,
+    user_set: &impl Fn(&str) -> bool,
+) -> bool {
+    if user_set(name) {
+        return false;
+    }
+    assignments.push((name, value));
+    true
+}
+
+/// Decides which pre-GTK environment switches to apply on Linux.
+///
+/// Guardrails:
+/// - Popular distros on Intel/AMD/Nouveau Wayland or any GPU on X11 receive
+///   zero environment overrides by default.
+/// - Wayland + proprietary NVIDIA disables explicit sync, DMA-BUF, and
+///   accelerated compositing so WebKitGTK avoids white/cropped frames and
+///   WebProcess crashes, without forcing `GDK_BACKEND=x11`.
+/// - Explicit Safe Mode (`--safe-mode` or `config.linux_safe_mode`) forces
+///   software rendering and falls back to `GDK_BACKEND=x11` only on Wayland
+///   when an X11 `DISPLAY` (XWayland) is available.
+/// - Any variable already set by the user always wins and is never overwritten.
 pub fn plan_startup_env(
     ctx: &StartupEnvContext,
     user_set: impl Fn(&str) -> bool,
 ) -> StartupEnvPlan {
-    // Pre-fix beta.20 behavior: only sets explicit sync + DMABUF on Wayland NVIDIA.
-    if ctx.session != LinuxSession::Wayland || !ctx.nvidia_proprietary {
-        return StartupEnvPlan::default();
-    }
     let mut assignments = Vec::new();
-    for name in [NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER] {
-        if !user_set(name) {
-            assignments.push((name, "1"));
+    match ctx.safe_mode_source {
+        SafeModeSource::CliFlag | SafeModeSource::ConfigSafeMode => {
+            if ctx.nvidia_proprietary {
+                push_if_unset(&mut assignments, NV_DISABLE_EXPLICIT_SYNC, "1", &user_set);
+            }
+            push_if_unset(
+                &mut assignments,
+                WEBKIT_DISABLE_DMABUF_RENDERER,
+                "1",
+                &user_set,
+            );
+            push_if_unset(
+                &mut assignments,
+                WEBKIT_DISABLE_COMPOSITING_MODE,
+                "1",
+                &user_set,
+            );
+            let xwayland_fallback = ctx.session == LinuxSession::Wayland
+                && ctx.has_x11_display
+                && push_if_unset(&mut assignments, GDK_BACKEND, "x11", &user_set);
+            StartupEnvPlan {
+                assignments,
+                safe_mode_active: true,
+                xwayland_fallback,
+            }
         }
-    }
-    StartupEnvPlan {
-        assignments,
-        safe_mode_active: false,
-        xwayland_fallback: false,
+        SafeModeSource::ConfigGpuOff => {
+            if ctx.nvidia_proprietary {
+                push_if_unset(&mut assignments, NV_DISABLE_EXPLICIT_SYNC, "1", &user_set);
+            }
+            push_if_unset(
+                &mut assignments,
+                WEBKIT_DISABLE_DMABUF_RENDERER,
+                "1",
+                &user_set,
+            );
+            push_if_unset(
+                &mut assignments,
+                WEBKIT_DISABLE_COMPOSITING_MODE,
+                "1",
+                &user_set,
+            );
+            StartupEnvPlan {
+                assignments,
+                safe_mode_active: false,
+                xwayland_fallback: false,
+            }
+        }
+        SafeModeSource::None => {
+            if ctx.session == LinuxSession::Wayland && ctx.nvidia_proprietary {
+                push_if_unset(&mut assignments, NV_DISABLE_EXPLICIT_SYNC, "1", &user_set);
+                push_if_unset(
+                    &mut assignments,
+                    WEBKIT_DISABLE_DMABUF_RENDERER,
+                    "1",
+                    &user_set,
+                );
+                push_if_unset(
+                    &mut assignments,
+                    WEBKIT_DISABLE_COMPOSITING_MODE,
+                    "1",
+                    &user_set,
+                );
+            }
+            StartupEnvPlan {
+                assignments,
+                safe_mode_active: false,
+                xwayland_fallback: false,
+            }
+        }
     }
 }
 
+/// Clamps initial logical window `(width, height)` and `(min_w, min_h)` inside
+/// the monitor's logical bounds on Linux, preventing Wayland compositors from
+/// clamping oversized hidden windows under fractional scaling while leaving
+/// standard 1080p/1440p displays untouched.
 pub fn clamp_initial_window_size(
     requested_w: u32,
     requested_h: u32,
     min_w: u32,
     min_h: u32,
-    _monitor_logical_w: u32,
-    _monitor_logical_h: u32,
+    monitor_logical_w: u32,
+    monitor_logical_h: u32,
 ) -> ((u32, u32), (u32, u32)) {
-    // Pre-fix beta.20 behavior: never clamps to scaled monitor bounds.
-    ((requested_w, requested_h), (min_w, min_h))
+    if monitor_logical_w == 0 || monitor_logical_h == 0 {
+        return ((requested_w, requested_h), (min_w, min_h));
+    }
+    let max_w = monitor_logical_w.saturating_sub(64).max(320);
+    let max_h = monitor_logical_h.saturating_sub(96).max(240);
+    let eff_min_w = min_w.min(max_w);
+    let eff_min_h = min_h.min(max_h);
+    let width = requested_w.min(max_w).max(eff_min_w);
+    let height = requested_h.min(max_h).max(eff_min_h);
+    ((width, height), (eff_min_w, eff_min_h))
 }
 
+/// Returns the target `(width, height)` when the GTK WebView allocation
+/// disagrees with its container's positive size, or `None` when already synced
+/// or unmapped.
 pub fn compute_webview_allocation(
-    _container_w: i32,
-    _container_h: i32,
-    _webview_w: i32,
-    _webview_h: i32,
+    container_w: i32,
+    container_h: i32,
+    webview_w: i32,
+    webview_h: i32,
 ) -> Option<(i32, i32)> {
-    // Pre-fix beta.20 behavior: never resyncs mismatched WebView allocation.
-    None
+    if container_w <= 0 || container_h <= 0 {
+        return None;
+    }
+    if webview_w == container_w && webview_h == container_h {
+        return None;
+    }
+    Some((container_w, container_h))
 }
 
-pub fn relaunch_executable(_appimage_env: Option<&str>, current_exe: &Path) -> PathBuf {
-    // Pre-fix beta.20 behavior: ignores APPIMAGE mount wrapper.
-    current_exe.to_path_buf()
+/// Prefers `$APPIMAGE` when relaunching an AppImage so the new process mounts
+/// cleanly after the current FUSE mount exits; falls back to `current_exe`.
+pub fn relaunch_executable(appimage_env: Option<&str>, current_exe: &Path) -> PathBuf {
+    appimage_env
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| current_exe.to_path_buf())
 }
 
+/// Removes AppImage `$APPDIR`-scoped entries from `LD_LIBRARY_PATH` before
+/// spawning a detached relaunch so the new process never inherits stale mount
+/// paths while preserving any user-defined library paths.
 pub fn sanitize_ld_library_path(
     ld_library_path: Option<&str>,
-    _appdir: Option<&str>,
+    appdir: Option<&str>,
 ) -> Option<String> {
-    // Pre-fix beta.20 behavior: does not strip stale APPDIR entries.
-    ld_library_path.map(str::to_string)
+    let raw = ld_library_path?;
+    let prefix = appdir
+        .map(|value| value.trim().trim_end_matches('/'))
+        .filter(|value| !value.is_empty());
+    let kept: Vec<&str> = raw
+        .split(':')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter(|entry| {
+            let Some(app_prefix) = prefix else {
+                return true;
+            };
+            let normalized = entry.trim_end_matches('/');
+            normalized != app_prefix
+                && !normalized
+                    .strip_prefix(app_prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .collect();
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join(":"))
+    }
 }
 
 pub fn format_render_summary(ctx: &StartupEnvContext, plan: &StartupEnvPlan) -> String {
@@ -389,7 +554,61 @@ mod tests {
             nvidia_driver_present(&proc_ver, &sys_nv, &sys_drm),
             "nvidia_drm module must count as proprietary NVIDIA driver"
         );
+        std::fs::remove_dir_all(&sys_drm).expect("remove nvidia_drm dir");
+        assert!(!nvidia_driver_present(&proc_ver, &sys_nv, &sys_drm));
+
+        std::fs::create_dir_all(&sys_nv).expect("create nvidia dir");
+        assert!(nvidia_driver_present(&proc_ver, &sys_nv, &sys_drm));
+        std::fs::remove_dir_all(&sys_nv).expect("remove nvidia dir");
+
+        let proc_parent = proc_ver.parent().expect("proc parent");
+        std::fs::create_dir_all(proc_parent).expect("create proc parent");
+        std::fs::write(&proc_ver, "NVRM").expect("write proc version");
+        assert!(nvidia_driver_present(&proc_ver, &sys_nv, &sys_drm));
+
         std::fs::remove_dir_all(&base).expect("cleanup temp dir");
+    }
+
+    #[test]
+    fn session_detection_honors_gdk_backend_before_xdg_and_wayland_display() {
+        assert_eq!(
+            detect_session(Some("wayland"), None, None),
+            LinuxSession::Wayland
+        );
+        assert_eq!(
+            detect_session(Some(" Wayland "), None, None),
+            LinuxSession::Wayland
+        );
+        assert_eq!(
+            detect_session(Some("x11"), Some("wayland-0"), None),
+            LinuxSession::X11
+        );
+        assert_eq!(
+            detect_session(Some(""), Some("wayland-0"), None),
+            LinuxSession::Wayland
+        );
+        assert_eq!(
+            detect_session(None, Some("wayland-0"), None),
+            LinuxSession::Wayland
+        );
+        assert_eq!(detect_session(None, Some("  "), None), LinuxSession::Other);
+        assert_eq!(detect_session(None, None, None), LinuxSession::Other);
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("x11")),
+            LinuxSession::X11
+        );
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("x11,wayland")),
+            LinuxSession::X11
+        );
+        assert_eq!(
+            detect_session(Some("x11"), None, Some("wayland")),
+            LinuxSession::Wayland
+        );
+        assert_eq!(
+            detect_session(Some("wayland"), Some("wayland-0"), Some("wayland,x11")),
+            LinuxSession::Wayland
+        );
     }
 
     #[test]

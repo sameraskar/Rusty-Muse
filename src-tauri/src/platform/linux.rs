@@ -10,10 +10,13 @@
 //! switches for Wayland with the proprietary NVIDIA driver are decided and set
 //! here too.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use gtk::glib::object::{Cast, IsA, ObjectExt};
 use gtk::prelude::*;
@@ -21,74 +24,33 @@ use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder};
 use webkit2gtk::{PermissionRequestExt, SettingsExt, WebViewExt};
 
-use crate::state::AppCore;
+use crate::linux_render::{
+    self, LinuxSession, ResetDecision, ResetLoopTracker, SafeModeSource, StartupEnvContext,
+    WebProcessExitKind,
+};
+use crate::state::{AppCore, Phase, WINDOW_LABEL};
 
-/// The two environment switches the Wayland NVIDIA workaround may add. The
-/// other two variables in the tester's workaround,
-/// `WEBKIT_DISABLE_COMPOSITING_MODE` and `GDK_BACKEND`, are never set by the
-/// app: the first is a heavier fallback, and the second would force X11 and
-/// lose native Wayland where it already works.
-const NV_DISABLE_EXPLICIT_SYNC: &str = "__NV_DISABLE_EXPLICIT_SYNC";
-const WEBKIT_DISABLE_DMABUF_RENDERER: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
-const APPLIED_VARIABLES: [&str; 2] = [NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Session {
-    Wayland,
-    Other,
+struct LinuxRenderRuntime {
+    safe_mode_active: bool,
+    software_rendering: bool,
+    summary: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct WorkaroundPlan {
-    variables: Vec<&'static str>,
-}
+static RENDER_RUNTIME: OnceLock<LinuxRenderRuntime> = OnceLock::new();
+static RESET_EPOCH: OnceLock<Instant> = OnceLock::new();
+static RESET_TRACKER: Mutex<Option<ResetLoopTracker>> = Mutex::new(None);
+static RECOVERY_OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Decides which switches the workaround adds. Only a Wayland session with the
-/// proprietary NVIDIA driver gets anything, and a variable that is already set
-/// is left exactly as the user set it.
-fn plan(session: Session, nvidia: bool, user_set: impl Fn(&str) -> bool) -> WorkaroundPlan {
-    if session != Session::Wayland || !nvidia {
-        return WorkaroundPlan::default();
-    }
-    let variables = APPLIED_VARIABLES
-        .into_iter()
-        .filter(|name| !user_set(name))
-        .collect();
-    WorkaroundPlan { variables }
-}
-
-/// The desktop session type. `GDK_BACKEND` wins when the user explicitly
-/// forces a backend (so `GDK_BACKEND=x11` on a Wayland desktop is treated as
-/// non-Wayland). Otherwise `XDG_SESSION_TYPE` is the documented answer; only
-/// when it is unset or empty does a non-empty `WAYLAND_DISPLAY` stand in.
-fn detect_session(
-    session_type: Option<&str>,
-    wayland_display: Option<&str>,
-    gdk_backend: Option<&str>,
-) -> Session {
-    if let Some(backend) = gdk_backend.map(str::trim).filter(|value| !value.is_empty()) {
-        let first = backend.split(',').next().map(str::trim).unwrap_or_default();
-        return if first.eq_ignore_ascii_case("wayland") {
-            Session::Wayland
-        } else {
-            Session::Other
-        };
-    }
-    if let Some(value) = session_type
-        .map(str::trim)
+fn default_linux_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
-    {
-        return if value.eq_ignore_ascii_case("wayland") {
-            Session::Wayland
-        } else {
-            Session::Other
-        };
-    }
-    if wayland_display.is_some_and(|value| !value.trim().is_empty()) {
-        Session::Wayland
-    } else {
-        Session::Other
-    }
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".config"))
+        })?;
+    Some(base.join("com.samer.musewrapper").join("config.json"))
 }
 
 /// True when the active GTK session is Wayland (honoring `GDK_BACKEND`).
@@ -96,48 +58,120 @@ pub fn is_wayland_session() -> bool {
     let session_type = std::env::var("XDG_SESSION_TYPE").ok();
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
     let gdk_backend = std::env::var("GDK_BACKEND").ok();
-    detect_session(
+    linux_render::detect_session(
         session_type.as_deref(),
         wayland_display.as_deref(),
         gdk_backend.as_deref(),
-    ) == Session::Wayland
+    ) == LinuxSession::Wayland
 }
 
-/// Proprietary NVIDIA driver detection: the driver's proc entry or its loaded
-/// kernel module. The paths are parameters so tests can point at a temporary
-/// folder without the hardware.
-fn nvidia_driver_present(proc_version: &Path, sys_module: &Path) -> bool {
-    proc_version.exists() || sys_module.exists()
+/// True when Linux Safe Mode was activated for this process via `--safe-mode`
+/// or persisted `linux_safe_mode: true`.
+pub fn linux_safe_mode_active() -> bool {
+    RENDER_RUNTIME
+        .get()
+        .is_some_and(|runtime| runtime.safe_mode_active)
 }
 
-/// On a Wayland session with the proprietary NVIDIA driver WebKitGTK can open
-/// a blank white window or hang. The two switches applied here are the
-/// WebKitGTK and NVIDIA settings for that combination: they keep the DMA-BUF
-/// renderer and explicit sync out of the failing path. Nothing is set on X11,
-/// on Wayland with another driver, or for a variable the user already set, so
-/// working desktops keep their normal rendering. Called once at startup before
-/// Tauri and GTK start.
-pub fn apply_wayland_gpu_workaround() {
-    let session = if is_wayland_session() {
-        Session::Wayland
-    } else {
-        Session::Other
-    };
-    let nvidia = nvidia_driver_present(
+fn software_rendering_active() -> bool {
+    RENDER_RUNTIME
+        .get()
+        .is_some_and(|runtime| runtime.software_rendering)
+}
+
+/// Short non-secret summary of the active Linux rendering mode for Options UI
+/// and crash-recovery diagnostics.
+pub fn linux_render_summary() -> String {
+    RENDER_RUNTIME
+        .get()
+        .map(|runtime| runtime.summary.clone())
+        .unwrap_or_else(|| "default".to_string())
+}
+
+/// Decides and applies pre-GTK Linux rendering switches once at startup.
+///
+/// Working Intel/AMD/Nouveau Wayland desktops and all X11 desktops receive
+/// zero overrides by default. Wayland with the proprietary NVIDIA driver
+/// disables explicit sync, DMA-BUF and accelerated compositing (respecting any
+/// user-set variable). Explicit Safe Mode (`--safe-mode` or `linux_safe_mode`
+/// in config) adds XWayland fallback when `DISPLAY` is available.
+pub fn apply_linux_startup_workarounds() {
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let gdk_backend = std::env::var("GDK_BACKEND").ok();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "unknown".to_string());
+    let has_x11_display = std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
+    let is_appimage = std::env::var_os("APPIMAGE").is_some_and(|value| !value.is_empty());
+
+    let session = linux_render::detect_session(
+        session_type.as_deref(),
+        wayland_display.as_deref(),
+        gdk_backend.as_deref(),
+    );
+    let nvidia = linux_render::nvidia_driver_present(
         Path::new("/proc/driver/nvidia/version"),
         Path::new("/sys/module/nvidia"),
+        Path::new("/sys/module/nvidia_drm"),
     );
-    let planned = plan(session, nvidia, |name| std::env::var_os(name).is_some());
-    if planned.variables.is_empty() {
-        return;
-    }
-    for name in &planned.variables {
-        std::env::set_var(name, "1");
-    }
-    log::info!(
-        "Wayland NVIDIA workaround applied: {}",
-        planned.variables.join(", ")
+    let cli_override = linux_render::parse_safe_mode_cli_flag(std::env::args());
+    let config_flags = default_linux_config_path()
+        .map(|path| crate::config::load_linux_render_flags(&path))
+        .unwrap_or_default();
+    let safe_mode_source = linux_render::resolve_safe_mode_source(
+        cli_override,
+        config_flags.linux_safe_mode,
+        config_flags.gpu_acceleration,
     );
+
+    let ctx = StartupEnvContext {
+        session,
+        nvidia_proprietary: nvidia,
+        has_x11_display,
+        safe_mode_source,
+        is_appimage,
+    };
+    let plan = linux_render::plan_startup_env(&ctx, |name| std::env::var_os(name).is_some());
+    for &(name, value) in &plan.assignments {
+        std::env::set_var(name, value);
+    }
+
+    let summary = linux_render::format_render_summary(&ctx, &plan);
+    let software_rendering = plan.safe_mode_active
+        || safe_mode_source == SafeModeSource::ConfigGpuOff
+        || !plan.assignments.is_empty();
+    let _ = RENDER_RUNTIME.set(LinuxRenderRuntime {
+        safe_mode_active: plan.safe_mode_active,
+        software_rendering,
+        summary: summary.clone(),
+    });
+
+    let names: Vec<&str> = plan.assignments.iter().map(|(name, _)| *name).collect();
+    if plan.safe_mode_active {
+        let applied = if names.is_empty() {
+            "none (user env kept)".to_string()
+        } else {
+            names.join(", ")
+        };
+        log::info!(
+            "Linux safe mode active (source={safe_mode_source:?}): {applied}; {summary}, desktop={desktop}, appimage={is_appimage}"
+        );
+    } else if !names.is_empty()
+        && ctx.session == LinuxSession::Wayland
+        && ctx.nvidia_proprietary
+        && safe_mode_source == SafeModeSource::None
+    {
+        log::info!("Wayland NVIDIA workaround applied: {}", names.join(", "));
+        log::info!("Linux render startup: {summary}, desktop={desktop}, appimage={is_appimage}");
+    } else if !names.is_empty() {
+        log::info!(
+            "Linux software rendering applied (source={safe_mode_source:?}): {}; {summary}, desktop={desktop}, appimage={is_appimage}",
+            names.join(", ")
+        );
+    } else {
+        log::info!(
+            "Linux render startup: {summary}, desktop={desktop}, appimage={is_appimage}, overrides=none"
+        );
+    }
 }
 
 /// Linux has no equivalent global flag to read, so this is false and the exit
@@ -464,9 +498,9 @@ pub fn install_zoom_keys(window: &WebviewWindow, app: &AppHandle) {
     });
 }
 
-/// Finds the WebView widget under the GTK window and attaches the crash and
-/// permission signals. Fails soft: without the widget the shell logs and loses
-/// only the extra behaviour, never the page.
+/// Finds the WebView widget under the GTK window and attaches layout sync,
+/// crash-loop protection and permission signals immediately when present,
+/// falling back to a short main-loop poll if the child is still mounting.
 fn attach_webview_signals(window: &WebviewWindow, app: &AppHandle) {
     let gtk_window = match window.gtk_window() {
         Ok(gtk_window) => gtk_window,
@@ -475,14 +509,16 @@ fn attach_webview_signals(window: &WebviewWindow, app: &AppHandle) {
             return;
         }
     };
+    if let Some(webview) = find_webview(&gtk_window) {
+        attach_signals(&gtk_window, &webview, app);
+        return;
+    }
     let app = app.clone();
-    // The webview widget may still be building when the window appears, so the
-    // lookup retries on the main loop a few times.
     let mut tries = 0;
     gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
         tries += 1;
         if let Some(webview) = find_webview(&gtk_window) {
-            attach_signals(&webview, &app);
+            attach_signals(&gtk_window, &webview, &app);
             return gtk::glib::ControlFlow::Break;
         }
         if tries >= 50 {
@@ -493,6 +529,257 @@ fn attach_webview_signals(window: &WebviewWindow, app: &AppHandle) {
         }
         gtk::glib::ControlFlow::Continue
     });
+}
+
+fn apply_webview_fill_properties(webview: &webkit2gtk::WebView) {
+    webview.set_hexpand(true);
+    webview.set_vexpand(true);
+    webview.set_halign(gtk::Align::Fill);
+    webview.set_valign(gtk::Align::Fill);
+    if let Some(parent_box) = webview
+        .parent()
+        .and_then(|parent| parent.downcast::<gtk::Box>().ok())
+    {
+        parent_box.set_child_packing(webview, true, true, 0, gtk::PackType::Start);
+    }
+}
+
+fn sync_webview_allocation(
+    gtk_window: &gtk::ApplicationWindow,
+    webview: &webkit2gtk::WebView,
+    force_redraw: bool,
+) {
+    let container_alloc = webview
+        .parent()
+        .and_then(|parent| parent.downcast::<gtk::Widget>().ok())
+        .map(|parent| parent.allocation())
+        .unwrap_or_else(|| gtk_window.allocation());
+    let web_alloc = webview.allocation();
+    if let Some((target_w, target_h)) = linux_render::compute_webview_allocation(
+        container_alloc.width(),
+        container_alloc.height(),
+        web_alloc.width(),
+        web_alloc.height(),
+    ) {
+        log::info!(
+            "Linux WebView allocation mismatch (container={}x{}, webview={}x{}, scale={}); syncing to {}x{}",
+            container_alloc.width(),
+            container_alloc.height(),
+            web_alloc.width(),
+            web_alloc.height(),
+            gtk_window.scale_factor(),
+            target_w,
+            target_h
+        );
+        apply_webview_fill_properties(webview);
+        let mut rect = gtk::Allocation::new(
+            container_alloc.x(),
+            container_alloc.y(),
+            target_w,
+            target_h,
+        );
+        webview.size_allocate(&mut rect);
+        webview.queue_resize();
+        webview.queue_draw();
+    } else if force_redraw {
+        webview.queue_resize();
+        webview.queue_draw();
+    }
+}
+
+/// Schedules a GTK layout sync for the main WebView after Tauri window resize
+/// or scale factor changes.
+pub fn sync_webview_layout(app: &AppHandle) {
+    let app_handle = app.clone();
+    gtk::glib::idle_add_local_once(move || {
+        let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) else {
+            return;
+        };
+        let Ok(gtk_window) = window.gtk_window() else {
+            return;
+        };
+        if let Some(webview) = find_webview(&gtk_window) {
+            sync_webview_allocation(&gtk_window, &webview, true);
+        }
+    });
+}
+
+fn monotonic_ms() -> u64 {
+    let elapsed = RESET_EPOCH.get_or_init(Instant::now).elapsed();
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn reset_loop_tracker() {
+    if let Ok(mut guard) = RESET_TRACKER.lock() {
+        if let Some(tracker) = guard.as_mut() {
+            tracker.reset();
+        }
+    }
+}
+
+fn classify_termination_reason(
+    reason: webkit2gtk::WebProcessTerminationReason,
+) -> WebProcessExitKind {
+    match reason {
+        webkit2gtk::WebProcessTerminationReason::Crashed => WebProcessExitKind::Crashed,
+        webkit2gtk::WebProcessTerminationReason::ExceededMemoryLimit => {
+            WebProcessExitKind::ExceededMemoryLimit
+        }
+        webkit2gtk::WebProcessTerminationReason::TerminatedByApi => {
+            WebProcessExitKind::TerminatedByApi
+        }
+        _ => WebProcessExitKind::Unknown,
+    }
+}
+
+fn relaunch_in_safe_mode(app: &AppHandle) {
+    crate::windowing::change_config(app, |cfg| cfg.linux_safe_mode = true);
+    let current_exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            log::error!("could not resolve current executable for safe-mode relaunch: {error}");
+            crate::dialogs::tell(
+                "Rusty Muse safe mode",
+                "Safe Mode was saved to config.json, but automatic relaunch could not find the executable. Quit and launch Rusty Muse again (or pass --safe-mode).",
+            );
+            return;
+        }
+    };
+    let appimage_env = std::env::var("APPIMAGE").ok();
+    let target_exe = linux_render::relaunch_executable(appimage_env.as_deref(), &current_exe);
+    let ld_path = std::env::var("LD_LIBRARY_PATH").ok();
+    let appdir = std::env::var("APPDIR").ok();
+    let cleaned_ld = linux_render::sanitize_ld_library_path(ld_path.as_deref(), appdir.as_deref());
+
+    let pid = std::process::id().to_string();
+    let wait_script = "pid=\"$1\"; shift; i=0; while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec \"$@\"";
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(wait_script)
+        .arg("--")
+        .arg(&pid)
+        .arg(&target_exe)
+        .arg(linux_render::SAFE_MODE_ARG)
+        .env_remove("APPDIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match cleaned_ld {
+        Some(value) => {
+            cmd.env("LD_LIBRARY_PATH", value);
+        }
+        None => {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        }
+    }
+
+    match cmd.spawn() {
+        Ok(_) => {
+            log::info!("spawned detached safe-mode relaunch helper; quitting current instance");
+            let quit_app = app.clone();
+            let _ = app.run_on_main_thread(move || crate::windowing::quit(&quit_app));
+        }
+        Err(error) => {
+            log::error!("failed to spawn safe-mode relaunch helper: {error}");
+            crate::dialogs::tell(
+                "Rusty Muse safe mode",
+                "Safe Mode was saved to config.json, but automatic relaunch failed. Quit and launch Rusty Muse again (or pass --safe-mode).",
+            );
+        }
+    }
+}
+
+fn handle_web_process_terminated(
+    app: &AppHandle,
+    reason: webkit2gtk::WebProcessTerminationReason,
+) {
+    let phase = app.state::<AppCore>().phase_now();
+    let deliberate = matches!(phase, Phase::Destroying | Phase::Destroyed);
+    let kind = classify_termination_reason(reason);
+    let decision = {
+        let mut guard = RESET_TRACKER.lock().expect("reset tracker lock");
+        let tracker = guard.get_or_insert_with(ResetLoopTracker::new);
+        tracker.record(monotonic_ms(), kind, deliberate)
+    };
+    match decision {
+        ResetDecision::Ignore => {
+            log::info!("ignoring web process termination (reason={reason:?}, phase={phase:?})");
+        }
+        ResetDecision::Rebuild(count) => {
+            if RECOVERY_OPEN.load(Ordering::SeqCst) {
+                return;
+            }
+            log::error!(
+                "the web process ended (reason {reason:?}, recent {count}/{}), rebuilding the window",
+                linux_render::RESET_LOOP_LIMIT
+            );
+            crate::windowing::rebuild_after_process_failure(app);
+        }
+        ResetDecision::StopAndRecover {
+            recent_count,
+            window_secs,
+        } => {
+            if RECOVERY_OPEN.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let summary = linux_render_summary();
+            let already_safe = linux_safe_mode_active();
+            log::error!(
+                "web process reset loop detected ({recent_count} resets in {window_secs}s, reason={reason:?}, {summary}); stopping auto-rebuild and opening recovery dialog"
+            );
+            let core = app.state::<AppCore>();
+            core.clear_destroy_allowed();
+            core.summon_pending.store(false, Ordering::SeqCst);
+            core.rebuild_pending.store(false, Ordering::SeqCst);
+            crate::downloads::window_destroyed();
+            core.set_phase(Phase::Destroyed);
+            if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                let _ = window.destroy();
+            }
+
+            let detail = if already_safe {
+                format!(
+                    "The WebKitGTK web process ended {recent_count} times within {window_secs} seconds ({reason:?}), even with Linux Safe Mode active.\n\n\
+                     Active renderer: {summary}\n\n\
+                     Auto-reload has been stopped so Rusty Muse does not loop. Save the support log and include your GPU, driver, desktop and session details."
+                )
+            } else {
+                format!(
+                    "The WebKitGTK web process ended {recent_count} times within {window_secs} seconds ({reason:?}).\n\n\
+                     Active renderer: {summary}\n\n\
+                     Auto-reload has been stopped so Rusty Muse does not loop. Choose Relaunch in Safe Mode to switch to software rendering and XWayland fallback (keeps your sign-in profile), or launch with --safe-mode."
+                )
+            };
+            let recovery_app = app.clone();
+            std::thread::spawn(move || loop {
+                match crate::dialogs::ask_linux_recovery(&detail, already_safe) {
+                    crate::dialogs::LinuxRecoveryChoice::RelaunchSafeMode => {
+                        RECOVERY_OPEN.store(false, Ordering::SeqCst);
+                        relaunch_in_safe_mode(&recovery_app);
+                        break;
+                    }
+                    crate::dialogs::LinuxRecoveryChoice::Retry => {
+                        reset_loop_tracker();
+                        RECOVERY_OPEN.store(false, Ordering::SeqCst);
+                        let summon_app = recovery_app.clone();
+                        let _ = recovery_app
+                            .run_on_main_thread(move || crate::windowing::summon(&summon_app));
+                        break;
+                    }
+                    crate::dialogs::LinuxRecoveryChoice::SaveLog => {
+                        crate::report::save_support_log(&recovery_app);
+                    }
+                    crate::dialogs::LinuxRecoveryChoice::Quit => {
+                        RECOVERY_OPEN.store(false, Ordering::SeqCst);
+                        let quit_app = recovery_app.clone();
+                        let _ = recovery_app
+                            .run_on_main_thread(move || crate::windowing::quit(&quit_app));
+                        break;
+                    }
+                }
+            });
+        }
+    }
 }
 
 /// Walks the widget tree for the WebView widget.
@@ -544,28 +831,86 @@ pub fn decide_permission(kind: LinuxPermissionKind, url: Option<&Url>) -> bool {
     )
 }
 
-fn attach_signals(webview: &webkit2gtk::WebView, app: &AppHandle) {
-    log::info!("webview signals attached");
-    // F-06: honor `gpu_acceleration: false` in WebKitGTK itself, not just by
-    // switching profile directories.
-    if !app.state::<AppCore>().config_snapshot().gpu_acceleration {
+fn attach_signals(
+    gtk_window: &gtk::ApplicationWindow,
+    webview: &webkit2gtk::WebView,
+    app: &AppHandle,
+) {
+    let display_type = gtk_window.display().type_().name();
+    let win_alloc = gtk_window.allocation();
+    let web_alloc = webview.allocation();
+    log::info!(
+        "webview signals attached (gdk={display_type}, scale={}, window={}x{}, webview={}x{}, {})",
+        gtk_window.scale_factor(),
+        win_alloc.width(),
+        win_alloc.height(),
+        web_alloc.width(),
+        web_alloc.height(),
+        linux_render_summary()
+    );
+    // F-06 & Safe Mode: honor `gpu_acceleration: false` or software/safe mode
+    // directly in WebKitGTK settings as well as pre-GTK environment variables.
+    if !app.state::<AppCore>().config_snapshot().gpu_acceleration || software_rendering_active() {
         if let Some(settings) = webkit2gtk::WebViewExt::settings(webview) {
             settings
                 .set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
-            log::info!("WebKitGTK hardware acceleration disabled via config");
+            log::info!("WebKitGTK hardware acceleration policy set to Never");
         } else {
             log::warn!("could not read WebKitGTK settings to disable hardware acceleration");
         }
     }
 
-    // WebKitGTK reports a killed or crashed web process separately; the same
-    // rebuild the Windows crash path runs puts the last muse.ai page back.
+    apply_webview_fill_properties(webview);
+
+    // Sync WebView allocation once the window maps, and keep it synchronized
+    // across resizes and fractional/integer scale-factor changes.
+    let initial_win = gtk_window.clone();
+    let initial_wv = webview.clone();
+    gtk::glib::idle_add_local_once(move || {
+        sync_webview_allocation(&initial_win, &initial_wv, false);
+    });
+
+    let resize_pending = Rc::new(Cell::new(false));
+    let resize_wv = webview.clone();
+    gtk_window.connect_size_allocate(move |win, _| {
+        if resize_pending.replace(true) {
+            return;
+        }
+        let pending = resize_pending.clone();
+        let win = win.clone();
+        let wv = resize_wv.clone();
+        gtk::glib::idle_add_local_once(move || {
+            pending.set(false);
+            sync_webview_allocation(&win, &wv, false);
+        });
+    });
+
+    let scale_pending = Rc::new(Cell::new(false));
+    let scale_wv = webview.clone();
+    gtk_window.connect_notify(Some("scale-factor"), move |win, _| {
+        if scale_pending.replace(true) {
+            return;
+        }
+        let pending = scale_pending.clone();
+        let win = win.clone();
+        let wv = scale_wv.clone();
+        gtk::glib::idle_add_local_once(move || {
+            pending.set(false);
+            sync_webview_allocation(&win, &wv, true);
+        });
+    });
+
+    // WebKitGTK reports a killed or crashed web process; bounded by
+    // ResetLoopTracker so a broken renderer stops looping and opens recovery UI.
     let crash_app = app.clone();
+    let reported = Rc::new(Cell::new(false));
     webview.connect_web_process_terminated(move |_webview, reason| {
-        log::error!("the web process ended (reason {reason:?}), rebuilding the window");
+        if reported.replace(true) {
+            return;
+        }
         let app = crash_app.clone();
         gtk::glib::MainContext::default().invoke(move || {
-            crate::windowing::rebuild_after_process_failure(&app);
+            handle_web_process_terminated(&app, reason);
         });
     });
 
@@ -752,96 +1097,6 @@ mod tests {
     }
 
     #[test]
-    fn wayland_with_nvidia_applies_both_switches_and_nothing_heavier() {
-        let planned = plan(Session::Wayland, true, |_| false);
-        assert_eq!(
-            planned.variables,
-            vec![NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER]
-        );
-        assert!(!planned
-            .variables
-            .contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
-        assert!(!planned.variables.contains(&"GDK_BACKEND"));
-    }
-
-    #[test]
-    fn wayland_without_nvidia_applies_nothing() {
-        let planned = plan(Session::Wayland, false, |_| false);
-        assert!(planned.variables.is_empty());
-    }
-
-    #[test]
-    fn x11_with_nvidia_applies_nothing() {
-        let planned = plan(Session::Other, true, |_| false);
-        assert!(planned.variables.is_empty());
-    }
-
-    #[test]
-    fn a_variable_the_user_already_set_is_respected() {
-        for present in [
-            NV_DISABLE_EXPLICIT_SYNC,
-            WEBKIT_DISABLE_DMABUF_RENDERER,
-            "WEBKIT_DISABLE_COMPOSITING_MODE",
-            "GDK_BACKEND",
-        ] {
-            let planned = plan(Session::Wayland, true, |name| name == present);
-            assert!(!planned.variables.contains(&present));
-            for expected in APPLIED_VARIABLES {
-                if expected != present {
-                    assert!(planned.variables.contains(&expected));
-                }
-            }
-            assert!(!planned
-                .variables
-                .contains(&"WEBKIT_DISABLE_COMPOSITING_MODE"));
-            assert!(!planned.variables.contains(&"GDK_BACKEND"));
-        }
-    }
-
-    #[test]
-    fn the_session_is_wayland_only_when_the_desktop_says_so() {
-        assert_eq!(
-            detect_session(Some("wayland"), None, None),
-            Session::Wayland
-        );
-        assert_eq!(
-            detect_session(Some(" Wayland "), None, None),
-            Session::Wayland
-        );
-        assert_eq!(
-            detect_session(Some("x11"), Some("wayland-0"), None),
-            Session::Other
-        );
-        assert_eq!(
-            detect_session(Some(""), Some("wayland-0"), None),
-            Session::Wayland
-        );
-        assert_eq!(
-            detect_session(None, Some("wayland-0"), None),
-            Session::Wayland
-        );
-        assert_eq!(detect_session(None, Some("  "), None), Session::Other);
-        assert_eq!(detect_session(None, None, None), Session::Other);
-        // F-10: explicit GDK_BACKEND overrides desktop session detection.
-        assert_eq!(
-            detect_session(Some("wayland"), Some("wayland-0"), Some("x11")),
-            Session::Other
-        );
-        assert_eq!(
-            detect_session(Some("wayland"), Some("wayland-0"), Some("x11,wayland")),
-            Session::Other
-        );
-        assert_eq!(
-            detect_session(Some("x11"), None, Some("wayland")),
-            Session::Wayland
-        );
-        assert_eq!(
-            detect_session(Some("wayland"), Some("wayland-0"), Some("wayland,x11")),
-            Session::Wayland
-        );
-    }
-
-    #[test]
     fn linux_permissions_grant_media_and_notifications_on_https_muse_only() {
         let muse = parse("https://muse.ai/chat");
         let sub_muse = parse("https://app.muse.ai/voice");
@@ -918,27 +1173,5 @@ mod tests {
         assert_eq!(take_linux_download(&url, Some(&p2)), Some(p2));
         assert_eq!(take_linux_download(&url, Some(&p1)), Some(p1));
         assert_eq!(take_linux_download(&url, None), None);
-    }
-
-    #[test]
-    fn nvidia_is_detected_from_proc_or_the_loaded_module() {
-        let base =
-            std::env::temp_dir().join(format!("rusty-muse-nvidia-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let proc_version = base.join("proc/driver/nvidia/version");
-        let sys_module = base.join("sys/module/nvidia");
-        assert!(!nvidia_driver_present(&proc_version, &sys_module));
-
-        std::fs::create_dir_all(&sys_module).expect("temp sys module dir");
-        assert!(nvidia_driver_present(&proc_version, &sys_module));
-        std::fs::remove_dir_all(&sys_module).expect("remove temp sys module dir");
-        assert!(!nvidia_driver_present(&proc_version, &sys_module));
-
-        let proc_parent = proc_version.parent().expect("proc parent");
-        std::fs::create_dir_all(proc_parent).expect("temp proc dir");
-        std::fs::write(&proc_version, "test").expect("temp proc version file");
-        assert!(nvidia_driver_present(&proc_version, &sys_module));
-
-        std::fs::remove_dir_all(&base).expect("remove temp base dir");
     }
 }

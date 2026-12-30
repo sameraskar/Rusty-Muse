@@ -299,6 +299,16 @@ jobs:
           (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
           test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
           file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
+          test -x "$tmpdir/squashfs-root/AppRun"
+          echo "AppImage AppRun env override guard:"
+          if grep -nE '(GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|WEBKIT_DISABLE_COMPOSITING_MODE|__NV_DISABLE_EXPLICIT_SYNC)=' "$tmpdir/squashfs-root/AppRun"; then
+            echo "::error::AppImage AppRun must not hardcode GDK_BACKEND or WEBKIT_DISABLE_* overrides"
+            exit 1
+          fi
+          if [ -d "$tmpdir/squashfs-root/apprun-hooks" ] && grep -rnE '(GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|WEBKIT_DISABLE_COMPOSITING_MODE|__NV_DISABLE_EXPLICIT_SYNC)=' "$tmpdir/squashfs-root/apprun-hooks"; then
+            echo "::error::AppImage apprun-hooks must not hardcode GDK_BACKEND or WEBKIT_DISABLE_* overrides"
+            exit 1
+          fi
           app_desktop=$(find "$tmpdir/squashfs-root/usr/share/applications" -maxdepth 1 -name '*.desktop' -print -quit)
           test -n "$app_desktop"
           grep -qx 'Name=Rusty Muse' "$app_desktop"
@@ -307,8 +317,8 @@ jobs:
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/32x32/apps/muse-wrapper.png"
           echo "glibc floor check (objdump max GLIBC symbol):"
           objdump -T "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
-          echo "bundled GStreamer / WebKit libraries:"
-          find "$tmpdir/squashfs-root" -name '*gst*.so*' -o -name '*webkit2gtk*.so*' | sort | head -n 40 || true
+          echo "bundled GStreamer / WebKit / display libraries:"
+          find "$tmpdir/squashfs-root" \( -name '*gst*.so*' -o -name '*webkit2gtk*.so*' -o -name 'WebKitWebProcess' -o -name '*wayland*.so*' -o -name '*libEGL*.so*' -o -name '*libgbm*.so*' \) | sort | head -n 50 || true
 
       - name: Install the deb and check every shared library resolves
         run: |

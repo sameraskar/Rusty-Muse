@@ -281,13 +281,18 @@ pub fn create_window_in(app: &AppHandle, target: RebuildTarget) -> tauri::Result
     }
     let url = WebviewUrl::External(start);
 
+    #[cfg(target_os = "linux")]
+    let ((init_w, init_h), (min_w, min_h)) = linux_initial_window_size(app, &config.window);
+    #[cfg(not(target_os = "linux"))]
+    let ((init_w, init_h), (min_w, min_h)) = (
+        (config.window.width, config.window.height),
+        (config::MIN_WINDOW_WIDTH, config::MIN_WINDOW_HEIGHT),
+    );
+
     let mut builder = WebviewWindowBuilder::new(app, WINDOW_LABEL, url)
         .title("Rusty Muse")
-        .inner_size(config.window.width as f64, config.window.height as f64)
-        .min_inner_size(
-            config::MIN_WINDOW_WIDTH as f64,
-            config::MIN_WINDOW_HEIGHT as f64,
-        )
+        .inner_size(init_w as f64, init_h as f64)
+        .min_inner_size(min_w as f64, min_h as f64)
         .visible(false)
         .data_directory(data_directory)
         // The click forwarder is also set as the builder's initialization
@@ -429,6 +434,76 @@ fn position_is_on_screen(x: i32, y: i32, app: &AppHandle) -> bool {
         })
         .collect();
     bounds_are_on_screen(x, y, &screens)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_initial_window_size(
+    app: &AppHandle,
+    window: &config::WindowState,
+) -> ((u32, u32), (u32, u32)) {
+    let default_pair = (
+        (window.width, window.height),
+        (config::MIN_WINDOW_WIDTH, config::MIN_WINDOW_HEIGHT),
+    );
+    if window.maximized {
+        return default_pair;
+    }
+    let monitors = app.available_monitors().unwrap_or_default();
+    let target = window
+        .x
+        .zip(window.y)
+        .and_then(|(x, y)| {
+            monitors.iter().find(|monitor| {
+                let pos = monitor.position();
+                let size = monitor.size();
+                let rect = monitor_rect_in_logical(
+                    pos.x,
+                    pos.y,
+                    size.width,
+                    size.height,
+                    monitor.scale_factor(),
+                );
+                bounds_are_on_screen(x, y, &[rect])
+            })
+        })
+        .cloned()
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .or_else(|| monitors.into_iter().next());
+    let Some(monitor) = target else {
+        return default_pair;
+    };
+    let pos = monitor.position();
+    let size = monitor.size();
+    let scale = monitor.scale_factor();
+    let (_, _, mon_w, mon_h) =
+        monitor_rect_in_logical(pos.x, pos.y, size.width, size.height, scale);
+    let ((w, h), (eff_min_w, eff_min_h)) = crate::linux_render::clamp_initial_window_size(
+        window.width,
+        window.height,
+        config::MIN_WINDOW_WIDTH,
+        config::MIN_WINDOW_HEIGHT,
+        mon_w,
+        mon_h,
+    );
+    if (w, h) != (window.width, window.height)
+        || (eff_min_w, eff_min_h) != (config::MIN_WINDOW_WIDTH, config::MIN_WINDOW_HEIGHT)
+    {
+        log::info!(
+            "Linux initial window clamped from {}x{} (min {}x{}) to {}x{} (min {}x{}) for monitor {}x{} (scale {:.2})",
+            window.width,
+            window.height,
+            config::MIN_WINDOW_WIDTH,
+            config::MIN_WINDOW_HEIGHT,
+            w,
+            h,
+            eff_min_w,
+            eff_min_h,
+            mon_w,
+            mon_h,
+            scale
+        );
+    }
+    ((w, h), (eff_min_w, eff_min_h))
 }
 
 /// One monitor's physical rect in the logical pixels window positions are saved
@@ -877,6 +952,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                     apply(app, action);
                 }
             }
+            #[cfg(target_os = "linux")]
+            crate::platform::sync_webview_layout(app);
+        }
+        #[cfg(target_os = "linux")]
+        WindowEvent::ScaleFactorChanged { .. } => {
+            crate::platform::sync_webview_layout(app);
         }
         _ => {}
     }

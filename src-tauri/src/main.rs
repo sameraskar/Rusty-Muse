@@ -51,7 +51,7 @@ fn main() {
     logging::init(&log_dir);
     log::info!("Rusty Muse {} starting", env!("CARGO_PKG_VERSION"));
     #[cfg(target_os = "linux")]
-    platform::apply_wayland_gpu_workaround();
+    platform::apply_linux_startup_workarounds();
 
     tauri::Builder::default()
         // The single instance plugin has to be first so a second launch reaches it.

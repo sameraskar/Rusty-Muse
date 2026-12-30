@@ -321,6 +321,16 @@
       <div class="note">
         Changing GPU acceleration requires restarting Rusty Muse. GPU-off mode uses a separate profile folder, so sign in to muse.ai once in that mode.
       </div>
+      <div id="linux-safe-mode-group" style="display: none">
+        <div class="row">
+          <label for="linux-safe-mode">Linux safe mode (software rendering and XWayland fallback)</label>
+          <input id="linux-safe-mode" type="checkbox" />
+        </div>
+        <div id="linux-render-summary" class="muted"></div>
+        <div class="note">
+          Opt-in fallback for Linux compositors or GPU drivers showing black bands, blank screens, or repeated resets. Takes effect on restart (or launch with <code>--safe-mode</code>). Keeps your normal sign-in profile.
+        </div>
+      </div>
     </section>
 
     <section>

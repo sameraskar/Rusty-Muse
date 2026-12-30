@@ -106,6 +106,21 @@
       reducedEl.style.display = state.reduced_motion_active ? "block" : "none";
     }
     document.getElementById("gpu-acceleration").checked = !!state.gpu_acceleration;
+    const linuxSafeGroup = document.getElementById("linux-safe-mode-group");
+    if (linuxSafeGroup) {
+      const isLinux = state.platform === "linux";
+      linuxSafeGroup.style.display = isLinux ? "block" : "none";
+      const safeInput = document.getElementById("linux-safe-mode");
+      if (safeInput) {
+        safeInput.checked = !!state.linux_safe_mode;
+      }
+      const renderSummary = document.getElementById("linux-render-summary");
+      if (renderSummary) {
+        renderSummary.textContent = isLinux && state.linux_render_summary
+          ? "Current Linux renderer: " + state.linux_render_summary
+          : "";
+      }
+    }
     syncEditableValue("mcp-port", state.mcp_port);
     document.getElementById("mcp-endpoint").textContent = state.mcp_endpoint;
     document.getElementById("mcp-status").textContent = state.mcp_running
@@ -266,6 +281,16 @@
       "GPU setting saved. Restart Rusty Muse to apply."
     );
   });
+  const linuxSafeModeEl = document.getElementById("linux-safe-mode");
+  if (linuxSafeModeEl) {
+    linuxSafeModeEl.addEventListener("change", function (e) {
+      updateSetting(
+        "linux_safe_mode",
+        e.target.checked,
+        "Linux safe mode saved. Restart Rusty Muse to apply."
+      );
+    });
+  }
 
   document.getElementById("open-downloads").addEventListener("click", function () {
     invoke("options_run_action", { action: "open_downloads" }).catch(function (err) {

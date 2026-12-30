@@ -35,6 +35,16 @@ pub enum DownloadAnswer {
     Close,
 }
 
+/// What the person chose when Linux WebProcess resets hit the loop cap.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxRecoveryChoice {
+    RelaunchSafeMode,
+    Retry,
+    SaveLog,
+    Quit,
+}
+
 /// How an approval dialog ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalOutcome {
@@ -586,7 +596,8 @@ mod linux_impl {
     use gtk::prelude::*;
 
     use super::{
-        ApprovalOutcome, Choice, DownloadAnswer, APPROVAL_TIMEOUT_SECS, KILL_SWITCH_EFFECTS,
+        ApprovalOutcome, Choice, DownloadAnswer, LinuxRecoveryChoice, APPROVAL_TIMEOUT_SECS,
+        KILL_SWITCH_EFFECTS,
     };
 
     /// Runs the work on the GTK main loop and waits for its answer. A dialog
@@ -874,6 +885,42 @@ mod linux_impl {
         });
     }
 
+    /// Native GTK3 recovery dialog shown when WebKitGTK's web process enters a
+    /// reset loop. Built with pure GTK widgets (no WebKit) so it stays legible
+    /// even when the webview cannot render.
+    pub fn ask_linux_recovery(detail: &str, already_safe_mode: bool) -> LinuxRecoveryChoice {
+        let _modal = crate::own_ui::dialog_guard();
+        let detail = detail.to_string();
+        on_main(move || {
+            let heading = if already_safe_mode {
+                "Display reset loop stopped (Safe Mode active)"
+            } else {
+                "Display reset loop stopped"
+            };
+            let buttons: &[(&str, i32)] = if already_safe_mode {
+                &[("Retry", 2), ("Save log for support", 3), ("Quit", 4)]
+            } else {
+                &[
+                    ("Relaunch in Safe Mode", 1),
+                    ("Retry", 2),
+                    ("Save log for support", 3),
+                    ("Quit", 4),
+                ]
+            };
+            let default_id = if already_safe_mode { 3 } else { 1 };
+            let dialog = build("Rusty Muse recovery", heading, &detail, buttons, default_id);
+            match run(dialog, None) {
+                response if response == other(1) && !already_safe_mode => {
+                    LinuxRecoveryChoice::RelaunchSafeMode
+                }
+                response if response == other(2) => LinuxRecoveryChoice::Retry,
+                response if response == other(3) => LinuxRecoveryChoice::SaveLog,
+                _ => LinuxRecoveryChoice::Quit,
+            }
+        })
+        .unwrap_or(LinuxRecoveryChoice::Quit)
+    }
+
     /// Says a download finished, naming the file, with Open folder and Close.
     /// None means one dialog is already open and nothing was shown.
     pub fn download_complete(file_name: &str, folder: &str) -> Option<DownloadAnswer> {
@@ -907,8 +954,8 @@ mod linux_impl {
 
 #[cfg(target_os = "linux")]
 pub use linux_impl::{
-    ask_bridge_approval, ask_install_update, ask_kill_switch_confirmation, ask_manual_update,
-    ask_retry, checking, download_complete, tell,
+    ask_bridge_approval, ask_install_update, ask_kill_switch_confirmation, ask_linux_recovery,
+    ask_manual_update, ask_retry, checking, download_complete, tell,
 };
 
 #[cfg(test)]

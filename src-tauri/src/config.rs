@@ -299,6 +299,11 @@ pub struct Config {
     /// Animated tray and taskbar/window RM line icon (startup, hover and
     /// hourly morph). Default on; respects OS reduced-motion settings.
     pub icon_animation_enabled: bool,
+    /// Linux-only opt-in safe mode: forces software rendering (disables DMA-BUF
+    /// and accelerated compositing) and XWayland fallback when `DISPLAY` is
+    /// available. Ignored on Windows.
+    #[serde(default)]
+    pub linux_safe_mode: bool,
 }
 
 fn default_mcp_port() -> u16 {
@@ -356,6 +361,7 @@ impl Default for Config {
             tunnel_provisioned: false,
             tunnel_auto_copy_url: false,
             icon_animation_enabled: true,
+            linux_safe_mode: false,
         }
     }
 }
@@ -458,6 +464,35 @@ impl Config {
         }
         0
     }
+}
+
+/// Minimal startup rendering flags read before GTK initializes on Linux.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct LinuxRenderConfigFlags {
+    pub linux_safe_mode: bool,
+    pub gpu_acceleration: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Default for LinuxRenderConfigFlags {
+    fn default() -> Self {
+        Self {
+            linux_safe_mode: false,
+            gpu_acceleration: true,
+        }
+    }
+}
+
+/// Reads only `linux_safe_mode` and `gpu_acceleration` from `config.json`
+/// before GTK starts on Linux. Missing or invalid files fall back to defaults.
+#[cfg(any(target_os = "linux", test))]
+pub fn load_linux_render_flags(path: &Path) -> LinuxRenderConfigFlags {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<LinuxRenderConfigFlags>(&text).ok())
+        .unwrap_or_default()
 }
 
 /// Reads the config file. Missing or unreadable file, and any parse error, both
@@ -1277,6 +1312,43 @@ mod tests {
             load(&path).install_id,
             None,
             "invalid install_id must sanitize to None"
+        );
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn linux_safe_mode_defaults_off_and_pre_gtk_flags_read_cleanly() {
+        assert!(!Config::default().linux_safe_mode);
+        let path = temp_config_path("linux-safe-mode");
+        assert_eq!(
+            load_linux_render_flags(&path),
+            LinuxRenderConfigFlags {
+                linux_safe_mode: false,
+                gpu_acceleration: true,
+            }
+        );
+
+        let cfg = Config {
+            linux_safe_mode: true,
+            gpu_acceleration: false,
+            ..Config::default()
+        };
+        save(&path, &cfg).expect("save config with linux_safe_mode");
+        let reloaded = load(&path);
+        assert!(reloaded.linux_safe_mode);
+        assert!(!reloaded.gpu_acceleration);
+        assert_eq!(
+            load_linux_render_flags(&path),
+            LinuxRenderConfigFlags {
+                linux_safe_mode: true,
+                gpu_acceleration: false,
+            }
+        );
+
+        fs::write(&path, "{broken").expect("write invalid json");
+        assert_eq!(
+            load_linux_render_flags(&path),
+            LinuxRenderConfigFlags::default()
         );
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
