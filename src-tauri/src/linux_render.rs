@@ -264,7 +264,13 @@ mod tests {
 
     #[test]
     fn wayland_nvidia_scoping_disables_explicit_sync_dmabuf_and_compositing() {
-        let context = ctx(LinuxSession::Wayland, true, true, SafeModeSource::None, true);
+        let context = ctx(
+            LinuxSession::Wayland,
+            true,
+            true,
+            SafeModeSource::None,
+            true,
+        );
         let plan = plan_startup_env(&context, |_| false);
         assert_eq!(
             plan.assignments,
@@ -284,11 +290,29 @@ mod tests {
         // Ubuntu GNOME Intel/AMD Wayland, Fedora KDE AMD/Intel Wayland,
         // Debian GNOME/KDE X11 (Intel, AMD, or NVIDIA), AppImage on Intel/AMD Wayland.
         let cases = [
-            ctx(LinuxSession::Wayland, false, true, SafeModeSource::None, false),
-            ctx(LinuxSession::Wayland, false, false, SafeModeSource::None, true),
+            ctx(
+                LinuxSession::Wayland,
+                false,
+                true,
+                SafeModeSource::None,
+                false,
+            ),
+            ctx(
+                LinuxSession::Wayland,
+                false,
+                false,
+                SafeModeSource::None,
+                true,
+            ),
             ctx(LinuxSession::X11, false, true, SafeModeSource::None, false),
             ctx(LinuxSession::X11, true, true, SafeModeSource::None, true),
-            ctx(LinuxSession::Other, true, false, SafeModeSource::None, false),
+            ctx(
+                LinuxSession::Other,
+                true,
+                false,
+                SafeModeSource::None,
+                false,
+            ),
         ];
         for case in cases {
             let plan = plan_startup_env(&case, |_| false);
@@ -311,7 +335,13 @@ mod tests {
     #[test]
     fn user_env_vars_always_win_in_scoped_and_safe_modes() {
         // User overrides compositing in normal Wayland+NVIDIA launch.
-        let scoped_ctx = ctx(LinuxSession::Wayland, true, true, SafeModeSource::None, true);
+        let scoped_ctx = ctx(
+            LinuxSession::Wayland,
+            true,
+            true,
+            SafeModeSource::None,
+            true,
+        );
         let scoped = plan_startup_env(&scoped_ctx, |n| n == WEBKIT_DISABLE_COMPOSITING_MODE);
         assert_eq!(
             scoped.assignments,
@@ -322,7 +352,13 @@ mod tests {
         );
 
         // User overrides GDK_BACKEND and DMABUF in Safe Mode -> user values win.
-        let safe_ctx = ctx(LinuxSession::Wayland, true, true, SafeModeSource::CliFlag, true);
+        let safe_ctx = ctx(
+            LinuxSession::Wayland,
+            true,
+            true,
+            SafeModeSource::CliFlag,
+            true,
+        );
         let safe = plan_startup_env(&safe_ctx, |name| {
             name == GDK_BACKEND || name == WEBKIT_DISABLE_DMABUF_RENDERER
         });
@@ -394,7 +430,13 @@ mod tests {
         );
 
         // Safe mode on Wayland + DISPLAY uses software + XWayland fallback.
-        let c1 = ctx(LinuxSession::Wayland, false, true, SafeModeSource::CliFlag, true);
+        let c1 = ctx(
+            LinuxSession::Wayland,
+            false,
+            true,
+            SafeModeSource::CliFlag,
+            true,
+        );
         let safe_wl_x11 = plan_startup_env(&c1, |_| false);
         assert!(safe_wl_x11.safe_mode_active);
         assert!(safe_wl_x11.xwayland_fallback);
@@ -408,7 +450,13 @@ mod tests {
         );
 
         // Pure Wayland without DISPLAY must NOT force GDK_BACKEND=x11.
-        let c2 = ctx(LinuxSession::Wayland, true, false, SafeModeSource::ConfigSafeMode, true);
+        let c2 = ctx(
+            LinuxSession::Wayland,
+            true,
+            false,
+            SafeModeSource::ConfigSafeMode,
+            true,
+        );
         let safe_wl_only = plan_startup_env(&c2, |_| false);
         assert!(safe_wl_only.safe_mode_active);
         assert!(!safe_wl_only.xwayland_fallback);
@@ -422,7 +470,13 @@ mod tests {
         );
 
         // Config GPU-off applies software WebKit vars without forcing XWayland.
-        let c3 = ctx(LinuxSession::Wayland, false, true, SafeModeSource::ConfigGpuOff, false);
+        let c3 = ctx(
+            LinuxSession::Wayland,
+            false,
+            true,
+            SafeModeSource::ConfigGpuOff,
+            false,
+        );
         let gpu_off = plan_startup_env(&c3, |_| false);
         assert!(!gpu_off.safe_mode_active);
         assert!(!gpu_off.xwayland_fallback);
