@@ -18,10 +18,10 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.20-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage` (note: `1.2.0-beta.1` predates
-  the Wayland NVIDIA workaround and the Group 1 audit fixes, so run the retest
-  steps below on `1.2.0-beta.20` or newer).
+  `Rusty-Muse-1.2.0-beta.21-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage` (note: `1.2.0-beta.1` through
+  `1.2.0-beta.20` predate the `beta.21` Linux compositing/layout/recovery fix,
+  so run the retest steps below on `1.2.0-beta.21` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +36,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.20-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.21-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,8 +47,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -64,7 +64,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.17-Linux-x64.AppImage`) | Window opens on muse.ai and renders. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`) | Window opens on muse.ai and renders cleanly with no black bands and no resets. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER, WEBKIT_DISABLE_COMPOSITING_MODE`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -378,6 +378,59 @@ only after running them.
 | beta.20-L2 (Connect once with the cloud on fresh profile): enter beta access code, click **Connect once**, verify `tunnel-token.secret` mode `0600` and `install_id` in `config.json`, quit and relaunch | Provisions permanent subdomain cleanly, returns to **Ready** on restart with no reconnect popup and no link paste | not run |
 | beta.20-L3 (Private quick connection popup and disabled persistence): switch to **Private quick connection**, restart, then turn connection off and restart | Quick restart popup shows link-only copy + **Connect once with the cloud** tip; turning connection off stays **Off** across restart with zero `cloudflared` and `install_id` preserved | not run |
 
+### 29. Retest for 1.2.0-beta.21 (Stivan `u/stivanpacios`, CachyOS KDE Wayland AppImage)
+
+All rows below are **not run**. This section is the exact retest checklist for
+the CachyOS KDE Plasma Wayland AppImage rendering and reset-loop fix before any
+stable `1.2.0` merge.
+
+#### Terminal output capture command
+
+Run `Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage` plain (with no manual
+`GDK_BACKEND` or `WEBKIT_*` environment variables) while capturing terminal
+output to a file:
+
+```sh
+chmod +x Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage
+env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC \
+  ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage 2>&1 | tee ~/rusty-muse-beta21-terminal.log
+```
+
+If plain launch still misbehaves on your setup, test Safe Mode directly and
+capture a second log:
+
+```sh
+./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage --safe-mode 2>&1 | tee ~/rusty-muse-beta21-safemode.log
+```
+
+#### GPU, driver, session, scale and log reporting commands
+
+Paste the output of these commands alongside your pass/fail results (no
+secrets or tokens):
+
+```sh
+echo "SESSION=$XDG_SESSION_TYPE DESKTOP=$XDG_CURRENT_DESKTOP WAYLAND=$WAYLAND_DISPLAY DISPLAY=$DISPLAY"
+kscreen-doctor -o 2>/dev/null || true
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || true
+lspci -nnk | grep -A3 -E 'VGA|3D'
+glxinfo -B 2>/dev/null | head -n 25 || true
+pacman -Q webkit2gtk-4.1 2>/dev/null || dpkg-query -W libwebkit2gtk-4.1-0 2>/dev/null || rpm -q webkit2gtk4.1 2>/dev/null || true
+tail -n 60 ~/.config/com.samer.musewrapper/logs/muse.log
+```
+
+#### Checklist (`beta.21-L1` to `beta.21-L8`)
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.21-L1 (AppImage plain launch): run the plain launch command above with no env overrides | Full muse.ai login page renders cleanly with zero right/bottom black bands and zero constant resets; `muse.log` records `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER, WEBKIT_DISABLE_COMPOSITING_MODE` (on proprietary NVIDIA Wayland) and `webview signals attached (gdk=...)` | not run |
+| beta.21-L2 (Login, typing, scrolling): sign in to muse.ai inside the window, type a prompt, and scroll a chat thread | Typing and scrolling stay responsive with no page resets, blank flashes or input lockups | not run |
+| beta.21-L3 (Resize and fractional scaling): drag-resize the window smaller and larger, maximize and restore (note your KDE display scale, e.g. 125% or 150%) | Web content fills 100% of the window at every size with zero black bands or cropped edges | not run |
+| beta.21-L4 (Tray): inspect the KDE Plasma tray icon, close the window with X, and reopen from the tray | Tray icon is visible, right-click menu works, closing hides to tray, and **Open Rusty Muse** brings the window back intact | not run |
+| beta.21-L5 (Hotkeys and zoom): test `Ctrl+=`, `Ctrl+-`, `Ctrl+0` while focused and test `Ctrl+Alt+M` | Page zoom steps and resets cleanly; if Wayland blocks `Ctrl+Alt+M`, the app logs it gracefully and keeps running without crashing | not run |
+| beta.21-L6 (Microphone / dictation): start voice dictation on muse.ai | Microphone permission is granted for `https://muse.ai`, voice input works, and any GStreamer terminal lines are noted honestly | not run |
+| beta.21-L7 (Download real filename): download a chat attachment from muse.ai, then download it a second time | First file saves in `~/Downloads` under its real suggested filename (not bare `download`); second saves as a numbered copy | not run |
+| beta.21-L8 (Safe Mode and reset-loop cap): verify **Linux safe mode** toggle under **Rusty Options -> Window and memory** and `--safe-mode` launch; optionally run `pkill -f WebKitWebProcess` 3 times inside 30s | `--safe-mode` launches cleanly (software rendering + XWayland when `DISPLAY` is set) while keeping sign-in; 3 rapid web process terminations stop auto-rebuild and show the native GTK3 **Rusty Muse recovery** dialog with **Relaunch in Safe Mode**, **Retry**, **Save log for support** and **Quit** | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -410,7 +463,8 @@ only after running them.
 | beta.18 checks (section 26) | | | not run |
 | beta.19 checks (section 27) | | | not run |
 | beta.20 checks (section 28) | | | not run |
-| Wayland NVIDIA rendering | | | |
+| beta.21 checks (section 29) | | | not run |
+| Wayland NVIDIA rendering | | | not run on beta.21 |
 | AppImage GStreamer lines | | | |
 
 Report the result on the GitHub issue tracker with your distribution,
@@ -419,45 +473,68 @@ the log tail from `~/.config/com.samer.musewrapper/logs/muse.log`.
 
 ## If the window is blank white on Wayland
 
-One tester on CachyOS (KDE Plasma, Wayland, proprietary NVIDIA driver,
-AppImage) saw a blank white window that crashed or hung with
-`Rusty-Muse-1.2.0-beta.1-Linux-x64.AppImage`. The same AppImage loaded with
-`env GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1`.
+One tester (`u/stivanpacios`) on CachyOS (KDE Plasma, Wayland, proprietary
+NVIDIA driver, AppImage, host `webkit2gtk-4.1 2.54.5`) saw a blank white
+window that crashed on `1.2.0-beta.1` (`WEBKIT_DISABLE_DMABUF_RENDERER=1` alone
+prevented the crash but stayed white; `env GDK_BACKEND=x11
+WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1` loaded
+normally). On `1.2.0-beta.9`, with only DMA-BUF and explicit sync disabled
+while accelerated compositing remained enabled, the login page appeared cropped
+with right 35 to 40 percent black, a large bottom black band, and constant
+resets with no error text.
 
-From `1.2.0-beta.2` on `beta`, Rusty Muse applies the WebKitGTK and NVIDIA
-switches from that workaround by itself when it detects a Wayland session and
-the proprietary NVIDIA driver (`/proc/driver/nvidia/version` or
-`/sys/module/nvidia`): `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
-`__NV_DISABLE_EXPLICIT_SYNC=1`. Each variable is set only when it is not
-already set, so a value you set yourself is never overwritten. Explicit
-`GDK_BACKEND=x11` is treated as non-Wayland, so troubleshooting step 4 tests
-`GDK_BACKEND=x11` cleanly without injecting the other two switches. X11, and
-Wayland with another driver such as Nouveau, Intel or AMD, get no variables,
-and the app never sets `WEBKIT_DISABLE_COMPOSITING_MODE` or `GDK_BACKEND`.
-On hybrid Intel/AMD + NVIDIA laptops where the `nvidia` kernel module is
-loaded, the switches apply even on the iGPU unless you explicitly set them to
-`0`. The log line `Wayland NVIDIA workaround applied: ...` in
-`~/.config/com.samer.musewrapper/logs/muse.log` says it ran.
+From `1.2.0-beta.21` on `beta`, Rusty Muse applies four focused Linux fixes
+while keeping zero env changes on working popular distros (Ubuntu, Fedora and
+Debian KDE/GNOME on Intel, AMD or Nouveau Wayland, and all X11 desktops):
 
-If the window is still blank or hangs, please try the runs below on
-`1.2.0-beta.20` and report each result:
+1. **Scoped Wayland + proprietary NVIDIA switches**: when a Wayland session
+   and the proprietary NVIDIA driver (`/proc/driver/nvidia/version`,
+   `/sys/module/nvidia` or `/sys/module/nvidia_drm`) are detected, Rusty Muse
+   sets `__NV_DISABLE_EXPLICIT_SYNC=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
+   `WEBKIT_DISABLE_COMPOSITING_MODE=1` before GTK initializes. Any variable you
+   already set in your environment always wins and is never overwritten.
+   `GDK_BACKEND=x11` is respected as X11, and `GDK_BACKEND` is never forced on
+   a normal launch. On hybrid Intel/AMD + NVIDIA laptops where the `nvidia`
+   module is loaded, you can explicitly set any variable to `0` to keep your
+   own setting.
+2. **Initial size clamping and GTK WebView allocation/scale sync**: initial
+   logical window dimensions are clamped inside scaled monitor bounds on Linux,
+   and GTK `size-allocate` and `scale-factor` changes keep the WebView widget
+   filling 100 percent of its container.
+3. **WebProcess reset-loop cap and native GTK3 recovery dialog**: if
+   `WebKitWebProcess` exits unexpectedly 3 times within 30 seconds, Rusty Muse
+   stops rebuilding in a loop, logs the non-secret renderer diagnostics to
+   `muse.log`, and opens a native GTK3 recovery dialog offering **Relaunch in
+   Safe Mode**, **Retry**, **Save log for support** and **Quit**.
+4. **Opt-in Linux Safe Mode**: launch with `--safe-mode` (or enable **Linux
+   safe mode** under **Rusty Options -> Window and memory**) to force software
+   rendering plus `GDK_BACKEND=x11` (XWayland fallback when `DISPLAY` is set),
+   while keeping your normal sign-in profile. Pass `--no-safe-mode` to override
+   a saved safe-mode config for a single test run.
 
-1. Run with no variables set and paste the log lines from
-   `~/.config/com.samer.musewrapper/logs/muse.log`, including any
-   `Wayland NVIDIA workaround applied` line:
+Real-hardware verification of `1.2.0-beta.21` on CachyOS KDE Plasma Wayland is
+still pending. If the window is still blank, cropped or resetting on
+`1.2.0-beta.21`, run the checks in section 29 and below, and report each
+result:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
+1. Run plain with no variables set and capture terminal output + `muse.log`:
 
-2. Report the session and desktop:
-   `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
-3. Report the graphics driver: `nvidia-smi` and, if installed, `glxinfo -B`.
-4. Run each switch on its own, one run each, and say which one, if any,
-   makes the window render:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`
-5. Report whether the `.deb` shows the same blank window as the AppImage.
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage 2>&1 | tee ~/rusty-muse-beta21-terminal.log`
+
+2. Test Safe Mode directly:
+
+   `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage --safe-mode 2>&1 | tee ~/rusty-muse-beta21-safemode.log`
+
+3. Report the session, desktop, scale and graphics driver using the commands in
+   section 29 (`echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`, `kscreen-doctor -o`,
+   `nvidia-smi`, `lspci -nnk | grep -A3 -E 'VGA|3D'`, `glxinfo -B`).
+4. If Safe Mode fails or you want to isolate individual variables, test each
+   switch on its own:
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
+5. Report whether the `.deb` shows the same behavior as the AppImage.
 
 ## Known limits to expect on Linux
 

@@ -3,6 +3,49 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.21] - 2026-12-30
+Focused Linux rendering, fractional-scaling layout, safe mode, and WebProcess
+crash-loop recovery fix on `beta` ahead of the stable `1.2.0` merge,
+addressing tester reports from CachyOS KDE Plasma Wayland AppImage (`beta.1`
+blank-white crash and `beta.9` cropped black bands with constant resets).
+Working Ubuntu, Fedora and Debian KDE/GNOME desktops (Intel/AMD/Nouveau
+Wayland and all X11 sessions) keep zero environment overrides; Windows
+behavior, stable `1.1.6`, and `latest.json` remain untouched.
+- Scoped Linux startup env policy (`src-tauri/src/linux_render.rs`,
+  `src-tauri/src/platform/linux.rs`): on Wayland with the proprietary NVIDIA
+  driver (`/proc/driver/nvidia/version`, `/sys/module/nvidia`, or
+  `/sys/module/nvidia_drm`), sets `__NV_DISABLE_EXPLICIT_SYNC=1`,
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `WEBKIT_DISABLE_COMPOSITING_MODE=1`
+  pre-GTK without forcing `GDK_BACKEND=x11`. User-set environment variables
+  always win. Non-NVIDIA Wayland and all X11 sessions receive zero env
+  overrides by default. Turning `gpu_acceleration` off now also applies
+  pre-GTK software WebKit switches on Linux.
+- Initial window size clamping and GTK WebView allocation/scale sync
+  (`src-tauri/src/windowing.rs`, `src-tauri/src/platform/linux.rs`): clamps
+  initial logical window and minimum sizes on Linux inside scaled monitor
+  bounds (leaving 1080p/1440p at 100% unchanged), sets WebView expand/fill
+  GTK packing, attaches signals synchronously when mounted, and resyncs
+  WebView allocation across `size-allocate`, `Resized`, and
+  `ScaleFactorChanged` / `scale-factor` updates.
+- WebProcess reset-loop cap and native GTK3 recovery dialog
+  (`src-tauri/src/linux_render.rs`, `src-tauri/src/dialogs.rs`,
+  `src-tauri/src/platform/linux.rs`): ignores `TerminatedByApi` and deliberate
+  window destroys, caps unexpected WebProcess terminations at 3 within 30
+  seconds, stops auto-rebuild loops, logs non-secret renderer diagnostics, and
+  opens a pure GTK3 recovery dialog offering **Relaunch in Safe Mode**,
+  **Retry**, **Save log for support**, and **Quit**.
+- Opt-in Linux Safe Mode (`--safe-mode` / `--linux-safe-mode` /
+  `--no-safe-mode` CLI flags, `linux_safe_mode` config key, Linux-only toggle
+  in **Rusty Options -> Window and memory**): forces software WebKit rendering
+  and `GDK_BACKEND=x11` on Wayland when `DISPLAY` is available while keeping
+  the normal sign-in profile; safe-mode relaunch prefers `$APPIMAGE` and strips
+  `$APPDIR`-scoped `LD_LIBRARY_PATH` entries.
+- AppImage packaging guard and retest docs (`.github/workflows/build.yml`,
+  `.github/workflows/beta-release.yml`, `TESTING-LINUX.md` section 29,
+  `README.md`): verified `AppRun` and `apprun-hooks` carry no active
+  `GDK_BACKEND`/`WEBKIT_DISABLE_*` overrides, logged bundled WebKit/Wayland
+  runtime diagnostics in CI, and added the exact Stivan `1.2.0-beta.21` retest
+  checklist and terminal/driver capture commands.
 ## [1.2.0-beta.20] - 2026-12-28
 Connect-once cloud provisioning, plain-word connection choices, and Options
 field blur fix on `beta` ahead of the stable `1.2.0` merge. Existing permanent

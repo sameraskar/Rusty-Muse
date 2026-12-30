@@ -263,7 +263,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.20`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.21`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -323,7 +323,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.20`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.21`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -331,10 +331,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.20-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.21-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.20-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -426,17 +426,29 @@ section describes Linux beta behavior and the shared beta release downloads.
   lines appear with working audio and video, note them as a log line only in
   `TESTING-LINUX.md`; no packaging change is planned until the cause is
   confirmed.
-- **Wayland with NVIDIA**: on a Wayland session with the proprietary NVIDIA
-  driver the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
-  `__NV_DISABLE_EXPLICIT_SYNC=1` before the window starts, because WebKitGTK
-  can otherwise open a blank white window or hang. A variable you already set
-  is never overwritten, `GDK_BACKEND=x11` is respected as non-Wayland, X11 and
-  non-NVIDIA drivers get no variables, and `WEBKIT_DISABLE_COMPOSITING_MODE` and
-  `GDK_BACKEND` are never set by the app. Note for hybrid Intel/AMD + NVIDIA
-  laptops: if the `nvidia` kernel module is loaded, these switches apply even
-  when rendering on the iGPU unless you explicitly set them to `0`. If the
-  window is still blank, see the troubleshooting steps in
-  [TESTING-LINUX.md](TESTING-LINUX.md).
+- **Wayland with NVIDIA and Linux Safe Mode (known issue under retest)**: on
+  CachyOS (KDE Plasma Wayland, proprietary NVIDIA driver, AppImage), testers
+  reported a blank white crash on `1.2.0-beta.1` and a cropped login screen
+  with black right/bottom bands and repeated resets on `1.2.0-beta.9`. From
+  `1.2.0-beta.21`, when Rusty Muse detects a Wayland session with the
+  proprietary NVIDIA driver (`/proc/driver/nvidia/version`, `/sys/module/nvidia`
+  or `/sys/module/nvidia_drm`), it sets `__NV_DISABLE_EXPLICIT_SYNC=1`,
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `WEBKIT_DISABLE_COMPOSITING_MODE=1`
+  before GTK starts, clamps initial logical window dimensions inside scaled
+  monitor bounds, keeps GTK WebView allocation synced across resizes and scale
+  changes, and stops WebProcess reset loops after 3 unexpected exits inside 30
+  seconds with a native GTK3 recovery dialog. User environment variables always
+  win and are never overwritten; working popular distros (Ubuntu, Fedora and
+  Debian KDE/GNOME on Intel, AMD or Nouveau Wayland, and all X11 desktops)
+  receive zero env overrides by default, and `GDK_BACKEND` is never forced on
+  normal launch. Affected systems can also opt into **Linux safe mode** via
+  `--safe-mode` or **Rusty Options -> Window and memory** (forces software
+  rendering plus `GDK_BACKEND=x11` when `DISPLAY` is available, while keeping
+  your normal sign-in profile). Note for hybrid Intel/AMD + NVIDIA laptops: if
+  the `nvidia` kernel module is loaded, the Wayland NVIDIA switches apply
+  unless you explicitly set them to `0`. This fix is **not yet proven on real
+  CachyOS KDE Wayland hardware**; retest steps are in
+  [TESTING-LINUX.md](TESTING-LINUX.md) (section 29).
 - **macOS**: out of scope for this beta; no macOS build or package is
   produced.
 
@@ -662,6 +674,7 @@ defaults instead of failing.
 | `window.maximized` | boolean | `false` | Restore maximized. |
 | `hidden_threshold_minutes` | number | `30` | Minutes hidden before the WebView may be destroyed, and only when `destroy_enabled` is on. Clamped to 1 to 1440. |
 | `gpu_acceleration` | boolean | `true` | Hardware acceleration. Off uses a separate profile, see below. |
+| `linux_safe_mode` | boolean | `false` | Linux only: opt-in software rendering plus XWayland fallback (`GDK_BACKEND=x11` when `DISPLAY` is set). Takes effect on restart (or pass `--safe-mode`). Keeps your normal sign-in profile. Ignored on Windows. |
 | `destroy_enabled` | boolean | `false` | Allow the hidden window to be destroyed at the threshold and **Destroy now** to work. Off keeps the draft and the attachment alive. Migrated from the retired `keep_ready` and reset to off once during that migration, so the default is off for new installs and upgraders alike. |
 | `destroy_default_applied` | boolean | `true` on a fresh install, `false` when the key is missing | Set by Rusty Muse once the migration above has run. Deleting this key resets `destroy_enabled` to off the next time Rusty Muse starts; so does a downgrade to 1.1.2 and back, once. |
 | `start_with_windows` | boolean | `false` | Start at sign-in, in the tray. |
