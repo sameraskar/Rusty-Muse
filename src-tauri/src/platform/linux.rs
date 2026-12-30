@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gtk::glib::object::{Cast, IsA, ObjectExt};
@@ -878,18 +878,17 @@ fn attach_signals(
         });
     });
 
-    let scale_pending = Rc::new(Cell::new(false));
-    let scale_wv = webview.clone();
-    gtk_window.connect_notify(Some("scale-factor"), move |win, _| {
-        if scale_pending.replace(true) {
+    let scale_pending = Arc::new(AtomicBool::new(false));
+    let scale_app = app.clone();
+    gtk_window.connect_notify(Some("scale-factor"), move |_win, _| {
+        if scale_pending.swap(true, Ordering::SeqCst) {
             return;
         }
         let pending = scale_pending.clone();
-        let win = win.clone();
-        let wv = scale_wv.clone();
-        gtk::glib::idle_add_local_once(move || {
-            pending.set(false);
-            sync_webview_allocation(&win, &wv, true);
+        let app_handle = scale_app.clone();
+        gtk::glib::MainContext::default().invoke(move || {
+            pending.store(false, Ordering::SeqCst);
+            sync_webview_layout(&app_handle);
         });
     });
 
