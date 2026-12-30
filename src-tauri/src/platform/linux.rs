@@ -572,9 +572,9 @@ fn sync_webview_allocation(
             target_h
         );
         apply_webview_fill_properties(webview);
-        let mut rect =
+        let rect =
             gtk::Allocation::new(container_alloc.x(), container_alloc.y(), target_w, target_h);
-        webview.size_allocate(&mut rect);
+        webview.size_allocate(&rect);
         webview.queue_resize();
         webview.queue_draw();
     } else if force_redraw {
