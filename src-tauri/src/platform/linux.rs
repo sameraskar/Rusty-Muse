@@ -572,12 +572,8 @@ fn sync_webview_allocation(
             target_h
         );
         apply_webview_fill_properties(webview);
-        let mut rect = gtk::Allocation::new(
-            container_alloc.x(),
-            container_alloc.y(),
-            target_w,
-            target_h,
-        );
+        let mut rect =
+            gtk::Allocation::new(container_alloc.x(), container_alloc.y(), target_w, target_h);
         webview.size_allocate(&mut rect);
         webview.queue_resize();
         webview.queue_draw();
@@ -689,10 +685,7 @@ fn relaunch_in_safe_mode(app: &AppHandle) {
     }
 }
 
-fn handle_web_process_terminated(
-    app: &AppHandle,
-    reason: webkit2gtk::WebProcessTerminationReason,
-) {
+fn handle_web_process_terminated(app: &AppHandle, reason: webkit2gtk::WebProcessTerminationReason) {
     let phase = app.state::<AppCore>().phase_now();
     let deliberate = matches!(phase, Phase::Destroying | Phase::Destroyed);
     let kind = classify_termination_reason(reason);
