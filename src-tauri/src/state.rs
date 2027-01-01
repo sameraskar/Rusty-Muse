@@ -271,7 +271,8 @@ impl AppCore {
     /// so the caller can safely resume and show the live window.
     pub fn queue_summon_if_destroying(&self) -> bool {
         let _phase = self.phase.lock().expect("phase lock");
-        if self.destroy_allowed.load(Ordering::SeqCst) || self.destroy_closing.load(Ordering::SeqCst)
+        if self.destroy_allowed.load(Ordering::SeqCst)
+            || self.destroy_closing.load(Ordering::SeqCst)
         {
             self.summon_pending.store(true, Ordering::SeqCst);
             true

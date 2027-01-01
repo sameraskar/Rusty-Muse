@@ -738,9 +738,7 @@ fn handle_web_process_terminated(app: &AppHandle, reason: webkit2gtk::WebProcess
                      Active renderer: {summary}\n\n\
                      Auto-reload has been stopped so Rusty Muse does not loop. Save the support log and include your GPU, driver, desktop and session details."
                 )
-            } else if std::env::var_os(linux_render::GDK_BACKEND)
-                .is_some_and(|v| !v.is_empty())
-            {
+            } else if std::env::var_os(linux_render::GDK_BACKEND).is_some_and(|v| !v.is_empty()) {
                 format!(
                     "The WebKitGTK web process ended {recent_count} times within {window_secs} seconds ({reason:?}).\n\n\
                      Active renderer: {summary}\n\n\

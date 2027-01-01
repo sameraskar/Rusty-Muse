@@ -35,7 +35,8 @@ const RECONNECT_PAGE: &str = "tauri://localhost/reconnect.html";
 const POPUP_TITLE: &str = "Rusty Muse needs to reconnect";
 
 /// Exact URL-only handoff instruction shown in reconnect UI and Options.
-pub const HANDOFF_GUIDANCE: &str = "Paste this link into Muse. Token unchanged, do not paste token.";
+pub const HANDOFF_GUIDANCE: &str =
+    "Paste this link into Muse. Token unchanged, do not paste token.";
 
 /// Plain-word pointer to the permanent cloud connection shown on quick reconnect.
 pub const CONNECT_ONCE_TIP: &str = "To stop pasting a new link after every restart, open Rusty \

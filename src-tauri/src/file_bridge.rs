@@ -1126,10 +1126,7 @@ fn open_chunk_write_nofollow(path: &Path) -> Result<fs::File, String> {
         const O_NOFOLLOW: i32 = 0o400000;
         opts.custom_flags(O_NOFOLLOW);
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "aarch64", target_arch = "arm")
-    ))]
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
     {
         use std::os::unix::fs::OpenOptionsExt;
         const O_NOFOLLOW: i32 = 0o100000;

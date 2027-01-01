@@ -107,8 +107,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         config.destroy_enabled,
         None::<&str>,
     )?;
-    let tunnel_link =
-        MenuItem::with_id(app, "tunnel-link", "Open connection link", false, None::<&str>)?;
+    let tunnel_link = MenuItem::with_id(
+        app,
+        "tunnel-link",
+        "Open connection link",
+        false,
+        None::<&str>,
+    )?;
     #[cfg(target_os = "linux")]
     let safe_mode_relaunch = MenuItem::with_id(
         app,

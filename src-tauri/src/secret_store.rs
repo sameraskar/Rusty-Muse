@@ -450,14 +450,16 @@ mod tests {
         let legacy_tok = "legacy-plaintext-side-chat-token-0123456789abcdef";
         let mut cfg = Config::default();
         cfg.computer_use.level = crate::config::ComputerUseLevel::TrustedChat;
-        cfg.computer_use.trusted_chats.push(crate::config::TrustedChatSession {
-            id: "chat-abc123".to_string(),
-            label: "Side".to_string(),
-            token: legacy_tok.to_string(),
-            expiry: crate::config::TrustedExpiry::Forever,
-            created_at_epoch: 100,
-            expires_at_epoch: None,
-        });
+        cfg.computer_use
+            .trusted_chats
+            .push(crate::config::TrustedChatSession {
+                id: "chat-abc123".to_string(),
+                label: "Side".to_string(),
+                token: legacy_tok.to_string(),
+                expiry: crate::config::TrustedExpiry::Forever,
+                created_at_epoch: 100,
+                expires_at_epoch: None,
+            });
 
         // Simulate legacy plaintext JSON on disk.
         std::fs::write(

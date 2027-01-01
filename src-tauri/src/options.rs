@@ -930,7 +930,10 @@ pub fn options_tunnel_action(
 /// never logged, audited or returned. A running tunnel restarts in the new mode.
 /// Guard preventing the "Use my own connection" Clear button from silently
 /// wiping an active cloud-provisioned endpoint unless explicitly confirmed.
-pub fn clear_stable_endpoint_allowed(config: &config::Config, force_clear_cloud: bool) -> Result<(), String> {
+pub fn clear_stable_endpoint_allowed(
+    config: &config::Config,
+    force_clear_cloud: bool,
+) -> Result<(), String> {
     if config.tunnel_provisioned && config.tunnel_hostname.is_some() && !force_clear_cloud {
         return Err(
             "Your permanent cloud connection is active above. Use Private quick connection to switch off the cloud."
