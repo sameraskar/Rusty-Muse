@@ -109,6 +109,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let tunnel_link =
         MenuItem::with_id(app, "tunnel-link", "Open tunnel link", false, None::<&str>)?;
+    #[cfg(target_os = "linux")]
+    let safe_mode_relaunch = MenuItem::with_id(
+        app,
+        "linux-safe-mode-relaunch",
+        "Restart in safe mode",
+        true,
+        None::<&str>,
+    )?;
     let options = MenuItem::with_id(app, "rusty-options", "Rusty Options", true, None::<&str>)?;
     let kill_switch = MenuItem::with_id(
         app,
@@ -153,6 +161,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &destroy_now,
             &second_separator,
             &tunnel_link,
+            #[cfg(target_os = "linux")]
+            &safe_mode_relaunch,
             &options,
             &kill_switch,
             &quit,
@@ -358,6 +368,8 @@ fn on_menu(app: &AppHandle, id: &str) {
             }
         }
         "tunnel-link" => crate::reconnect_ui::open_for_ready(app),
+        #[cfg(target_os = "linux")]
+        "linux-safe-mode-relaunch" => crate::platform::relaunch_in_safe_mode(app),
         "rusty-options" => crate::options::open(app),
         "kill-switch" => crate::options::request_kill_switch(app, "tray"),
         "quit" => windowing::quit(app),

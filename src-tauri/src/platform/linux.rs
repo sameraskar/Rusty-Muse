@@ -130,7 +130,9 @@ pub fn apply_linux_startup_workarounds() {
         safe_mode_source,
         is_appimage,
     };
-    let plan = linux_render::plan_startup_env(&ctx, |name| std::env::var_os(name).is_some());
+    let plan = linux_render::plan_startup_env(&ctx, |name| {
+        std::env::var_os(name).is_some_and(|value| !value.is_empty())
+    });
     for &(name, value) in &plan.assignments {
         std::env::set_var(name, value);
     }
@@ -628,7 +630,7 @@ fn classify_termination_reason(
     }
 }
 
-fn relaunch_in_safe_mode(app: &AppHandle) {
+pub fn relaunch_in_safe_mode(app: &AppHandle) {
     crate::windowing::change_config(app, |cfg| cfg.linux_safe_mode = true);
     let current_exe = match std::env::current_exe() {
         Ok(path) => path,
@@ -648,7 +650,7 @@ fn relaunch_in_safe_mode(app: &AppHandle) {
     let cleaned_ld = linux_render::sanitize_ld_library_path(ld_path.as_deref(), appdir.as_deref());
 
     let pid = std::process::id().to_string();
-    let wait_script = "pid=\"$1\"; shift; i=0; while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec \"$@\"";
+    let wait_script = linux_render::safe_mode_wait_script();
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(wait_script)
@@ -735,6 +737,14 @@ fn handle_web_process_terminated(app: &AppHandle, reason: webkit2gtk::WebProcess
                     "The WebKitGTK web process ended {recent_count} times within {window_secs} seconds ({reason:?}), even with Linux Safe Mode active.\n\n\
                      Active renderer: {summary}\n\n\
                      Auto-reload has been stopped so Rusty Muse does not loop. Save the support log and include your GPU, driver, desktop and session details."
+                )
+            } else if std::env::var_os(linux_render::GDK_BACKEND)
+                .is_some_and(|v| !v.is_empty())
+            {
+                format!(
+                    "The WebKitGTK web process ended {recent_count} times within {window_secs} seconds ({reason:?}).\n\n\
+                     Active renderer: {summary}\n\n\
+                     Auto-reload has been stopped so Rusty Muse does not loop. Choose Relaunch in Safe Mode to switch to software rendering (keeps your existing GDK_BACKEND override and sign-in profile), or launch with --safe-mode."
                 )
             } else {
                 format!(

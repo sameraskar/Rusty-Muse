@@ -382,6 +382,13 @@ pub fn sanitize_ld_library_path(
     }
 }
 
+/// Shell script used to wait for the current PID to exit (up to 30 seconds)
+/// before launching the target executable in Safe Mode. Accepts arguments via
+/// positional `"$@"` so spaces and shell metacharacters are never interpolated.
+pub fn safe_mode_wait_script() -> &'static str {
+    "pid=\"$1\"; shift; i=0; while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 300 ]; do sleep 0.1; i=$((i+1)); done; exec \"$@\""
+}
+
 pub fn format_render_summary(ctx: &StartupEnvContext, plan: &StartupEnvPlan) -> String {
     let session = match ctx.session {
         LinuxSession::Wayland => "wayland",
@@ -766,10 +773,30 @@ mod tests {
             clamp_initial_window_size(1400, 900, 900, 600, 2560, 1440),
             ((1400, 900), (900, 600))
         );
+        // 1920x1080 @ 125% (1536x864 logical) keeps default 1400x768 clamped vertically.
+        assert_eq!(
+            clamp_initial_window_size(1400, 900, 900, 600, 1536, 864),
+            ((1400, 768), (900, 600))
+        );
+        // 2560x1440 @ 125% (2048x1152 logical) keeps default 1400x900 untouched.
+        assert_eq!(
+            clamp_initial_window_size(1400, 900, 900, 600, 2048, 1152),
+            ((1400, 900), (900, 600))
+        );
         // 1920x1080 @ 150% (1280x720 logical) clamps cleanly inside workarea.
         assert_eq!(
             clamp_initial_window_size(1400, 900, 900, 600, 1280, 720),
             ((1216, 624), (900, 600))
+        );
+        // 3840x2160 @ 150% (2560x1440 logical) keeps default 1400x900 untouched.
+        assert_eq!(
+            clamp_initial_window_size(1400, 900, 900, 600, 2560, 1440),
+            ((1400, 900), (900, 600))
+        );
+        // 3840x2160 @ 200% (1920x1080 logical) keeps default 1400x900 untouched.
+        assert_eq!(
+            clamp_initial_window_size(1400, 900, 900, 600, 1920, 1080),
+            ((1400, 900), (900, 600))
         );
         // 1920x1080 @ 175% (1097x617 logical) clamps both size and min height.
         assert_eq!(
@@ -836,8 +863,18 @@ mod tests {
             "beta-release.yml must check AppImage AppRun does not hardcode WebKit/GDK env overrides"
         );
 
-        // Linux desktop file must never hardcode GDK_BACKEND or WEBKIT_* overrides.
+        let script = safe_mode_wait_script();
+        assert!(script.contains("300") && script.contains("exec \"$@\""));
+
+        // Linux desktop file must never hardcode GDK_BACKEND or WEBKIT_* overrides,
+        // and must expose a SafeMode desktop action reachable without WebKit.
         let desktop = include_str!("../linux/rusty-muse.desktop");
+        assert!(
+            desktop.contains("Actions=SafeMode;")
+                && desktop.contains("[Desktop Action SafeMode]")
+                && desktop.contains("--safe-mode"),
+            "rusty-muse.desktop must include SafeMode desktop action"
+        );
         for forbidden in [
             GDK_BACKEND,
             WEBKIT_DISABLE_DMABUF_RENDERER,

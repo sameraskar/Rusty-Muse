@@ -10,3 +10,8 @@ Name=Rusty Muse
 GenericName=AI chat window
 Terminal=false
 Type=Application
+Actions=SafeMode;
+
+[Desktop Action SafeMode]
+Name=Launch in Safe Mode
+Exec={{exec}} --safe-mode
