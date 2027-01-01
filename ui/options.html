@@ -673,7 +673,7 @@
           <select id="computer-trusted-expiry">
             <option value="30m">30 minutes</option>
             <option value="2h">2 hours</option>
-            <option value="forever">Until revoked or turned off</option>
+            <option value="forever">Forever (until revoked, kill switch, or leaving Trusted chat)</option>
           </select>
         </div>
         <div class="row">
@@ -721,7 +721,7 @@
           <button id="refresh-audit" class="secondary" type="button">Refresh log</button>
         </div>
         <p class="muted">
-          Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while open to bypass confirmation). Effects: stops the bridge and connection; rotates the main token; revokes side-chat tokens and sets file access and computer use to Off; stops AI-started processes and descendants it can find (elevated survivors are counted and named); cancels open approvals; starts a 30-minute cooldown before Trusted chat can be used again.
+          Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while open to bypass confirmation). Effects: stops the bridge and connection; rotates the main token; revokes side-chat tokens and sets file access and computer use to Off; stops AI-started processes and the child processes it can still find (elevated survivors are counted and named); cancels open approvals; starts a 30-minute cooldown before Trusted chat can be used again.
         </p>
         <pre id="audit-log" class="audit">No activity logged yet.</pre>
       </section>
