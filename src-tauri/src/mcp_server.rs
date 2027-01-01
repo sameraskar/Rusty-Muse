@@ -1103,10 +1103,12 @@ pub fn authenticate_token(
     config: &Config,
     now: u64,
 ) -> Result<computer_use::AuthContext, &'static str> {
-    let Some(token) = presented else {
+    let Some(token) = presented.filter(|value| !value.trim().is_empty()) else {
         return Err("unauthorized");
     };
-    if constant_time_eq(token.as_bytes(), expected_token.as_bytes()) {
+    if !expected_token.trim().is_empty()
+        && constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+    {
         let trusted_active = computer_use::is_general_trust_active(&config.computer_use, now);
         return Ok(computer_use::AuthContext {
             trusted_active,
@@ -1114,6 +1116,9 @@ pub fn authenticate_token(
         });
     }
     for session in &config.computer_use.trusted_chats {
+        if session.token.trim().is_empty() {
+            continue;
+        }
         if constant_time_eq(token.as_bytes(), session.token.as_bytes()) {
             if computer_use::is_trust_cooldown_active(&config.computer_use, now) {
                 return Err("trust_cooldown_active");
@@ -1854,5 +1859,42 @@ mod tests {
             reply.starts_with("HTTP/1.1 413"),
             "oversized request must receive 413 immediately, got: {reply:?}"
         );
+    }
+
+    #[test]
+    fn empty_or_whitespace_tokens_never_authenticate() {
+        let mut cfg = Config::default();
+        cfg.computer_use.level = ComputerUseLevel::TrustedChat;
+        cfg.computer_use
+            .trusted_chats
+            .push(crate::config::TrustedChatSession {
+                id: "unhydrated".to_string(),
+                label: "Unhydrated".to_string(),
+                token: String::new(),
+                expiry: crate::config::TrustedExpiry::Forever,
+                created_at_epoch: 100,
+                expires_at_epoch: None,
+            });
+        cfg.computer_use
+            .trusted_chats
+            .push(crate::config::TrustedChatSession {
+                id: "active".to_string(),
+                label: "Active".to_string(),
+                token: "valid-side-chat-token-0123456789abcdef".to_string(),
+                expiry: crate::config::TrustedExpiry::Forever,
+                created_at_epoch: 100,
+                expires_at_epoch: None,
+            });
+
+        assert_eq!(authenticate_token(Some(""), TEST_TOKEN, &cfg, 200), Err("unauthorized"));
+        assert_eq!(authenticate_token(Some("   "), TEST_TOKEN, &cfg, 200), Err("unauthorized"));
+        assert_eq!(authenticate_token(Some(""), "", &Config::default(), 200), Err("unauthorized"));
+        let active = authenticate_token(
+            Some("valid-side-chat-token-0123456789abcdef"),
+            TEST_TOKEN,
+            &cfg,
+            200,
+        );
+        assert!(active.is_ok());
     }
 }

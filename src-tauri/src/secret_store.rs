@@ -88,9 +88,57 @@ pub fn delete_trusted_chat_token(dir: &Path, id: &str) {
     }
 }
 
+/// Deletes any `trusted-chat-<id>.secret` file in `dir` whose id is not kept
+/// in `config.computer_use.trusted_chats` (for example after `config.json` is
+/// lowered away from `trusted_chat` or edited by hand). Returns the number of
+/// removed orphan files.
+pub fn prune_orphaned_trusted_chat_secrets(dir: &Path, config: &crate::config::Config) -> usize {
+    let kept_ids: std::collections::HashSet<&str> =
+        if config.computer_use.level == crate::config::ComputerUseLevel::TrustedChat {
+            config
+                .computer_use
+                .trusted_chats
+                .iter()
+                .map(|session| session.id.trim())
+                .filter(|id| !id.is_empty())
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file() || kind.is_symlink()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(id) = name
+            .strip_prefix("trusted-chat-")
+            .and_then(|rest| rest.strip_suffix(".secret"))
+        else {
+            continue;
+        };
+        if trusted_chat_secret_name(id).is_none() || kept_ids.contains(id) {
+            continue;
+        }
+        delete_trusted_chat_token(dir, id);
+        removed += 1;
+    }
+    if removed > 0 {
+        log::warn!("removed {removed} orphaned trusted chat secret file(s)");
+    }
+    removed
+}
+
 /// Migrates any legacy plaintext Trusted chat tokens out of `config.json` into
-/// `secret_store` (DPAPI on Windows, `0600` on Linux), and hydrates sessions
-/// whose `token` field was omitted on disk. Returns `(dropped_count, resave_config)`.
+/// `secret_store` (DPAPI on Windows, `0600` on Linux), hydrates sessions
+/// whose `token` field was omitted on disk, and prunes orphaned
+/// `trusted-chat-<id>.secret` files. Returns `(dropped_count, resave_config)`.
 pub fn migrate_and_hydrate_trusted_chats(
     dir: &Path,
     config: &mut crate::config::Config,
@@ -131,6 +179,7 @@ pub fn migrate_and_hydrate_trusted_chats(
         delete_trusted_chat_token(dir, &id);
     }
     config.computer_use.trusted_chats = kept;
+    let _ = prune_orphaned_trusted_chat_secrets(dir, config);
     (dropped, resave)
 }
 
@@ -499,5 +548,56 @@ mod tests {
 
         // Path-traversal id rejected.
         assert!(trusted_chat_secret_name("../bridge-token").is_none());
+    }
+
+    #[test]
+    fn config_level_downgrade_and_orphans_delete_trusted_chat_secret_files() {
+        let dir = TempDir::new("trusted_chat_orphan_prune");
+        let cfg_path = dir.path().join("config.json");
+        save(dir.path(), BEARER_SECRET, &"a".repeat(64)).expect("save bearer");
+        save_trusted_chat_token(dir.path(), "keep-1", "tok-keep-1").expect("save keep-1");
+        save_trusted_chat_token(dir.path(), "orphan-2", "tok-orphan-2").expect("save orphan-2");
+
+        // While in trusted_chat with only keep-1 in config, orphan-2 is pruned
+        // and keep-1 plus bridge-token remain untouched.
+        let mut active_cfg = Config::default();
+        active_cfg.computer_use.level = crate::config::ComputerUseLevel::TrustedChat;
+        active_cfg
+            .computer_use
+            .trusted_chats
+            .push(crate::config::TrustedChatSession {
+                id: "keep-1".to_string(),
+                label: "Keep".to_string(),
+                token: String::new(),
+                expiry: crate::config::TrustedExpiry::Forever,
+                created_at_epoch: 100,
+                expires_at_epoch: None,
+            });
+        crate::config::save(&cfg_path, &active_cfg).expect("save active");
+        let mut loaded_active = crate::config::load(&cfg_path);
+        let (dropped, _) = migrate_and_hydrate_trusted_chats(dir.path(), &mut loaded_active);
+        assert_eq!(dropped, 0);
+        assert_eq!(loaded_active.computer_use.trusted_chats.len(), 1);
+        assert_eq!(loaded_active.computer_use.trusted_chats[0].token, "tok-keep-1");
+        assert!(exists(dir.path(), "trusted-chat-keep-1"));
+        assert!(!exists(dir.path(), "trusted-chat-orphan-2"));
+        assert!(exists(dir.path(), BEARER_SECRET));
+
+        // Lowering level in config.json clears entries in config::load() before
+        // migration runs; migrate_and_hydrate_trusted_chats must still delete
+        // trusted-chat-keep-1.secret from disk.
+        let mut lowered = active_cfg;
+        lowered.computer_use.level = crate::config::ComputerUseLevel::Off;
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&lowered).expect("serialize lowered"),
+        )
+        .expect("write lowered");
+        let mut loaded_lowered = crate::config::load(&cfg_path);
+        assert!(loaded_lowered.computer_use.trusted_chats.is_empty());
+        let (dropped2, _) = migrate_and_hydrate_trusted_chats(dir.path(), &mut loaded_lowered);
+        assert_eq!(dropped2, 0);
+        assert!(!exists(dir.path(), "trusted-chat-keep-1"));
+        assert!(exists(dir.path(), BEARER_SECRET));
     }
 }

@@ -172,19 +172,45 @@ impl AppCore {
         &self,
         change: impl FnOnce(&mut Config) -> T,
     ) -> (T, std::io::Result<()>) {
-        let mut config = self.config.lock().expect("config lock");
-        let result = change(&mut config);
-        let dropped = config.sanitize();
-        if dropped > 0 {
-            crate::audit::record(
-                "computer_use",
-                "drop_trusted_chats",
-                "allowed",
-                &format!("{dropped} token(s)"),
-                "level is not Trusted chat",
-            );
+        let (result, saved, dropped_ids) = {
+            let mut config = self.config.lock().expect("config lock");
+            let result = change(&mut config);
+            let pending_ids =
+                if config.computer_use.level != crate::config::ComputerUseLevel::TrustedChat {
+                    config
+                        .computer_use
+                        .trusted_chats
+                        .iter()
+                        .map(|session| session.id.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            let dropped = config.sanitize();
+            if dropped > 0 {
+                crate::audit::record(
+                    "computer_use",
+                    "drop_trusted_chats",
+                    "allowed",
+                    &format!("{dropped} token(s)"),
+                    "level is not Trusted chat",
+                );
+            }
+            let saved = crate::config::save(&self.paths.config_file, &config);
+            (result, saved, pending_ids)
+        };
+        if !dropped_ids.is_empty() {
+            if let Some(dir) = self
+                .paths
+                .config_file
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+            {
+                for id in dropped_ids {
+                    crate::secret_store::delete_trusted_chat_token(dir, &id);
+                }
+            }
         }
-        let saved = crate::config::save(&self.paths.config_file, &config);
         (result, saved)
     }
 
