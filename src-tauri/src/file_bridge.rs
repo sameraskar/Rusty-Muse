@@ -1115,8 +1115,77 @@ pub fn call_tool_with_live_config(
     }
 }
 
+/// True when a Windows reparse tag redirects path resolution (name-surrogate
+/// tags such as symlinks and junctions/mount points, or AppExecLinks). Unknown
+/// tag `0` fails closed. Non-redirecting cloud placeholder tags (for example
+/// OneDrive `IO_REPARSE_TAG_CLOUD*`, `0x9000_xx1A`) return `false` so chunked
+/// writes into cloud-synced folders keep working.
+#[cfg(any(windows, test))]
+fn is_redirecting_reparse_tag(tag: u32) -> bool {
+    const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+    tag == 0
+        || (tag & REPARSE_TAG_NAME_SURROGATE) != 0
+        || matches!(
+            tag,
+            IO_REPARSE_TAG_MOUNT_POINT | IO_REPARSE_TAG_SYMLINK | IO_REPARSE_TAG_APPEXECLINK
+        )
+}
+
+#[cfg(windows)]
+fn check_opened_chunk_handle(file: &fs::File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
+
+    #[repr(C)]
+    struct FileAttributeTagInfo {
+        file_attributes: u32,
+        reparse_tag: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: *mut core::ffi::c_void,
+            file_information_class: i32,
+            file_information: *mut core::ffi::c_void,
+            buffer_size: u32,
+        ) -> i32;
+    }
+
+    let mut info = FileAttributeTagInfo {
+        file_attributes: 0,
+        reparse_tag: 0,
+    };
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_ATTRIBUTE_TAG_INFO_CLASS,
+            (&mut info as *mut FileAttributeTagInfo).cast(),
+            std::mem::size_of::<FileAttributeTagInfo>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err("could not verify opened chunk target handle attributes".to_string());
+    }
+    if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return Err("refusing to open directory for chunk write".to_string());
+    }
+    if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && is_redirecting_reparse_tag(info.reparse_tag)
+    {
+        return Err("refusing to open symlink target directly".to_string());
+    }
+    Ok(())
+}
+
 /// Opens `path` for chunked read/write without following a symlink or Windows
-/// reparse point (closing the metadata-then-open TOCTOU window).
+/// redirecting reparse point (closing the metadata-then-open TOCTOU window).
 fn open_chunk_write_nofollow(path: &Path) -> Result<fs::File, String> {
     let mut opts = OpenOptions::new();
     opts.create(true).read(true).write(true).truncate(false);
@@ -1149,8 +1218,18 @@ fn open_chunk_write_nofollow(path: &Path) -> Result<fs::File, String> {
     let meta = file
         .metadata()
         .map_err(|e| format!("metadata check on opened chunk target failed: {e}"))?;
-    if is_symlink_or_reparse(&meta) || !meta.is_file() {
-        return Err("refusing to open symlink target directly".to_string());
+    #[cfg(windows)]
+    {
+        check_opened_chunk_handle(&file)?;
+        if !meta.is_file() {
+            return Err("refusing to open symlink target directly".to_string());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if is_symlink_or_reparse(&meta) || !meta.is_file() {
+            return Err("refusing to open symlink target directly".to_string());
+        }
     }
     Ok(file)
 }
@@ -2049,5 +2128,18 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reparse_tag_blocks_redirects_and_allows_cloud_placeholders() {
+        assert!(is_redirecting_reparse_tag(0));
+        assert!(is_redirecting_reparse_tag(0xA000_000C)); // IO_REPARSE_TAG_SYMLINK
+        assert!(is_redirecting_reparse_tag(0xA000_0003)); // IO_REPARSE_TAG_MOUNT_POINT
+        assert!(is_redirecting_reparse_tag(0x8000_001B)); // IO_REPARSE_TAG_APPEXECLINK
+        assert!(is_redirecting_reparse_tag(0x2000_0001)); // generic name-surrogate
+        assert!(!is_redirecting_reparse_tag(0x9000_001A)); // IO_REPARSE_TAG_CLOUD
+        assert!(!is_redirecting_reparse_tag(0x9000_101A)); // OneDrive hydrated placeholder
+        assert!(!is_redirecting_reparse_tag(0x9000_601A)); // OneDrive cloud variant
+        assert!(!is_redirecting_reparse_tag(0x8000_0017)); // IO_REPARSE_TAG_WOF
     }
 }

@@ -308,6 +308,10 @@ jobs:
           grep -qx 'Name=Rusty Muse' "$desktop"
           grep -qx 'Categories=Utility;' "$desktop"
           grep -qx 'Icon=muse-wrapper' "$desktop"
+          grep -qx 'Actions=SafeMode;' "$desktop"
+          grep -qx '\[Desktop Action SafeMode\]' "$desktop"
+          grep -qx 'Name=Launch in Safe Mode' "$desktop"
+          grep -qE '^Exec=.* --safe-mode$' "$desktop"
           depends=$(dpkg-deb -f "$deb" Depends)
           for dependency in libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2; do
             grep -Fq "$dependency" <<< "$depends"

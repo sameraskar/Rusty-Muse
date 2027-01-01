@@ -20,6 +20,7 @@
         --badge-bg: #352b23;
         --badge-text: #f3ede6;
         --focus: #f4a476;
+        --error: #f87171;
       }
 
       @media (prefers-color-scheme: light) {
@@ -37,6 +38,7 @@
           --badge-bg: #ebe2d7;
           --badge-text: #1c1815;
           --focus: #9a330f;
+          --error: #a52218;
         }
       }
 
@@ -222,7 +224,7 @@
       }
 
       .error-msg {
-        color: #ef4444;
+        color: var(--error);
         font-size: 15px;
       }
     </style>

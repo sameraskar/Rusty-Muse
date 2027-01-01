@@ -81,7 +81,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 
 | Step | Expect | Result |
 | --- | --- | --- |
-| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Download complete dialog, Zoom, Check for updates, Check for updates automatically, Save log for support, Open Downloads folder, Destroy now, Open tunnel link, Restart in safe mode (Linux only), Rusty Options, Kill Switch (Confirm; 2x Emergency Stop), Quit Rusty Muse | |
+| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Download complete dialog, Zoom, Check for updates, Check for updates automatically, Save log for support, Open Downloads folder, Destroy now, Open connection link, Restart in safe mode (Linux only), Rusty Options, Kill Switch (Confirm; 2x Emergency Stop), Quit Rusty Muse | |
 | Close the window with X | App keeps running, stays in the tray | |
 | Left click the tray icon (AppIndicator) | Under AppIndicator on Linux, left-clicking opens the tray menu (unlike Windows where it toggles visibility). Use **Open Rusty Muse** or `Ctrl+Alt+M` on X11 to show/hide | |
 | On GNOME without the AppIndicator extension | Intended behaviour (checked via D-Bus `StatusNotifierWatcher` at startup), pending this hardware check: no tray icon appears, the log notes no `StatusNotifierWatcher` on D-Bus, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward | |
@@ -440,7 +440,7 @@ All rows below are **not run**. Run them on
 
 | Step | Expect | Result |
 | --- | --- | --- |
-| beta.22-L1 (Safe Mode reachable without WebKit): right-click tray -> **Restart in safe mode**; also check the desktop launcher context menu **Launch in Safe Mode** | Both relaunch Rusty Muse in Safe Mode without opening **Rusty Options** or a terminal, keeping sign-in profile intact | not run |
+| beta.22-L1 (Safe Mode reachable without WebKit): right-click tray -> **Restart in safe mode**; on `.deb` installs, also check the desktop launcher context menu **Launch in Safe Mode** | Relaunches Rusty Muse in Safe Mode without opening **Rusty Options** or a terminal, keeping sign-in profile intact. Note: the `.desktop` right-click **Launch in Safe Mode** action is included in the `.deb` package only; AppImage uses the tray **Restart in safe mode** item or `--safe-mode` | not run |
 | beta.22-L2 (User `GDK_BACKEND=wayland` recovery wording): trigger 3 rapid WebProcess resets with `GDK_BACKEND=wayland` set in env | Recovery dialog accurately says Safe Mode switches to software rendering and keeps your existing `GDK_BACKEND` override | not run |
 | beta.22-L3 (Empty env var treated as unset): launch on Wayland + NVIDIA with `WEBKIT_DISABLE_COMPOSITING_MODE=""` | Empty variable is treated as unset rather than suppressing the scoped NVIDIA workaround | not run |
 | beta.22-L4 (Trusted chat token mode `0600` & secret store): create a side-chat token at `trusted_chat` | `config.json` omits plaintext token; `trusted-chat-<id>.secret` is created with mode `0600` | not run |
