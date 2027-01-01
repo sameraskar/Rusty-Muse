@@ -139,6 +139,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }),
         hidden_since: Mutex::new(None),
         destroy_allowed: std::sync::atomic::AtomicBool::new(false),
+        destroy_closing: std::sync::atomic::AtomicBool::new(false),
+        crash_rebuilding: std::sync::atomic::AtomicBool::new(false),
         summon_pending: std::sync::atomic::AtomicBool::new(false),
         rebuild_target: Mutex::new(None),
         rebuild_pending: std::sync::atomic::AtomicBool::new(false),
@@ -641,15 +643,7 @@ fn apply(app: &AppHandle, action: Action) {
         }
         Action::Focus => {
             if let Some(window) = &window {
-                if let Err(error) = window.unminimize() {
-                    log::warn!("could not unminimize the window: {error}");
-                }
-                if let Err(error) = window.show() {
-                    log::warn!("could not show the window: {error}");
-                }
-                if let Err(error) = window.set_focus() {
-                    log::warn!("could not focus the window: {error}");
-                }
+                crate::platform::raise_window_foreground(window);
             }
         }
         Action::Resume => {
@@ -735,6 +729,8 @@ pub fn rebuild_after_process_failure(app: &AppHandle) {
     save_window_state(app);
     let previous = core.phase_now();
     core.clear_destroy_allowed();
+    core.set_destroy_closing(true);
+    core.set_crash_rebuilding(true);
     core.summon_pending.store(false, Ordering::SeqCst);
     core.rebuild_pending.store(false, Ordering::SeqCst);
     downloads::window_destroyed();
@@ -786,41 +782,55 @@ fn rebuild_window(app: &AppHandle, target: RebuildTarget) {
     }
 }
 
+/// Resets `phase` back to `Phase::Destroyed` if a recreate fails, so later
+/// summons never stay wedged at `Phase::Visible` with no live window (R21-05).
+pub fn finish_recreate_result(core: &AppCore, ok: bool) {
+    if !ok {
+        core.set_phase(Phase::Destroyed);
+    }
+}
+
 /// Shows the live window, or rebuilds it once an in flight destroy has finished.
 fn recreate_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let core = app.state::<AppCore>();
-        if core.destroy_in_flight() {
-            // Keep the window hidden, leave the flag set, and hand the summon to
-            // the destroyed event, which builds the window once the old one has
-            // really gone. Rebuilding here would find the closing window still
-            // registered and return without building anything (B12, N1).
-            core.summon_pending.store(true, Ordering::SeqCst);
+        if core.queue_summon_if_destroying() {
+            // Keep the window hidden and hand the summon to the destroyed event
+            // (or the active crash rebuild thread). Rebuilding here would find
+            // the closing window still registered (B12, N1, R21-05).
             log::info!("a summon arrived while the destroy was in flight");
             return;
         }
-        // A destroy may already be in flight for this window. Showing it without
-        // clearing the flag would let that close land while the user is looking
-        // at it. Cleared under the phase lock (B12).
-        core.clear_destroy_allowed();
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        // Resume before showing so WebView2 never receives Resume on a visible
+        // controller (R21-05).
         crate::platform::resume(&window);
+        crate::platform::raise_window_foreground(&window);
         return;
     }
     let handle = app.clone();
-    thread::spawn(move || {
-        let creator = handle.clone();
-        let queued = handle.run_on_main_thread(move || {
-            if let Err(error) = create_window(&creator) {
-                log::error!("could not recreate the window: {error}");
+    let spawned = thread::Builder::new()
+        .name("muse-recreate".to_string())
+        .spawn(move || {
+            let creator = handle.clone();
+            let queued = handle.run_on_main_thread(move || {
+                let ok = match create_window(&creator) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::error!("could not recreate the window: {error}");
+                        false
+                    }
+                };
+                finish_recreate_result(&creator.state::<AppCore>(), ok);
+            });
+            if let Err(error) = queued {
+                log::error!("could not queue the window recreation: {error}");
+                finish_recreate_result(&handle.state::<AppCore>(), false);
             }
         });
-        if let Err(error) = queued {
-            log::error!("could not queue the window recreation: {error}");
-        }
-    });
+    if let Err(error) = spawned {
+        log::error!("could not start the recreate thread: {error}");
+        finish_recreate_result(&app.state::<AppCore>(), false);
+    }
 }
 
 pub fn screenshot_to_clipboard(app: &AppHandle) {
@@ -906,6 +916,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } => {
             let core = app.state::<AppCore>();
             if core.take_destroy_allowed() {
+                core.set_destroy_closing(true);
                 save_window_state(app);
                 crate::icon_anim::on_window_destroyed();
                 *core.phase.lock().expect("phase lock") = Phase::Destroyed;
@@ -939,7 +950,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Destroyed => {
             crate::icon_anim::on_window_destroyed();
             let core = app.state::<AppCore>();
-            if core.rebuild_pending.swap(false, Ordering::SeqCst) {
+            core.set_destroy_closing(false);
+            let from_crash = core.take_crash_rebuilding();
+            let pending_rebuild = core.rebuild_pending.swap(false, Ordering::SeqCst);
+            let pending_summon = !from_crash && core.summon_pending.swap(false, Ordering::SeqCst);
+            if pending_rebuild || pending_summon {
                 let target = core
                     .rebuild_target
                     .lock()
@@ -1185,6 +1200,8 @@ mod tests {
             phase: Mutex::new(Phase::HiddenSuspended),
             hidden_since: Mutex::new(Some(std::time::Instant::now())),
             destroy_allowed: AtomicBool::new(false),
+            destroy_closing: AtomicBool::new(false),
+            crash_rebuilding: AtomicBool::new(false),
             summon_pending: AtomicBool::new(false),
             rebuild_target: Mutex::new(None),
             rebuild_pending: AtomicBool::new(false),
@@ -1197,6 +1214,10 @@ mod tests {
         assert_eq!(core.phase_now(), Phase::Destroying);
         assert!(core.take_destroy_allowed());
         assert!(!core.destroy_in_flight());
+        // R21-05: a failed recreate must reset phase back to Destroyed.
+        core.set_phase(Phase::Visible);
+        finish_recreate_result(&core, false);
+        assert_eq!(core.phase_now(), Phase::Destroyed);
     }
 
     #[test]

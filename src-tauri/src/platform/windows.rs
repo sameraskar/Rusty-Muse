@@ -195,6 +195,57 @@ pub fn resume(window: &WebviewWindow) {
     crate::webview_windows::resume(window);
 }
 
+/// Brings the window to the foreground, with a brief `AttachThreadInput`
+/// fallback when Windows denies `SetForegroundWindow` (for example after an
+/// IPC single-instance summon while another app holds focus lock).
+pub fn raise_window_foreground(window: &WebviewWindow) {
+    if let Err(error) = window.unminimize() {
+        log::warn!("could not unminimize the window: {error}");
+    }
+    if let Err(error) = window.show() {
+        log::warn!("could not show the window: {error}");
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            if !SetForegroundWindow(hwnd).as_bool() {
+                let fg = GetForegroundWindow();
+                let fg_tid = if !fg.0.is_null() {
+                    GetWindowThreadProcessId(fg, None)
+                } else {
+                    0
+                };
+                let cur_tid = GetCurrentThreadId();
+                if fg_tid != 0 && fg_tid != cur_tid {
+                    let attached = AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                    if attached {
+                        let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                    }
+                } else {
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
+    }
+    if let Err(error) = window.set_focus() {
+        log::warn!("could not focus the window: {error}");
+    }
+}
+
 pub fn install_webview_hooks(window: &WebviewWindow, app: &AppHandle, downloads_dir: &Path) {
     crate::webview_hooks::install(window, app, downloads_dir);
 }

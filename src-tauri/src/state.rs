@@ -143,6 +143,13 @@ pub struct AppCore {
     pub hidden_since: Mutex<Option<Instant>>,
     /// Set right before a deliberate window destroy so the close handler lets it through.
     pub destroy_allowed: AtomicBool,
+    /// True from `CloseRequested` (or crash `window.destroy()`) until
+    /// `WindowEvent::Destroyed` fires, closing the race where a summon sees
+    /// the dying window still registered after `destroy_allowed` was taken.
+    pub destroy_closing: AtomicBool,
+    /// True when `rebuild_after_process_failure` already spawned its own
+    /// `rebuild_window` thread, so `WindowEvent::Destroyed` does not spawn a second one.
+    pub crash_rebuilding: AtomicBool,
     /// A summon that arrived while a destroy was in flight. The destroyed event
     /// rebuilds the window once the old one has really gone (B12, N1).
     pub summon_pending: AtomicBool,
@@ -243,6 +250,35 @@ impl AppCore {
     pub fn clear_destroy_allowed(&self) {
         let _phase = self.phase.lock().expect("phase lock");
         self.destroy_allowed.store(false, Ordering::SeqCst);
+    }
+
+    pub fn set_destroy_closing(&self, closing: bool) {
+        let _phase = self.phase.lock().expect("phase lock");
+        self.destroy_closing.store(closing, Ordering::SeqCst);
+    }
+
+    pub fn set_crash_rebuilding(&self, active: bool) {
+        self.crash_rebuilding.store(active, Ordering::SeqCst);
+    }
+
+    pub fn take_crash_rebuilding(&self) -> bool {
+        self.crash_rebuilding.swap(false, Ordering::SeqCst)
+    }
+
+    /// Atomically checks under the phase lock whether a destroy is authorized
+    /// or still closing until `WindowEvent::Destroyed`. If so, queues
+    /// `summon_pending` and returns `true`; otherwise clears `destroy_allowed`
+    /// so the caller can safely resume and show the live window.
+    pub fn queue_summon_if_destroying(&self) -> bool {
+        let _phase = self.phase.lock().expect("phase lock");
+        if self.destroy_allowed.load(Ordering::SeqCst) || self.destroy_closing.load(Ordering::SeqCst)
+        {
+            self.summon_pending.store(true, Ordering::SeqCst);
+            true
+        } else {
+            self.destroy_allowed.store(false, Ordering::SeqCst);
+            false
+        }
     }
 
     /// Why Destroy now must not run, or `None` when it may. Enable destroy has
@@ -461,6 +497,8 @@ mod tests {
             phase: Mutex::new(Phase::Visible),
             hidden_since: Mutex::new(None),
             destroy_allowed: AtomicBool::new(false),
+            destroy_closing: AtomicBool::new(false),
+            crash_rebuilding: AtomicBool::new(false),
             summon_pending: AtomicBool::new(false),
             rebuild_target: Mutex::new(None),
             rebuild_pending: AtomicBool::new(false),
@@ -480,6 +518,20 @@ mod tests {
         );
         core.clear_destroy_allowed();
         assert_eq!(core.destroy_now_refusal(), None);
+    }
+
+    #[test]
+    fn summon_queues_during_close_requested_to_destroyed_gap() {
+        let core = core_for_urls();
+        core.begin_destroy();
+        assert!(core.take_destroy_allowed());
+        core.set_destroy_closing(true);
+        // Window handle can briefly linger before WindowEvent::Destroyed;
+        // summon must queue instead of reviving the dying window.
+        assert!(core.queue_summon_if_destroying());
+        assert!(core.summon_pending.load(Ordering::SeqCst));
+        core.set_destroy_closing(false);
+        assert!(!core.queue_summon_if_destroying());
     }
 
     #[test]

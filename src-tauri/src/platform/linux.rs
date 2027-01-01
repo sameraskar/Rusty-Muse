@@ -775,6 +775,19 @@ fn handle_web_process_terminated(app: &AppHandle, reason: webkit2gtk::WebProcess
     }
 }
 
+/// Shows, unminimizes, and focuses the window on Linux.
+pub fn raise_window_foreground(window: &WebviewWindow) {
+    if let Err(error) = window.unminimize() {
+        log::warn!("could not unminimize the window: {error}");
+    }
+    if let Err(error) = window.show() {
+        log::warn!("could not show the window: {error}");
+    }
+    if let Err(error) = window.set_focus() {
+        log::warn!("could not focus the window: {error}");
+    }
+}
+
 /// Walks the widget tree for the WebView widget.
 fn find_webview<C: IsA<gtk::Container>>(container: &C) -> Option<webkit2gtk::WebView> {
     for child in container.children() {
