@@ -1772,14 +1772,49 @@ mod tests {
         assert!(reconnect_html.contains("<title>Rusty Muse tunnel reconnect needed</title>"));
     }
 
-    // A16-04: stable release.yml must verify Windows PE ProductName and
-    // transparent Design 2 icon, and NSIS fallback must match unquoted DisplayIcon.
+    // A16-04 + R21-01/R21-02: stable release.yml must verify Windows PE
+    // ProductName, Design 2 icon, beta tag exclusion, job guard, AppRun env
+    // guard, and repo hygiene rules across all workflows.
     #[test]
     fn release_workflow_and_nsis_hook_verify_pe_and_unquoted_legacy_uninstall() {
         let release_yml = include_str!("../../.github/workflows/release.yml");
+        let build_yml = include_str!("../../.github/workflows/build.yml");
+        let beta_yml = include_str!("../../.github/workflows/beta-release.yml");
+        let gitignore = include_str!("../../.gitignore");
+        let changelog = include_str!("../../CHANGELOG.md");
+
         assert!(
             release_yml.contains("Verify Windows exe ProductName and Design 2 icon resource"),
             "release.yml must verify Windows PE ProductName and Design 2 icon"
+        );
+        assert!(
+            release_yml.contains("!v*-beta.*")
+                && release_yml.contains("!contains(github.ref_name, '-beta.')"),
+            "release.yml must exclude beta tags and guard jobs"
+        );
+        for (name, wf) in [
+            ("build.yml", build_yml),
+            ("beta-release.yml", beta_yml),
+            ("release.yml", release_yml),
+        ] {
+            assert!(
+                wf.contains("AppImage AppRun env override guard:"),
+                "{name} must guard AppImage AppRun env overrides"
+            );
+            assert!(
+                wf.contains("tracked tool or local-notes files are forbidden"),
+                "{name} must block tracked tool dot folders"
+            );
+        }
+        assert!(
+            !gitignore.contains("!/.mlai/CONVENTIONS.md")
+                && gitignore.contains("/.mlai/")
+                && gitignore.contains("/.local-notes/"),
+            ".gitignore must ignore .mlai and .local-notes without exceptions"
+        );
+        assert!(
+            !changelog.contains("AUDIT-beta") && !changelog.contains("carbon.md"),
+            "CHANGELOG.md must not contain internal audit report or model names"
         );
         let nsh = include_str!("../windows/installer-hooks.nsh");
         assert!(

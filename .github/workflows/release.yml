@@ -48,6 +48,22 @@ jobs:
             echo "::error::package-lock.json is intentionally absent in this repository"
             exit 1
           fi
+          dash=$(printf '\342\200\224')
+          offenders=$(git ls-files -z | xargs -0 env LC_ALL=C grep -lIF -- "$dash" || true)
+          if [ -n "$offenders" ]; then
+            echo "::error::em dash (U+2014) found in: $offenders"
+            exit 1
+          fi
+          tool_files=$(git ls-files | grep -E '^\.(mlai|kiro|antigravity|agents|cursor|codex|claude|gemini|aider|continue|windsurf|trae|local-notes)/' || true)
+          if [ -n "$tool_files" ]; then
+            echo "::error::tracked tool or local-notes files are forbidden: $tool_files"
+            exit 1
+          fi
+          fp_hits=$(git ls-files -- 'CHANGELOG.md' 'docs/releases/*.md' 'README.md' 'SECURITY.md' 'TESTING.md' 'TESTING-LINUX.md' '.gitignore' | xargs -r grep -nE 'AUDIT-beta[0-9]+-carbon|REAUDIT-beta[0-9]+' || true)
+          if [ -n "$fp_hits" ]; then
+            echo "::error::internal audit report or model names found in tracked files: $fp_hits"
+            exit 1
+          fi
 
           version="${tag#v}"
           package_version=$(node -p "require('./package.json').version")
@@ -224,6 +240,16 @@ jobs:
           (cd "$tmpdir" && "$OLDPWD/$appimage" --appimage-extract > /dev/null)
           test -x "$tmpdir/squashfs-root/usr/bin/muse-wrapper"
           file "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -q ELF
+          test -x "$tmpdir/squashfs-root/AppRun"
+          echo "AppImage AppRun env override guard:"
+          if grep -nE '^[[:space:]]*(export[[:space:]]+)?(GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|WEBKIT_DISABLE_COMPOSITING_MODE|__NV_DISABLE_EXPLICIT_SYNC)=' "$tmpdir/squashfs-root/AppRun"; then
+            echo "::error::AppImage AppRun must not hardcode GDK_BACKEND or WEBKIT_DISABLE_* overrides"
+            exit 1
+          fi
+          if [ -d "$tmpdir/squashfs-root/apprun-hooks" ] && grep -rnE '^[[:space:]]*(export[[:space:]]+)?(GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|WEBKIT_DISABLE_COMPOSITING_MODE|__NV_DISABLE_EXPLICIT_SYNC)=' "$tmpdir/squashfs-root/apprun-hooks"; then
+            echo "::error::AppImage apprun-hooks must not hardcode GDK_BACKEND or WEBKIT_DISABLE_* overrides"
+            exit 1
+          fi
           app_desktop=$(find "$tmpdir/squashfs-root/usr/share/applications" -maxdepth 1 -name '*.desktop' -print -quit)
           test -n "$app_desktop"
           grep -qx 'Name=Rusty Muse' "$app_desktop"
@@ -232,8 +258,8 @@ jobs:
           test -s "$tmpdir/squashfs-root/usr/share/icons/hicolor/32x32/apps/muse-wrapper.png"
           echo "glibc floor check (objdump max GLIBC symbol):"
           objdump -T "$tmpdir/squashfs-root/usr/bin/muse-wrapper" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
-          echo "bundled GStreamer / WebKit libraries:"
-          find "$tmpdir/squashfs-root" -name '*gst*.so*' -o -name '*webkit2gtk*.so*' | sort | head -n 40 || true
+          echo "bundled GStreamer / WebKit / display libraries:"
+          find "$tmpdir/squashfs-root" \( -name '*gst*.so*' -o -name '*webkit2gtk*.so*' -o -name 'WebKitWebProcess' -o -name '*wayland*.so*' -o -name '*libEGL*.so*' -o -name '*libgbm*.so*' \) | sort | head -n 50 || true
 
       - name: Install the deb and check package contents and shared libraries
         if: matrix.os == 'ubuntu-22.04'

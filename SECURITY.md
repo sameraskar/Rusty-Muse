@@ -245,9 +245,10 @@ is useful, but read it first and remove anything personal.
     Rusty Options, the update popup, the reconnect popup, an approval dialog
     or the kill switch confirmation is open. The window count covers open
     windows, not visible ones, so a minimized Rusty Options, update or
-    reconnect window still blocks screenshots. Rusty Options and the reconnect popup
-    show tokens masked; **Show** reveals one for 30 seconds or until the
-    window loses focus, and **Copy** never unmasks it. A screenshot is capped
+    reconnect window still blocks screenshots. Rusty Options shows tokens masked;
+    **Show** reveals one for 30 seconds or until the window loses focus, and
+    **Copy** never unmasks it. The reconnect popup never receives, displays or
+    copies any token. A screenshot is capped
     at 8 MB of PNG data and downscaled to fit.
   - **Approvals** left unanswered for 120 seconds close as Deny and are
     audited. Every approval records the kill switch epoch when it opens; an

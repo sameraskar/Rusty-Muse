@@ -31,7 +31,7 @@ separate, independent project with its own focus:
     to Cloudflare. While turned on, the connection starts again at every launch.
 - **Rust based.** Built with Rust, Tauri v2 and the WebView2 runtime that
   Windows already ships, so there is no bundled Chromium.
-- **Light.** The installer is about 2.7 MB. With **Enable destroy** ticked, the
+- **Light.** The installer is about 3 MB. With **Enable destroy** ticked, the
   hidden app falls to a shell of about 7.4 MB.
 - **Fewer permissions.** By default the page gets no access to your local
   files and no control of your PC. Nothing is asked beyond sign-in; on
@@ -347,8 +347,11 @@ section describes Linux beta behavior and the shared beta release downloads.
   the Utility category, with icons at 16, 32, 64, 128, 256 and 512 pixels and
   the declared dependencies `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
   `libayatana-appindicator3-1` and `librsvg2-2`.
-- **Engine**: Tauri v2 with WebKitGTK, using the WebKitGTK runtime your
-  distribution ships.
+- **Engine**: Tauri v2 with WebKitGTK. The `.deb` package uses the WebKitGTK
+  runtime your distribution ships; the AppImage bundles Ubuntu 22.04
+  `libwebkit2gtk-4.1.so.0`, `WebKitWebProcess`, and Wayland runtime libraries
+  (`libwayland-cursor`, `libwayland-egl`, `libwayland-server`) alongside GStreamer
+  libraries, while loading host GPU drivers (`libEGL`/`libgbm`).
 - **Same config and defaults as Windows**: config keys and their defaults are
   the ones in the Configuration section, stored in
   `~/.config/com.samer.musewrapper/config.json`, logs in
@@ -630,7 +633,7 @@ automatically (while a disabled tunnel stays disabled):
 - **Quick tunnel (default)**: the quick-tunnel Connector URL changes while your
   persistent bearer token stays the same. The URL-only handoff popup shows live
   startup progress, then presents the new Connector URL with a one-click **Copy
-  URL** button and `Paste this link to Mira. Token unchanged, do not paste
+  link** button and `Paste this link to Mira. Token unchanged, do not paste
   token.` (the bearer token is never shown or copied in the handoff popup). If
   the popup is not visible when Ready arrives, a notification fires with no
   token and no URL, and **Open tunnel link** in the tray menu opens the popup.
@@ -640,7 +643,7 @@ automatically (while a disabled tunnel stays disabled):
 
 The popup shows only once: the marker is cleared as soon as startup prepares
 it, and closing the popup never alters your `tunnel_enabled` setting (only
-**Stop tunnel** / **Cancel** / **Remove** in **Rusty Options** or the **Kill
+**Turn off connection** / **Cancel download** / **Remove helper tool** in **Rusty Options** or the **Kill
 Switch** disables it).
 
 The installer signature is verified against a public key compiled into the app
@@ -707,6 +710,8 @@ defaults instead of failing.
 | `computer_use.trust_cooldown_until` | number or null | `null` | Unix epoch seconds until which Trusted chat stays off, set to 30 minutes after a kill switch. |
 | `tunnel_enabled` | boolean | `false` | Built-in Cloudflare tunnel (named or quick fallback). While `true`, the tunnel starts again at every launch once the bridge runs and the verified `cloudflared` is in place. |
 | `tunnel_hostname` | string or null | `null` | Optional public hostname for a Cloudflare named tunnel (`https://<hostname>/mcp`). Combined with the stored tunnel token (`tunnel-token.secret`) it provides a fixed Connector URL across restarts and updates; blank or invalid values sanitize to `null`. |
+| `install_id` | string or null | `null` | Persistent random RFC 4122 UUID v4 generated once when you choose **Connect once with the cloud**, sent only to `provision.inventads.com` so re-provisioning returns the same hostname. |
+| `tunnel_provisioned` | boolean | `false` | `true` when `tunnel_hostname` was provisioned by the Rusty Muse cloud service; `false` for manual own-domain setup or quick mode. |
 | `tunnel_auto_copy_url` | boolean | `false` | Optional: automatically copy the new quick-tunnel Connector URL (URL only, never the bearer token) to the clipboard when a quick tunnel reaches Ready. Ignored in stable named-endpoint mode and when the tunnel is disabled. |
 | `tunnel_reconnect_pending` | string or null | `null` | Version whose install stopped a running tunnel. Written before the update installs, cleared at startup (popup skipped when a stable named endpoint is active). |
 

@@ -38,6 +38,18 @@ jobs:
             done <<< "$offenders"
             status=1
           fi
+          tool_files=$(git ls-files | grep -E '^\.(mlai|kiro|antigravity|agents|cursor|codex|claude|gemini|aider|continue|windsurf|trae|local-notes)/' || true)
+          if [ -n "$tool_files" ]; then
+            echo "::error::tracked tool or local-notes files are forbidden:"
+            echo "$tool_files"
+            status=1
+          fi
+          fp_hits=$(git ls-files -- 'CHANGELOG.md' 'docs/releases/*.md' 'README.md' 'SECURITY.md' 'TESTING.md' 'TESTING-LINUX.md' '.gitignore' | xargs -r grep -nE 'AUDIT-beta[0-9]+-carbon|REAUDIT-beta[0-9]+' || true)
+          if [ -n "$fp_hits" ]; then
+            echo "::error::internal audit report or model names found in tracked files:"
+            echo "$fp_hits"
+            status=1
+          fi
           exit "$status"
 
       - name: Set up Node
@@ -201,6 +213,18 @@ jobs:
             while IFS= read -r file; do
               echo "::error file=$file::em dash (U+2014) found; use a comma, a colon or two sentences"
             done <<< "$offenders"
+            status=1
+          fi
+          tool_files=$(git ls-files | grep -E '^\.(mlai|kiro|antigravity|agents|cursor|codex|claude|gemini|aider|continue|windsurf|trae|local-notes)/' || true)
+          if [ -n "$tool_files" ]; then
+            echo "::error::tracked tool or local-notes files are forbidden:"
+            echo "$tool_files"
+            status=1
+          fi
+          fp_hits=$(git ls-files -- 'CHANGELOG.md' 'docs/releases/*.md' 'README.md' 'SECURITY.md' 'TESTING.md' 'TESTING-LINUX.md' '.gitignore' | xargs -r grep -nE 'AUDIT-beta[0-9]+-carbon|REAUDIT-beta[0-9]+' || true)
+          if [ -n "$fp_hits" ]; then
+            echo "::error::internal audit report or model names found in tracked files:"
+            echo "$fp_hits"
             status=1
           fi
           exit "$status"

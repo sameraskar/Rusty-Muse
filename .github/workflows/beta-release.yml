@@ -51,6 +51,22 @@ jobs:
             echo "::error::package-lock.json is intentionally absent in this repository"
             exit 1
           fi
+          dash=$(printf '\342\200\224')
+          offenders=$(git ls-files -z | xargs -0 env LC_ALL=C grep -lIF -- "$dash" || true)
+          if [ -n "$offenders" ]; then
+            echo "::error::em dash (U+2014) found in: $offenders"
+            exit 1
+          fi
+          tool_files=$(git ls-files | grep -E '^\.(mlai|kiro|antigravity|agents|cursor|codex|claude|gemini|aider|continue|windsurf|trae|local-notes)/' || true)
+          if [ -n "$tool_files" ]; then
+            echo "::error::tracked tool or local-notes files are forbidden: $tool_files"
+            exit 1
+          fi
+          fp_hits=$(git ls-files -- 'CHANGELOG.md' 'docs/releases/*.md' 'README.md' 'SECURITY.md' 'TESTING.md' 'TESTING-LINUX.md' '.gitignore' | xargs -r grep -nE 'AUDIT-beta[0-9]+-carbon|REAUDIT-beta[0-9]+' || true)
+          if [ -n "$fp_hits" ]; then
+            echo "::error::internal audit report or model names found in tracked files: $fp_hits"
+            exit 1
+          fi
 
           version="${tag#v}"
           package_version=$(node -p "require('./package.json').version")

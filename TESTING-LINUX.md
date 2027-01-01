@@ -80,7 +80,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 
 | Step | Expect | Result |
 | --- | --- | --- |
-| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Download complete dialog, Zoom, Check for updates, Check for updates automatically, Save log for support, Open Downloads folder, Destroy now, Rusty Options, Kill Switch (Confirm; 2x Emergency Stop), Quit Rusty Muse | |
+| Right click the tray icon | Menu items match Windows: Open Rusty Muse, Screenshot to clipboard, Enable destroy, Start with desktop, Download complete dialog, Zoom, Check for updates, Check for updates automatically, Save log for support, Open Downloads folder, Destroy now, Open tunnel link, Rusty Options, Kill Switch (Confirm; 2x Emergency Stop), Quit Rusty Muse | |
 | Close the window with X | App keeps running, stays in the tray | |
 | Left click the tray icon (AppIndicator) | Under AppIndicator on Linux, left-clicking opens the tray menu (unlike Windows where it toggles visibility). Use **Open Rusty Muse** or `Ctrl+Alt+M` on X11 to show/hide | |
 | On GNOME without the AppIndicator extension | Intended behaviour (checked via D-Bus `StatusNotifierWatcher` at startup), pending this hardware check: no tray icon appears, the log notes no `StatusNotifierWatcher` on D-Bus, the app still opens a working window, closing the window quits the app instead of hiding it, and on X11 `Ctrl+Alt+M` only brings the window forward | |
@@ -579,7 +579,7 @@ result:
 - **Built-in tunnel**: disabled by default (zero download, zero tunnel). When
   enabled in **Rusty Options**, downloads pinned `cloudflared 2026.12.2`
   (~39 MB), verifies SHA-256, and retries health checks for up to 96 seconds
-  with DoH fallback, keeping the tunnel alive as **Ready (local DNS warning)**
+  with DoH fallback, keeping the tunnel alive as **Ready (local lookup delay)**
   if local DNS lags. While enabled it starts again at every launch. The bridge
   bearer token persists in `~/.config/com.samer.musewrapper/bridge-token.secret`
   (mode `0600`) until rotated or revoked by the Kill Switch. Configuring a

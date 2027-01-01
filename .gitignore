@@ -1,23 +1,22 @@
-# ML AI harness state, never committed, except the conventions file the team shares
-/.mlai/*
-!/.mlai/CONVENTIONS.md
+# Tool state and local agent/IDE folders, never committed
+/.mlai/
+/.kiro/
+/.antigravity/
+/.agents/
+/.cursor/
+/.codex/
+/.claude/
+/.gemini/
+/.aider/
+/.continue/
+/.windsurf/
+/.trae/
+/.local-notes/
 
 # Local spec and audit notes, never committed
-/.kiro/
-/AUDIT-beta4-deep.md
-/REAUDIT-beta5.md
-/REAUDIT-beta6.md
-/REAUDIT-beta7.md
-/REAUDIT-beta8.md
-/REAUDIT-beta9.md
-/AUDIT-beta9-carbon.md
-/REAUDIT-beta10.md
-/AUDIT-beta10-carbon.md
-/REAUDIT-beta11.md
-/AUDIT-beta11-carbon.md
-/REAUDIT-beta12.md
-/AUDIT-beta12-carbon.md
-/REAUDIT-beta13.md
+/AUDIT-*.md
+/REAUDIT-*.md
+/REVIEW-*.md
 
 # Rust and Tauri build output
 /target/

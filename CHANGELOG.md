@@ -248,7 +248,7 @@ morph animation (Design 1 to Design 2). Stable Windows `1.1.6` and
   (`SPI_GETCLIENTAREAANIMATION`) and Linux (`gtk-enable-animations`).
 
 ## [1.2.0-beta.13] - 2026-12-26
-Beta update fixing both findings A12-01 and A12-02 from `AUDIT-beta12-carbon.md`.
+Beta update fixing both findings A12-01 and A12-02 from the `beta.12` read-only audit.
 Stable Windows `1.1.6` and `latest.json` remain untouched.
 - A12-01: set `bundle.windows.nsis.installerIcon` and `uninstallerIcon` to
   `icons/icon.ico` in `src-tauri/tauri.conf.json` so the Windows NSIS setup
@@ -261,7 +261,7 @@ Stable Windows `1.1.6` and `latest.json` remain untouched.
   `release.yml`.
 
 ## [1.2.0-beta.12] - 2026-12-26
-Beta update fixing every finding A11-01 and A11-02 from `AUDIT-beta11-carbon.md`
+Beta update fixing every finding A11-01 and A11-02 from the `beta.11` deep audit
 and shipping the new Rusty Muse orange-red `R` icon set across Windows and
 Linux. Stable Windows `1.1.6` and `latest.json` remain untouched.
 - A11-01: file bridge strips trailing path separators (preserving `/` and drive
@@ -284,7 +284,7 @@ Linux. Stable Windows `1.1.6` and `latest.json` remain untouched.
   `256x256@2`, `512x512` hicolor icons).
 
 ## [1.2.0-beta.11] - 2026-12-26
-Beta update fixing every finding A10-01 to A10-08 from `AUDIT-beta10-carbon.md`.
+Beta update fixing every finding A10-01 to A10-08 from the `beta.10` deep audit.
 Stable Windows `1.1.6` and `latest.json` remain untouched.
 - A10-01: file bridge rejects symlink or reparse grant roots, re-runs
   `is_denied_grant_path` at runtime and in `Config::sanitize` against Rusty
@@ -320,7 +320,7 @@ Stable Windows `1.1.6` and `latest.json` remain untouched.
   version alignment via unit tests.
 
 ## [1.2.0-beta.10] - 2026-12-25
-Beta update fixing every finding F-01 to F-13 from `AUDIT-beta9-carbon.md`.
+Beta update fixing every finding F-01 to F-13 from the `beta.9` deep audit.
 Stable Windows `1.1.6` and `latest.json` remain untouched.
 - F-01: file bridge rejects dangling symlinks on missing-leaf resolution and
   refuses opening symlink/reparse targets directly in non-atomic chunk writes.
@@ -368,7 +368,7 @@ Stable Windows `1.1.6` and `latest.json` remain untouched.
 
 ## [1.2.0-beta.9] - 2026-12-24
 Beta update allowing `computer_run_command` while Rusty Muse's chat window is
-foreground and fixing Q-01 to Q-03 from `REAUDIT-beta8.md`. Stable Windows
+foreground and fixing Q-01 to Q-03 from the `beta.8` re-audit. Stable Windows
 `1.1.6` and `latest.json` remain untouched.
 - `computer_run_command` own-window exemption: added `decide_run_command_gate`
   and `gate_command`, removing only the own-window foreground refusal for
