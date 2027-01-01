@@ -258,6 +258,7 @@ impl AppCore {
     }
     /// Reads `destroy_allowed` under the phase lock, so the read cannot land
     /// between the phase moving to Destroying and the flag being set (B12, M1).
+    #[cfg(test)]
     pub fn destroy_in_flight(&self) -> bool {
         let _phase = self.phase.lock().expect("phase lock");
         self.destroy_allowed.load(Ordering::SeqCst)
