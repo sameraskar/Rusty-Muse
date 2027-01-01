@@ -719,6 +719,31 @@ pub fn destroy_now(app: &AppHandle) {
     destroy_window(app);
 }
 
+/// Sets crash-rebuild state under the phase lock. `destroy_closing` and
+/// `crash_rebuilding` are armed only when a live window handle exists to emit
+/// `WindowEvent::Destroyed`; otherwise a rebuild starts cleanly with neither flag set.
+pub fn prepare_crash_rebuild(core: &AppCore, window_present: bool) {
+    let mut phase = core.phase.lock().expect("phase lock");
+    core.destroy_allowed.store(false, Ordering::SeqCst);
+    core.destroy_closing.store(window_present, Ordering::SeqCst);
+    core.crash_rebuilding.store(window_present, Ordering::SeqCst);
+    core.summon_pending.store(false, Ordering::SeqCst);
+    core.rebuild_pending.store(false, Ordering::SeqCst);
+    *phase = Phase::Destroying;
+}
+
+/// Clears `destroy_closing` and `crash_rebuilding` when a rebuild exits
+/// (success, error, timeout, or spawn failure), and resets `phase` to
+/// `Phase::Destroyed` if creation did not succeed.
+pub fn finish_rebuild_attempt(core: &AppCore, created_ok: bool) {
+    let mut phase = core.phase.lock().expect("phase lock");
+    core.destroy_closing.store(false, Ordering::SeqCst);
+    core.crash_rebuilding.store(false, Ordering::SeqCst);
+    if !created_ok {
+        *phase = Phase::Destroyed;
+    }
+}
+
 /// WebView2's browser process died (failure kind 0). The window cannot show a
 /// page again, so it is destroyed and rebuilt on the last recorded muse.ai page
 /// (N2, 1.1.4), with the window state saved first (B7). The download counter and
@@ -728,22 +753,18 @@ pub fn rebuild_after_process_failure(app: &AppHandle) {
     let core = app.state::<AppCore>();
     save_window_state(app);
     let previous = core.phase_now();
-    core.clear_destroy_allowed();
-    core.set_destroy_closing(true);
-    core.set_crash_rebuilding(true);
-    core.summon_pending.store(false, Ordering::SeqCst);
-    core.rebuild_pending.store(false, Ordering::SeqCst);
     downloads::window_destroyed();
-    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+    let window = app.get_webview_window(WINDOW_LABEL);
+    prepare_crash_rebuild(&core, window.is_some());
+    if let Some(window) = window {
         let unfocused = previous == Phase::Visible && !window.is_focused().unwrap_or(true);
         REBUILD_WITHOUT_FOCUS.store(unfocused, Ordering::SeqCst);
         if let Err(error) = window.destroy() {
             // The failed window may take itself away; the rebuild waits for it
-            // either way.
+            // either way, and clears the flags on completion or timeout.
             log::warn!("could not destroy the failed window: {error}");
         }
     }
-    core.set_phase(Phase::Destroying);
     rebuild_window(app, rebuild_target(previous));
 }
 
@@ -760,25 +781,36 @@ fn rebuild_window(app: &AppHandle, target: RebuildTarget) {
             while handle.get_webview_window(WINDOW_LABEL).is_some() {
                 if std::time::Instant::now() > deadline {
                     log::warn!("the old window is still registered, so the rebuild stops");
+                    finish_rebuild_attempt(&handle.state::<AppCore>(), false);
                     return;
                 }
                 thread::sleep(Duration::from_millis(25));
             }
             let creator = handle.clone();
             let queued = handle.run_on_main_thread(move || {
-                let phase = creator.state::<AppCore>().phase_now();
+                let core = creator.state::<AppCore>();
+                let phase = core.phase_now();
                 let target = effective_rebuild_target(target, phase);
-                if let Err(error) = create_window_in(&creator, target) {
-                    log::error!("could not rebuild the window: {error}");
-                    creator.state::<AppCore>().set_phase(Phase::Destroyed);
+                let ok = match create_window_in(&creator, target) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::error!("could not rebuild the window: {error}");
+                        false
+                    }
+                };
+                finish_rebuild_attempt(&core, ok);
+                if ok && core.summon_pending.swap(false, Ordering::SeqCst) {
+                    summon(&creator);
                 }
             });
             if let Err(error) = queued {
                 log::error!("could not queue the window rebuild: {error}");
+                finish_rebuild_attempt(&handle.state::<AppCore>(), false);
             }
         });
     if let Err(error) = spawned {
         log::error!("could not start the rebuild thread: {error}");
+        finish_rebuild_attempt(&app.state::<AppCore>(), false);
     }
 }
 
@@ -915,8 +947,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let core = app.state::<AppCore>();
-            if core.take_destroy_allowed() {
-                core.set_destroy_closing(true);
+            if core.take_destroy_allowed_and_mark_closing() {
                 save_window_state(app);
                 crate::icon_anim::on_window_destroyed();
                 *core.phase.lock().expect("phase lock") = Phase::Destroyed;
@@ -1212,12 +1243,69 @@ mod tests {
         // point must queue instead of showing the closing window.
         assert!(core.destroy_in_flight());
         assert_eq!(core.phase_now(), Phase::Destroying);
-        assert!(core.take_destroy_allowed());
+        assert!(core.take_destroy_allowed_and_mark_closing());
         assert!(!core.destroy_in_flight());
+        assert!(core.destroy_in_progress());
+        core.set_destroy_closing(false);
+        assert!(!core.destroy_in_progress());
         // R21-05: a failed recreate must reset phase back to Destroyed.
         core.set_phase(Phase::Visible);
         finish_recreate_result(&core, false);
         assert_eq!(core.phase_now(), Phase::Destroyed);
+    }
+
+    #[test]
+    fn crash_rebuild_flags_stay_clear_without_window_and_clear_on_finish() {
+        let core = AppCore {
+            paths: crate::state::Paths {
+                profile_gpu_on: std::path::PathBuf::new(),
+                profile_gpu_off: std::path::PathBuf::new(),
+                config_file: std::path::PathBuf::new(),
+            },
+            downloads_dir: std::path::PathBuf::new(),
+            config: Mutex::new(Config {
+                destroy_enabled: true,
+                ..Config::default()
+            }),
+            phase: Mutex::new(Phase::Visible),
+            hidden_since: Mutex::new(None),
+            destroy_allowed: AtomicBool::new(true),
+            destroy_closing: AtomicBool::new(false),
+            crash_rebuilding: AtomicBool::new(false),
+            summon_pending: AtomicBool::new(true),
+            rebuild_target: Mutex::new(None),
+            rebuild_pending: AtomicBool::new(true),
+        };
+
+        // Already-gone window must not arm destroy_closing or crash_rebuilding.
+        prepare_crash_rebuild(&core, false);
+        assert!(!core.destroy_closing.load(Ordering::SeqCst));
+        assert!(!core.crash_rebuilding.load(Ordering::SeqCst));
+        assert!(!core.destroy_in_progress());
+        assert_eq!(core.phase_now(), Phase::Destroying);
+
+        // Live window arms both flags; failed/timed-out rebuild clears both and
+        // resets phase to Destroyed so future summons are never suppressed.
+        prepare_crash_rebuild(&core, true);
+        assert!(core.destroy_closing.load(Ordering::SeqCst));
+        assert!(core.crash_rebuilding.load(Ordering::SeqCst));
+        assert_eq!(
+            core.destroy_now_refusal(),
+            Some("a destroy is already closing the window")
+        );
+        finish_rebuild_attempt(&core, false);
+        assert!(!core.destroy_closing.load(Ordering::SeqCst));
+        assert!(!core.crash_rebuilding.load(Ordering::SeqCst));
+        assert!(!core.queue_summon_if_destroying());
+        assert_eq!(core.phase_now(), Phase::Destroyed);
+
+        // Successful rebuild clears both flags while preserving the new phase.
+        prepare_crash_rebuild(&core, true);
+        core.set_phase(Phase::Visible);
+        finish_rebuild_attempt(&core, true);
+        assert!(!core.destroy_closing.load(Ordering::SeqCst));
+        assert!(!core.crash_rebuilding.load(Ordering::SeqCst));
+        assert_eq!(core.phase_now(), Phase::Visible);
     }
 
     #[test]

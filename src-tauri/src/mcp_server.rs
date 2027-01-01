@@ -1886,9 +1886,18 @@ mod tests {
                 expires_at_epoch: None,
             });
 
-        assert_eq!(authenticate_token(Some(""), TEST_TOKEN, &cfg, 200), Err("unauthorized"));
-        assert_eq!(authenticate_token(Some("   "), TEST_TOKEN, &cfg, 200), Err("unauthorized"));
-        assert_eq!(authenticate_token(Some(""), "", &Config::default(), 200), Err("unauthorized"));
+        assert_eq!(
+            authenticate_token(Some(""), TEST_TOKEN, &cfg, 200),
+            Err("unauthorized")
+        );
+        assert_eq!(
+            authenticate_token(Some("   "), TEST_TOKEN, &cfg, 200),
+            Err("unauthorized")
+        );
+        assert_eq!(
+            authenticate_token(Some(""), "", &Config::default(), 200),
+            Err("unauthorized")
+        );
         let active = authenticate_token(
             Some("valid-side-chat-token-0123456789abcdef"),
             TEST_TOKEN,

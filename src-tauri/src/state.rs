@@ -263,12 +263,23 @@ impl AppCore {
         self.destroy_allowed.load(Ordering::SeqCst)
     }
 
-    /// Clears `destroy_allowed` under the phase lock and returns what it was.
-    /// The close handler uses this so a user close and a destroy starting on
-    /// another thread agree about who owns the close (B12).
-    pub fn take_destroy_allowed(&self) -> bool {
+    /// Atomically clears `destroy_allowed` and marks `destroy_closing` under
+    /// the phase lock so a concurrent summon cannot slip between the two flags.
+    pub fn take_destroy_allowed_and_mark_closing(&self) -> bool {
         let _phase = self.phase.lock().expect("phase lock");
-        self.destroy_allowed.swap(false, Ordering::SeqCst)
+        if self.destroy_allowed.swap(false, Ordering::SeqCst) {
+            self.destroy_closing.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// True while a destroy is either authorized or waiting for
+    /// `WindowEvent::Destroyed`.
+    pub fn destroy_in_progress(&self) -> bool {
+        let _phase = self.phase.lock().expect("phase lock");
+        self.destroy_allowed.load(Ordering::SeqCst) || self.destroy_closing.load(Ordering::SeqCst)
     }
 
     /// Clears `destroy_allowed` under the phase lock, for a destroy that failed
@@ -281,10 +292,6 @@ impl AppCore {
     pub fn set_destroy_closing(&self, closing: bool) {
         let _phase = self.phase.lock().expect("phase lock");
         self.destroy_closing.store(closing, Ordering::SeqCst);
-    }
-
-    pub fn set_crash_rebuilding(&self, active: bool) {
-        self.crash_rebuilding.store(active, Ordering::SeqCst);
     }
 
     pub fn take_crash_rebuilding(&self) -> bool {
@@ -315,7 +322,7 @@ impl AppCore {
         if !self.config_snapshot().destroy_enabled {
             return Some("destroy is disabled");
         }
-        if self.destroy_in_flight() {
+        if self.destroy_in_progress() {
             return Some("a destroy is already closing the window");
         }
         None
@@ -543,7 +550,14 @@ mod tests {
             core.destroy_now_refusal(),
             Some("a destroy is already closing the window")
         );
-        core.clear_destroy_allowed();
+        // After CloseRequested atomically flips destroy_allowed -> destroy_closing,
+        // a second Destroy now must still be refused until Destroyed clears it.
+        assert!(core.take_destroy_allowed_and_mark_closing());
+        assert_eq!(
+            core.destroy_now_refusal(),
+            Some("a destroy is already closing the window")
+        );
+        core.set_destroy_closing(false);
         assert_eq!(core.destroy_now_refusal(), None);
     }
 
@@ -551,8 +565,8 @@ mod tests {
     fn summon_queues_during_close_requested_to_destroyed_gap() {
         let core = core_for_urls();
         core.begin_destroy();
-        assert!(core.take_destroy_allowed());
-        core.set_destroy_closing(true);
+        assert!(core.take_destroy_allowed_and_mark_closing());
+        assert!(!core.destroy_in_flight());
         // Window handle can briefly linger before WindowEvent::Destroyed;
         // summon must queue instead of reviving the dying window.
         assert!(core.queue_summon_if_destroying());

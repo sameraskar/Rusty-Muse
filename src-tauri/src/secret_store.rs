@@ -578,7 +578,10 @@ mod tests {
         let (dropped, _) = migrate_and_hydrate_trusted_chats(dir.path(), &mut loaded_active);
         assert_eq!(dropped, 0);
         assert_eq!(loaded_active.computer_use.trusted_chats.len(), 1);
-        assert_eq!(loaded_active.computer_use.trusted_chats[0].token, "tok-keep-1");
+        assert_eq!(
+            loaded_active.computer_use.trusted_chats[0].token,
+            "tok-keep-1"
+        );
         assert!(exists(dir.path(), "trusted-chat-keep-1"));
         assert!(!exists(dir.path(), "trusted-chat-orphan-2"));
         assert!(exists(dir.path(), BEARER_SECRET));
