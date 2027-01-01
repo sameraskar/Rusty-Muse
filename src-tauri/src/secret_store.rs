@@ -110,7 +110,10 @@ pub fn prune_orphaned_trusted_chat_secrets(dir: &Path, config: &crate::config::C
     };
     let mut removed = 0usize;
     for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_file() || kind.is_symlink()) {
+        if !entry
+            .file_type()
+            .is_ok_and(|kind| kind.is_file() || kind.is_symlink())
+        {
             continue;
         }
         let file_name = entry.file_name();

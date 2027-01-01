@@ -726,7 +726,8 @@ pub fn prepare_crash_rebuild(core: &AppCore, window_present: bool) {
     let mut phase = core.phase.lock().expect("phase lock");
     core.destroy_allowed.store(false, Ordering::SeqCst);
     core.destroy_closing.store(window_present, Ordering::SeqCst);
-    core.crash_rebuilding.store(window_present, Ordering::SeqCst);
+    core.crash_rebuilding
+        .store(window_present, Ordering::SeqCst);
     core.summon_pending.store(false, Ordering::SeqCst);
     core.rebuild_pending.store(false, Ordering::SeqCst);
     *phase = Phase::Destroying;
