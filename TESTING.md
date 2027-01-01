@@ -6,7 +6,7 @@ weight against the frozen bar below. It is written for a tester, not a developer
 nothing here needs a command prompt except where it says so.
 
 Current stable release on `main`: `1.1.6` (`Muse_1.1.6_x64-setup.exe`).
-Current beta branch: `1.2.0-beta.22` (`Rusty-Muse-1.2.0-beta.22-Windows-x64-setup.exe`).
+Current beta branch: `1.2.0-beta.23` (`Rusty-Muse-1.2.0-beta.23-Windows-x64-setup.exe`).
 
 ## Frozen v1 regression bar
 
@@ -113,6 +113,20 @@ the audit items they close.
 | 1.1.4-D (B10 remainder) | Start a draft in a chat, then click a plain `facebook.com` or `instagram.com` link in the chat body (no new window) | The default browser opens it, the chat and the draft stay, and the log names the host |
 | 1.1.4-E (M8) | In the page's DevTools console, run `window.open('https://github.com/')` programmatically | The log line reads `new window requested origin=https://github.com user_initiated=false`. 1.1.4 only records the flag; whether to ignore gesture-less opens is decided from this test before any behaviour change |
 | 1.1.4-F (B20, mixed scales) | With the 1.1.3-J setup, move the window between monitors of different scales, quit, start | The window returns to its last position on the right monitor at every scale; nothing recentres |
+
+## Owner machine tests for 1.2.0-beta.23
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.23-Windows-x64-setup.exe` (or via signed auto-update
+from `1.2.0-beta.22`) and record pass or fail only after running them. Earlier
+open beta rows stay part of the gate and remain **not run**.
+
+| Check | How | Expected | Status |
+| --- | --- | --- | --- |
+| beta.23-A (Config downgrade prunes orphan secret file) | Create a side-chat token at `trusted_chat`, quit, edit `config.json` to set `computer_use.level` to `"off"`, relaunch, and inspect the config folder | `trusted-chat-<id>.secret` is removed from disk; `bridge-token.secret` stays intact; old side-chat token returns HTTP `401` | not run |
+| beta.23-B (Crash rebuild and rapid destroy-summon) | With **Enable destroy** on, trigger WebView2 crash rebuild and also press `Ctrl+Alt+M` during destroy close; repeat **Destroy now** quickly | No stuck hidden/missing window; **Destroy now** ignores duplicate triggers while closing; window returns cleanly | not run |
+| beta.23-C (Update popup light-mode error contrast) | Inspect `ui/update.html` error state in Windows Light mode (or check CSS token) | Error message renders in high-contrast `#a52218` on `#fffdf9` (6.26:1), matching `reconnect.html` | not run |
+| beta.23-D (OneDrive folder chunked write) | Optional if using OneDrive: grant a hydrated OneDrive folder with `read_write_ask` and run a chunked offset `fs_write_file` | Chunked write succeeds on a hydrated cloud-placeholder file while symlinks/junctions remain refused | not run |
 
 ## Owner machine tests for 1.2.0-beta.22
 
@@ -417,7 +431,7 @@ the check. The beta.4 rows below that are still open stay part of the gate.
 
 ## Before you start
 
-1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.22-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
+1. Install `Muse_1.1.6_x64-setup.exe` (stable) or `Rusty-Muse-1.2.0-beta.23-Windows-x64-setup.exe` (beta). If Windows shows the blue SmartScreen
    box, choose **More info**, then **Run anyway**. It appears because the
    installer is not code signed.
 2. Turn notifications on: **Settings**, **System**, **Notifications**. Find

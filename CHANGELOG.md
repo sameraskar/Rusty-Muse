@@ -3,6 +3,41 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.23] - 2027-01-01
+Fixes all findings `R22-01` through `R22-06` from the `1.2.0-beta.22`
+re-audit (`6777b45`): orphaned Trusted chat secret pruning, crash-rebuild
+lifecycle flag cleanup and atomic close handling, explicit empty-token auth
+rejection, light-mode update error contrast, Windows OneDrive reparse-tag
+handling for chunked writes, and `.deb`-only `.desktop` Safe Mode CI
+verification plus Linux tray checklist alignment. Stable `1.1.6`,
+`latest.json`, bundle identifier, binary name, and icon morph remain untouched.
+- Secret pruning and auth hardening: `migrate_and_hydrate_trusted_chats` now
+  prunes orphaned `trusted-chat-<id>.secret` files on startup (including after
+  a config-file downgrade away from `trusted_chat`), `AppCore::update_config`
+  deletes secret files for sessions cleared when leaving `trusted_chat`, and
+  `mcp_server::authenticate_token` explicitly rejects empty or whitespace
+  bearer/expected/session tokens (`R22-01`, `R22-03`).
+- Window lifecycle and close safety: `CloseRequested` now uses atomic
+  `take_destroy_allowed_and_mark_closing`, `destroy_now_refusal` also blocks
+  while `destroy_closing` is set, and `prepare_crash_rebuild` /
+  `finish_rebuild_attempt` ensure `destroy_closing` and `crash_rebuilding` are
+  only armed when a live window handle exists and always clear on rebuild
+  success, error, timeout, or spawn failure (`R22-02`).
+- Update popup error contrast: replaced hardcoded `#ef4444` in `ui/update.html`
+  with theme-aware `--error` tokens (`#f87171` dark / `#a52218` light,
+  6.26:1 contrast in both themes) (`R22-04`).
+- Windows chunked writes: `open_chunk_write_nofollow` now inspects the opened
+  handle's reparse tag via `GetFileInformationByHandleEx`, blocking symlinks,
+  junctions, AppExecLinks, name-surrogate tags, and tag `0` while allowing
+  non-redirecting cloud placeholders such as OneDrive (`R22-05`).
+- Linux packaging and docs: `.github/workflows/build.yml`,
+  `beta-release.yml`, and `release.yml` now verify `[Desktop Action SafeMode]`
+  and `Exec=... --safe-mode` in the built `.deb`; docs clarify that the
+  `.desktop` right-click **Launch in Safe Mode** action is `.deb`-only
+  (AppImage uses tray **Restart in safe mode** or `--safe-mode`); fixed
+  `TESTING-LINUX.md` tray checklist label to **Open connection link**
+  (`R22-06`).
+
 ## [1.2.0-beta.22] - 2027-01-01
 Fixes all findings from the `2027-01-01` pre-`1.2.0` audit on `beta`
 (`8243793`): repo hygiene and workflow guards, bridge and file security
