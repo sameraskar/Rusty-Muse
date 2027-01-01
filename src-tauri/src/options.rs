@@ -928,12 +928,25 @@ pub fn options_tunnel_action(
 /// an empty token clear it. Otherwise both are validated; an empty token keeps
 /// the one already stored. The token goes only to the secret store and is
 /// never logged, audited or returned. A running tunnel restarts in the new mode.
+/// Guard preventing the "Use my own connection" Clear button from silently
+/// wiping an active cloud-provisioned endpoint unless explicitly confirmed.
+pub fn clear_stable_endpoint_allowed(config: &config::Config, force_clear_cloud: bool) -> Result<(), String> {
+    if config.tunnel_provisioned && config.tunnel_hostname.is_some() && !force_clear_cloud {
+        return Err(
+            "Your permanent cloud connection is active above. Use Private quick connection to switch off the cloud."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn options_set_stable_endpoint(
     window: WebviewWindow,
     app: AppHandle,
     hostname: String,
     token: String,
+    force_clear_cloud: Option<bool>,
 ) -> Result<OptionsSnapshot, String> {
     ensure_options_window(window.label())?;
     let Some(dir) = tunnel::config_dir(&app) else {
@@ -942,6 +955,8 @@ pub fn options_set_stable_endpoint(
     let hostname = hostname.trim();
     let token = token.trim();
     if hostname.is_empty() && token.is_empty() {
+        let current = app.state::<AppCore>().config_snapshot();
+        clear_stable_endpoint_allowed(&current, force_clear_cloud.unwrap_or(false))?;
         windowing::change_config(&app, |config| {
             config.tunnel_hostname = None;
             config.tunnel_provisioned = false;
@@ -1433,6 +1448,53 @@ mod tests {
     }
 
     #[test]
+    fn clear_own_endpoint_cannot_silently_wipe_cloud_connection() {
+        let mut cfg = config::Config::default();
+        assert!(clear_stable_endpoint_allowed(&cfg, false).is_ok());
+        cfg.tunnel_provisioned = true;
+        cfg.tunnel_hostname = Some("u-abc123.inventads.com".to_string());
+        assert!(clear_stable_endpoint_allowed(&cfg, false).is_err());
+        assert!(clear_stable_endpoint_allowed(&cfg, true).is_ok());
+    }
+
+    #[test]
+    fn options_ui_a11y_bauhaus_theme_and_plain_words() {
+        let html = include_str!("../../ui/options.html");
+        let js = include_str!("../../ui/options.js");
+        let rec_html = include_str!("../../ui/reconnect.html");
+        let rec_js = include_str!("../../ui/reconnect.js");
+        let upd_html = include_str!("../../ui/update.html");
+        let off_html = include_str!("../../ui/offline.html");
+        for (name, doc) in [
+            ("options.html", html),
+            ("reconnect.html", rec_html),
+            ("update.html", upd_html),
+            ("offline.html", off_html),
+        ] {
+            assert!(doc.contains("<main"), "{name} must have a <main> landmark");
+            assert!(
+                doc.contains(":focus-visible"),
+                "{name} must style :focus-visible"
+            );
+            assert!(
+                doc.contains("prefers-color-scheme: light"),
+                "{name} must include light theme"
+            );
+            assert!(
+                doc.contains("#b53f16") && !doc.contains("#3b82f6"),
+                "{name} must use Bauhaus copper accent instead of generic blue"
+            );
+        }
+        assert!(html.contains("prefers-reduced-motion: reduce"));
+        assert!(html.contains(r#"aria-label="Side chat name""#));
+        assert!(html.contains(r#"aria-label="Side chat expiry""#));
+        assert!(!html.contains("Mira") && !rec_html.contains("Mira") && !rec_js.contains("Mira"));
+        assert!(js.contains(r#"tunnel.state !== "disabled""#));
+        assert!(js.contains("clearBtn.disabled = !isOwnStable"));
+        assert!(js.contains("if (fieldId) clearDirty(fieldId);"));
+    }
+
+    #[test]
     fn tunnel_error_state_offers_direct_retry_in_options_ui() {
         let options_js = include_str!("../../ui/options.js");
         assert!(
@@ -1836,7 +1898,7 @@ mod tests {
         assert!(include_str!("../../ui/options.html").contains("<title>Rusty Options</title>"));
         assert!(include_str!("../../ui/update.html").contains("<title>Rusty Muse Update</title>"));
         let reconnect_html = include_str!("../../ui/reconnect.html");
-        assert!(reconnect_html.contains("<title>Rusty Muse tunnel reconnect needed</title>"));
+        assert!(reconnect_html.contains("<title>Rusty Muse needs to reconnect</title>"));
     }
 
     // A16-04 + R21-01/R21-02: stable release.yml must verify Windows PE

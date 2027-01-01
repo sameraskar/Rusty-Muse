@@ -3,37 +3,46 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Rusty Muse tunnel reconnect needed</title>
+    <title>Rusty Muse needs to reconnect</title>
     <style>
       :root {
-        --bg: #0f141b;
-        --surface: #171f2a;
-        --border: #2a3748;
-        --text: #eef2f6;
-        --muted: #b0bccb;
-        --accent: #3b82f6;
-        --accent-hover: #2563eb;
-        --btn-sec-bg: #243142;
-        --btn-sec-hover: #304156;
-        --code-bg: #0c1117;
-        --focus: #93c5fd;
+        color-scheme: dark light;
+        --bg: #141210;
+        --surface: #1d1a17;
+        --border: #7c6d60;
+        --border-soft: #3c352f;
+        --text: #f3ede6;
+        --muted: #b8aa9d;
+        --accent: #b53f16;
+        --accent-hover: #973311;
+        --btn-sec-bg: #332c26;
+        --btn-sec-hover: #423931;
+        --code-bg: #12100e;
+        --focus: #f4a476;
         --error: #f87171;
       }
 
       @media (prefers-color-scheme: light) {
         :root {
-          --bg: #f6f8fb;
-          --surface: #ffffff;
-          --border: #d0d7e2;
-          --text: #111827;
-          --muted: #4b5563;
-          --accent: #2563eb;
-          --accent-hover: #1d4ed8;
-          --btn-sec-bg: #e5e7eb;
-          --btn-sec-hover: #d1d5db;
-          --code-bg: #eff3f8;
-          --focus: #1d4ed8;
-          --error: #b91c1c;
+          --bg: #f6f1eb;
+          --surface: #fffdf9;
+          --border: #8a7c6e;
+          --border-soft: #d4c9bc;
+          --text: #1c1815;
+          --muted: #5c5147;
+          --accent: #a63811;
+          --accent-hover: #862c0d;
+          --btn-sec-bg: #e4dbd0;
+          --btn-sec-hover: #d8cdc0;
+          --code-bg: #efe8df;
+          --focus: #9a330f;
+          --error: #a52218;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
         }
       }
 
@@ -199,7 +208,7 @@
 
       <section class="card" aria-labelledby="title">
         <p id="message">
-          Rusty Muse restarted your private quick connection with a new link. Paste this link to Mira.
+          Rusty Muse restarted your private quick connection with a new link. Paste this link into Muse.
           Token unchanged, do not paste token.
         </p>
         <p id="status" class="status" role="status" aria-live="polite">Starting your connection...</p>
@@ -213,7 +222,7 @@
             </div>
           </div>
           <p id="guidance" style="margin-top: 12px">
-            Paste this link to Mira. Token unchanged, do not paste token.
+            Paste this link into Muse. Token unchanged, do not paste token.
           </p>
           <p id="auto-copy-status" class="status" role="status" hidden></p>
         </div>

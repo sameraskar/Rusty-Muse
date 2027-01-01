@@ -32,10 +32,10 @@ const RECONNECT_PAGE: &str = "http://tauri.localhost/reconnect.html";
 #[cfg(target_os = "linux")]
 const RECONNECT_PAGE: &str = "tauri://localhost/reconnect.html";
 
-const POPUP_TITLE: &str = "Rusty Muse tunnel reconnect needed";
+const POPUP_TITLE: &str = "Rusty Muse needs to reconnect";
 
 /// Exact URL-only handoff instruction shown in reconnect UI and Options.
-pub const HANDOFF_GUIDANCE: &str = "Paste this link to Mira. Token unchanged, do not paste token.";
+pub const HANDOFF_GUIDANCE: &str = "Paste this link into Muse. Token unchanged, do not paste token.";
 
 /// Plain-word pointer to the permanent cloud connection shown on quick reconnect.
 pub const CONNECT_ONCE_TIP: &str = "To stop pasting a new link after every restart, open Rusty \
@@ -212,7 +212,7 @@ pub fn show_on_startup(app: &AppHandle) {
 }
 
 /// Opens or focuses the URL-only reconnect handoff popup when a quick tunnel
-/// reaches Ready (after restart, update, or clicking Open tunnel link).
+/// reaches Ready (after restart, update, or clicking Open connection link).
 pub fn open_for_ready(app: &AppHandle) {
     reset_dismissed_early();
     let version = VERSION
@@ -625,7 +625,7 @@ mod tests {
     }
 
     // beta.19: URL handoff popup must be URL-only (no bearer token field or copy)
-    // and carry the clear Mira handoff guidance.
+    // and carry the clear Muse handoff guidance.
     #[test]
     fn reconnect_ui_is_url_only_and_never_exposes_bearer_token() {
         let html = include_str!("../../ui/reconnect.html");
@@ -655,7 +655,7 @@ mod tests {
         );
         assert!(
             html.contains(HANDOFF_GUIDANCE) && js.contains(HANDOFF_GUIDANCE),
-            "reconnect UI must show the exact Mira URL-only handoff guidance"
+            "reconnect UI must show the exact Muse URL-only handoff guidance"
         );
         let redacted = crate::logging::redact(&format!("Authorization: Bearer {fake_token}"));
         assert!(

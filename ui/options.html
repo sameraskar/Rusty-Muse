@@ -6,62 +6,148 @@
     <title>Rusty Options</title>
     <style>
       :root {
-        --bg: #0f141b;
-        --panel: #171f29;
-        --border: #2a3646;
-        --text: #e8edf2;
-        --muted: #9aa7b6;
-        --accent: #3b82f6;
-        --accent-hover: #2563eb;
-        --danger: #dc2626;
-        --danger-hover: #b91c1c;
-        --warn-bg: #2a2112;
-        --warn-border: #8a5a10;
-        --warn-text: #f6c453;
+        color-scheme: dark light;
+        --bg: #141210;
+        --panel: #1d1a17;
+        --panel-alt: #24201c;
+        --border: #3c352f;
+        --border-strong: #7c6d60;
+        --text: #f3ede6;
+        --muted: #b8aa9d;
+        --accent: #b53f16;
+        --accent-hover: #973311;
+        --accent-soft: #2e1d16;
+        --accent-text: #f29d72;
+        --btn-sec-bg: #332c26;
+        --btn-sec-hover: #423931;
+        --badge-bg: #352b23;
+        --badge-text: #f3ede6;
+        --danger: #b42318;
+        --danger-hover: #911d14;
+        --danger-text: #f87171;
+        --ok-border: #3d9a62;
+        --focus: #f4a476;
+        --warn-bg: #2b2113;
+        --warn-border: #a6741e;
+        --warn-text: #f8d27d;
+        --code-bg: #12100e;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f6f1eb;
+          --panel: #fffdf9;
+          --panel-alt: #efe8df;
+          --border: #d4c9bc;
+          --border-strong: #8a7c6e;
+          --text: #1c1815;
+          --muted: #5c5147;
+          --accent: #a63811;
+          --accent-hover: #862c0d;
+          --accent-soft: #faece5;
+          --accent-text: #94300e;
+          --btn-sec-bg: #e4dbd0;
+          --btn-sec-hover: #d8cdc0;
+          --badge-bg: #ebe2d7;
+          --badge-text: #1c1815;
+          --danger: #a52218;
+          --danger-hover: #851a12;
+          --danger-text: #a52218;
+          --ok-border: #207043;
+          --focus: #9a330f;
+          --warn-bg: #fdf5e4;
+          --warn-border: #9a6c16;
+          --warn-text: #6a480b;
+          --code-bg: #efe8df;
+        }
       }
       * {
         box-sizing: border-box;
       }
+      html {
+        scroll-behavior: smooth;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
       body {
         margin: 0;
-        padding: 18px;
+        padding: 20px;
         background: var(--bg);
         color: var(--text);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        font-size: 13px;
-        line-height: 1.45;
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      .page-header {
+        border-top: 4px solid var(--accent);
+        padding-top: 12px;
+        margin-bottom: 12px;
       }
       h1 {
         margin: 0 0 4px 0;
-        font-size: 20px;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
       }
       .subtitle {
         color: var(--muted);
-        margin-bottom: 14px;
+        margin: 0;
+      }
+      .section-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 12px 0;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+      .section-nav a {
+        color: var(--text);
+        background: var(--btn-sec-bg);
+        text-decoration: none;
+        padding: 5px 10px;
+        border-radius: 4px;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .section-nav a:hover {
+        background: var(--btn-sec-hover);
       }
       .status {
         min-height: 20px;
         margin-bottom: 12px;
-        color: #7cc4ff;
+        color: var(--accent-text);
+        font-weight: 500;
       }
       section {
         background: var(--panel);
         border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 14px 16px;
+        border-radius: 6px;
+        padding: 16px 18px;
         margin-bottom: 14px;
       }
       h2 {
-        margin: 0 0 10px 0;
-        font-size: 14px;
-        font-weight: 600;
+        margin: 0 0 12px 0;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
       }
       .row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        margin: 8px 0;
+        margin: 9px 0;
       }
       .row label {
         flex: 1;
@@ -70,26 +156,31 @@
         background: var(--warn-bg);
         border: 1px solid var(--warn-border);
         color: var(--warn-text);
-        border-radius: 6px;
+        border-radius: 4px;
         padding: 8px 10px;
-        font-size: 12px;
+        font-size: 12.5px;
         margin-top: 8px;
       }
       .muted {
         color: var(--muted);
-        font-size: 12px;
+        font-size: 12.5px;
       }
       select,
       input[type="number"],
       input[type="text"],
       input[type="password"],
       textarea {
-        background: #0d1218;
+        background: var(--code-bg);
         color: var(--text);
-        border: 1px solid var(--border);
-        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        border-radius: 4px;
         padding: 6px 8px;
         font-size: 13px;
+      }
+      input:disabled,
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
       }
       textarea {
         width: 100%;
@@ -99,29 +190,34 @@
       }
       button {
         background: var(--accent);
-        color: #fff;
+        color: #ffffff;
         border: none;
-        border-radius: 6px;
-        padding: 6px 12px;
-        font-size: 12px;
+        border-radius: 4px;
+        padding: 7px 12px;
+        font-size: 12.5px;
         font-weight: 600;
         cursor: pointer;
       }
-      button:hover {
+      button:hover:not(:disabled) {
         background: var(--accent-hover);
       }
       button.secondary {
-        background: #253141;
+        background: var(--btn-sec-bg);
         color: var(--text);
       }
-      button.secondary:hover {
-        background: #314155;
+      button.secondary:hover:not(:disabled) {
+        background: var(--btn-sec-hover);
       }
       button.danger {
         background: var(--danger);
+        color: #ffffff;
       }
-      button.danger:hover {
+      button.danger:hover:not(:disabled) {
         background: var(--danger-hover);
+      }
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
       }
       .actions {
         display: flex;
@@ -139,10 +235,10 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        background: #0d1218;
+        background: var(--code-bg);
         border: 1px solid var(--border);
-        border-radius: 6px;
-        padding: 5px 8px;
+        border-radius: 4px;
+        padding: 6px 8px;
         margin-bottom: 6px;
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 12px;
@@ -150,34 +246,35 @@
       pre.audit {
         margin: 8px 0 0 0;
         padding: 8px;
-        background: #0d1218;
+        background: var(--code-bg);
         border: 1px solid var(--border);
-        border-radius: 6px;
+        border-radius: 4px;
         max-height: 180px;
         overflow: auto;
-        font-size: 11px;
+        font-size: 11.5px;
         white-space: pre-wrap;
         word-break: break-word;
       }
       .badge {
         display: inline-block;
         padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 11px;
-        background: #223042;
-        color: #cfe1f5;
+        border-radius: 3px;
+        font-size: 11.5px;
+        font-weight: 600;
+        background: var(--badge-bg);
+        color: var(--badge-text);
       }
       code {
-        background: #0d1218;
+        background: var(--code-bg);
         padding: 1px 4px;
-        border-radius: 4px;
+        border-radius: 3px;
       }
       .progress-wrap {
         width: 100%;
         height: 10px;
-        background: #0d1218;
-        border: 1px solid var(--border);
-        border-radius: 999px;
+        background: var(--code-bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 3px;
         overflow: hidden;
         margin-top: 8px;
       }
@@ -191,7 +288,7 @@
         margin: 8px 0 0 18px;
         padding: 0;
         color: var(--muted);
-        font-size: 12px;
+        font-size: 12.5px;
       }
       .steps li {
         margin: 3px 0;
@@ -209,17 +306,19 @@
         margin-top: 12px;
       }
       .choice-card {
-        background: #101720;
+        background: var(--panel-alt);
         border: 1px solid var(--border);
-        border-radius: 8px;
+        border-radius: 5px;
         padding: 12px 14px;
       }
       .choice-card.recommended {
+        border-left: 4px solid var(--accent);
         border-color: var(--accent);
-        background: #111c2b;
+        background: var(--accent-soft);
       }
       .choice-card.active {
-        border-color: #22c55e;
+        border-color: var(--ok-border);
+        border-width: 2px;
       }
       .choice-header {
         display: flex;
@@ -234,374 +333,399 @@
         font-size: 13px;
         color: var(--text);
       }
+      .warn-line {
+        color: var(--warn-text);
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        border-radius: 4px;
+        padding: 6px 8px;
+      }
     </style>
   </head>
   <body>
-    <h1>Rusty Options</h1>
-    <div class="subtitle">
-      Local settings for Rusty Muse. The remote muse.ai window has zero access to this page or its commands.
-    </div>
-    <div id="status" class="status" role="status" aria-live="polite"></div>
-
-    <section>
-      <h2>Updates</h2>
-      <div class="row">
-        <span>Version</span>
-        <span class="badge" id="version-badge">...</span>
-      </div>
-      <div class="row">
-        <span>Package mode</span>
-        <span class="muted" id="install-mode">...</span>
-      </div>
-      <div class="row">
-        <label for="update-channel">Update channel</label>
-        <select id="update-channel">
-          <option value="stable">Stable (latest.json)</option>
-          <option value="beta">Beta (beta-latest.json)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="update-auto">Check for updates automatically</label>
-        <input id="update-auto" type="checkbox" />
-      </div>
-      <div class="actions">
-        <button id="check-updates" type="button">Check now</button>
-      </div>
-      <p class="muted">
-        Switching from Beta to Stable stays forward-only: automatic updates wait until a stable release newer than your beta version ships.
-      </p>
-    </section>
-
-    <section>
-      <h2>Window and memory</h2>
-      <div class="row">
-        <label for="destroy-enabled">Enable destroy (drops hidden webview to small shell after threshold)</label>
-        <input id="destroy-enabled" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="hidden-threshold">Hidden threshold (minutes, 1 to 1440)</label>
-        <input id="hidden-threshold" type="number" min="1" max="1440" />
-      </div>
-      <div class="row">
-        <label for="start-with-system">Start with Windows / desktop</label>
-        <input id="start-with-system" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="zoom-factor">Page zoom</label>
-        <div class="actions" style="margin-top: 0">
-          <select id="zoom-factor">
-            <option value="0.8">80%</option>
-            <option value="1">100%</option>
-            <option value="1.1">110%</option>
-            <option value="1.25">125%</option>
-            <option value="1.5">150%</option>
-            <option value="1.75">175%</option>
-            <option value="2">200%</option>
-            <option value="2.25">225%</option>
-            <option value="2.5">250%</option>
-          </select>
-          <button id="zoom-reset" class="secondary" type="button">Reset</button>
-        </div>
-      </div>
-      <div class="row">
-        <label for="download-dialog">Show download complete dialog</label>
-        <input id="download-dialog" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="icon-animation">Animate tray and taskbar icon (startup, hover and hourly morph)</label>
-        <input id="icon-animation" type="checkbox" />
-      </div>
-      <div id="reduced-motion-note" class="muted" style="display: none">
-        System reduced motion is currently active, so icon animation stays paused on the static icon.
-      </div>
-      <div class="row">
-        <label for="gpu-acceleration">GPU hardware acceleration</label>
-        <input id="gpu-acceleration" type="checkbox" />
-      </div>
-      <div class="note">
-        Changing GPU acceleration requires restarting Rusty Muse. GPU-off mode uses a separate profile folder, so sign in to muse.ai once in that mode.
-      </div>
-      <div id="linux-safe-mode-group" style="display: none">
-        <div class="row">
-          <label for="linux-safe-mode">Linux safe mode (software rendering and XWayland fallback)</label>
-          <input id="linux-safe-mode" type="checkbox" />
-        </div>
-        <div id="linux-render-summary" class="muted"></div>
-        <div class="note">
-          Opt-in fallback for Linux compositors or GPU drivers showing black bands, blank screens, or repeated resets. Takes effect on restart (or launch with <code>--safe-mode</code>). Keeps your normal sign-in profile.
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>Folders and support</h2>
-      <div class="actions">
-        <button id="open-downloads" class="secondary" type="button">Open Downloads folder</button>
-        <button id="open-config" class="secondary" type="button">Open config folder</button>
-        <button id="save-log" class="secondary" type="button">Save log for support</button>
-      </div>
-    </section>
-
-    <section>
-      <h2>File access (disabled by default)</h2>
-      <div class="row">
-        <label for="file-access-level">Access level</label>
-        <select id="file-access-level">
-          <option value="off">Off (no listener, no access)</option>
-          <option value="read_only">Read-only (granted folders only)</option>
-          <option value="read_write_ask">Read + Write (granted folders only)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="file-approval-default">Write approval default (allowed maximum by default)</label>
-        <select id="file-approval-default">
-          <option value="allow">Allow (direct write inside grant)</option>
-          <option value="ask">Ask (native approval per write, default Deny)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="file-show-dotfiles">Show generic dotfiles (credential files like .env / .ssh always blocked)</label>
-        <input id="file-show-dotfiles" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="file-follow-symlinks">Allow symlinks resolving inside the granted folder</label>
-        <input id="file-follow-symlinks" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="file-chunked-transfer">Chunked large file read/write (offset, limit, total, next_offset, eof)</label>
-        <input id="file-chunked-transfer" type="checkbox" />
-      </div>
-      <div class="row">
-        <label for="file-max-file-mb">Max file size (MB, 1 to 25; default 25 MB)</label>
-        <input id="file-max-file-mb" type="number" min="1" max="25" />
-      </div>
-      <div class="row">
-        <label for="file-max-chunk-mb">Max chunk size (MB, 1 to 5; default 5 MB)</label>
-        <input id="file-max-chunk-mb" type="number" min="1" max="5" />
-      </div>
-      <div class="row">
-        <label for="mcp-port">Local MCP port (127.0.0.1 only)</label>
-        <input id="mcp-port" type="number" min="1024" max="65535" />
-      </div>
-      <div class="row">
-        <span>MCP server status</span>
-        <span class="badge" id="mcp-status">Stopped (zero listeners)</span>
-      </div>
-      <div class="row">
-        <span>Local endpoint</span>
-        <code id="mcp-endpoint">http://127.0.0.1:38451/mcp</code>
-      </div>
-      <div id="token-row" class="row" style="display: none">
-        <label for="mcp-token">Access token</label>
-        <div class="actions" style="margin-top: 0">
-          <input id="mcp-token" type="password" autocomplete="off" readonly />
-          <button id="show-token" class="secondary" type="button" aria-controls="mcp-token">Show</button>
-          <button id="copy-token" class="secondary" type="button">Copy</button>
-          <button id="rotate-token" class="secondary" type="button">Rotate token</button>
-        </div>
-      </div>
-      <div class="actions">
-        <button id="add-folder" type="button">Add folder...</button>
-      </div>
-      <ul id="folder-list" class="folder-list"></ul>
-      <p class="muted">
-        To connect muse.ai to this computer, choose a connection option below. Rusty Muse turns nothing on until you choose it here.
-      </p>
-    </section>
-
-    <section id="connection-section">
-      <h2>Connect to Muse (optional)</h2>
-      <div class="row">
-        <span>Connection status</span>
-        <span class="badge" id="tunnel-status">Off</span>
-      </div>
-      <p id="tunnel-detail" class="muted">
-        Off by default. Nothing is downloaded and nothing connects until you choose an option below.
-      </p>
-      <div id="tunnel-progress-wrap" class="progress-wrap" style="display: none">
-        <div id="tunnel-progress-bar" class="progress-bar"></div>
-      </div>
-      <div class="actions">
-        <button id="tunnel-toggle" type="button" aria-describedby="tunnel-autostart-note">Turn on connection</button>
-        <button id="tunnel-cancel" class="secondary" type="button" style="display: none">Cancel download</button>
-        <button id="tunnel-remove" class="secondary" type="button" style="display: none">Remove helper tool</button>
-      </div>
-      <p id="tunnel-autostart-note" class="muted">
-        While turned on, this connection starts automatically whenever Rusty Muse opens.
-      </p>
-      <div id="tunnel-ready-panel" style="display: none; margin-top: 12px">
-        <div class="row">
-          <label for="tunnel-connector-url">Connector link (paste into muse.ai)</label>
-          <div class="actions" style="margin-top: 0; flex: 2">
-            <input id="tunnel-connector-url" class="copy-field" type="text" readonly />
-            <button id="copy-tunnel-url" class="secondary" type="button">Copy link</button>
-          </div>
-        </div>
-        <p id="tunnel-handoff-note" class="muted" style="display: none">
-          Paste this link to Mira. Token unchanged, do not paste token.
+    <main>
+      <header class="page-header">
+        <h1>Rusty Options</h1>
+        <p class="subtitle">
+          Local settings for Rusty Muse. The muse.ai window cannot reach this page or its commands.
         </p>
-        <div class="row">
-          <label for="tunnel-bearer-token">Access token</label>
-          <div class="actions" style="margin-top: 0; flex: 2">
-            <input id="tunnel-bearer-token" class="copy-field" type="password" autocomplete="off" readonly />
-            <button id="show-tunnel-token" class="secondary" type="button" aria-controls="tunnel-bearer-token">Show</button>
-            <button id="copy-tunnel-token" class="secondary" type="button">Copy token</button>
-          </div>
-        </div>
-        <ol class="steps">
-          <li>Open <strong>muse.ai</strong> and go to <strong>Settings, Connectors, Add custom connector</strong>.</li>
-          <li>Paste the <strong>Connector link</strong> above and choose token authentication.</li>
-          <li>Paste the <strong>Access token</strong> above, save, and test the connection.</li>
-        </ol>
-      </div>
-      <p id="tunnel-url-rotates" class="muted" role="status" style="display: none; color: #f0c674"></p>
+      </header>
+      <nav class="section-nav" aria-label="Settings sections">
+        <a href="#connection-section">Connect</a>
+        <a href="#updates-section">Updates</a>
+        <a href="#window-section">Window</a>
+        <a href="#files-section">Files</a>
+        <a href="#computer-section">Computer use</a>
+        <a href="#safety-section">Safety &amp; log</a>
+      </nav>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
 
-      <div class="choice-list" role="group" aria-label="Connection choices">
-        <div id="choice-cloud" class="choice-card recommended">
-          <div class="choice-header">
-            <strong>Connect once with the cloud (recommended)</strong>
-            <span id="choice-cloud-badge" class="badge" style="display: none">Active</span>
-          </div>
-          <p class="choice-lead">
-            <strong>Connect once through our cloud service and stay connected. Closing and reopening Rusty will not interrupt the connection, and you will not have to paste anything again. Needs internet.</strong>
-          </p>
-          <p id="cloud-connected-note" class="muted" style="display: none">
-            Your permanent cloud connection is set up and ready. No access code needed.
-          </p>
-          <div id="cloud-gate-box">
-            <p class="muted" style="margin: 6px 0">
-              During the beta, an access code is required for early testers.
-            </p>
-            <div class="row">
-              <label for="cloud-invite-code">Access code</label>
-              <div class="actions" style="margin-top: 0; flex: 2">
-                <input id="cloud-invite-code" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="Enter your access code" />
-                <button id="cloud-connect" type="button">Connect once</button>
-              </div>
+      <section id="connection-section">
+        <h2>Connect to Muse (optional)</h2>
+        <div class="row">
+          <span>Connection status</span>
+          <span class="badge" id="tunnel-status">Off</span>
+        </div>
+        <p id="tunnel-detail" class="muted">
+          Off by default. Nothing is downloaded and nothing connects until you choose an option below.
+        </p>
+        <div id="tunnel-progress-wrap" class="progress-wrap" style="display: none">
+          <div id="tunnel-progress-bar" class="progress-bar"></div>
+        </div>
+        <div class="actions">
+          <button id="tunnel-toggle" type="button" aria-describedby="tunnel-autostart-note">Turn on connection</button>
+          <button id="tunnel-cancel" class="secondary" type="button" style="display: none">Cancel download</button>
+          <button id="tunnel-remove" class="secondary" type="button" style="display: none">Remove helper tool</button>
+        </div>
+        <p id="tunnel-autostart-note" class="muted">
+          While turned on, this connection starts automatically whenever Rusty Muse opens.
+        </p>
+        <div id="tunnel-ready-panel" style="display: none; margin-top: 12px">
+          <div class="row">
+            <label for="tunnel-connector-url">Connector link (paste into muse.ai)</label>
+            <div class="actions" style="margin-top: 0; flex: 2">
+              <input id="tunnel-connector-url" class="copy-field" type="text" readonly />
+              <button id="copy-tunnel-url" class="secondary" type="button">Copy link</button>
             </div>
           </div>
-          <p id="cloud-status" class="muted" role="status" aria-live="polite"></p>
-        </div>
-
-        <div id="choice-quick" class="choice-card">
-          <div class="choice-header">
-            <strong>Private quick connection</strong>
-            <span id="choice-quick-badge" class="badge" style="display: none">Active</span>
-          </div>
-          <p class="muted" style="margin: 6px 0">
-            Nothing leaves this computer except the connection itself, but the address changes every time Rusty restarts, so you will paste a new link into Muse after every restart.
-          </p>
-          <div class="actions">
-            <button id="quick-connect" class="secondary" type="button">Use private quick connection</button>
-          </div>
-          <div class="row" style="margin-top: 8px">
-            <label for="tunnel-auto-copy">Auto-copy new quick link when ready (link only, never token)</label>
-            <input id="tunnel-auto-copy" type="checkbox" />
-          </div>
-          <p id="tunnel-autocopy-status" class="muted" role="status" style="display: none"></p>
-        </div>
-
-        <div id="choice-own" class="choice-card">
-          <div class="choice-header">
-            <strong>Use my own connection</strong>
-            <span id="choice-own-badge" class="badge" style="display: none">Active</span>
-          </div>
-          <p class="muted" style="margin: 6px 0">
-            For advanced users. Create your own Cloudflare tunnel, or an equivalent server setup, point its public hostname at Rusty on this computer (<code id="stable-service-url">http://127.0.0.1:...</code>), then paste that hostname and the tunnel token here. You manage the domain, the tunnel and its security yourself.
+          <p id="tunnel-handoff-note" class="muted" style="display: none">
+            Paste this link into Muse. Token unchanged, do not paste token.
           </p>
           <div class="row">
-            <label for="stable-hostname">Public hostname</label>
-            <input id="stable-hostname" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.example.com" />
+            <label for="tunnel-bearer-token">Access token</label>
+            <div class="actions" style="margin-top: 0; flex: 2">
+              <input id="tunnel-bearer-token" class="copy-field" type="password" autocomplete="off" readonly />
+              <button id="show-tunnel-token" class="secondary" type="button" aria-controls="tunnel-bearer-token">Show</button>
+              <button id="copy-tunnel-token" class="secondary" type="button">Copy token</button>
+            </div>
           </div>
-          <div class="row">
-            <label for="stable-token">Tunnel token</label>
-            <input id="stable-token" class="copy-field" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the tunnel token" />
-          </div>
-          <div class="actions">
-            <button id="stable-save" type="button">Save</button>
-            <button id="stable-clear" class="secondary" type="button">Clear</button>
-          </div>
-          <p class="muted" style="margin: 6px 0 0 0">
-            Connector link once saved: <code id="stable-connector-url">https://&lt;hostname&gt;/mcp</code>
-          </p>
-          <p id="stable-status" class="muted" role="status"></p>
+          <ol class="steps">
+            <li>Open <strong>muse.ai</strong> and go to <strong>Settings, Connectors, Add custom connector</strong>.</li>
+            <li>Paste the <strong>Connector link</strong> above and choose token authentication.</li>
+            <li>Paste the <strong>Access token</strong> above, save, and test the connection.</li>
+          </ol>
         </div>
-      </div>
+        <p id="tunnel-url-rotates" class="muted warn-line" role="status" style="display: none"></p>
 
-      <p class="muted" style="margin-top: 10px">
-        Helper tool version: <span id="tunnel-version">...</span>
-      </p>
-    </section>
+        <div class="choice-list" role="group" aria-label="Connection choices">
+          <div id="choice-cloud" class="choice-card recommended">
+            <div class="choice-header">
+              <strong>Connect once with the cloud (recommended)</strong>
+              <span id="choice-cloud-badge" class="badge" style="display: none">Active</span>
+            </div>
+            <p class="choice-lead">
+              <strong>Connect once through our cloud service and stay connected. Closing and reopening Rusty will not interrupt the connection, and you will not have to paste anything again. Needs internet.</strong>
+            </p>
+            <p id="cloud-connected-note" class="muted" style="display: none">
+              Your permanent cloud connection is set up and ready. No access code needed.
+            </p>
+            <div id="cloud-gate-box">
+              <p class="muted" style="margin: 6px 0">
+                During the beta, an access code is required for early testers.
+              </p>
+              <div class="row">
+                <label for="cloud-invite-code">Access code</label>
+                <div class="actions" style="margin-top: 0; flex: 2">
+                  <input id="cloud-invite-code" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="Enter your access code" />
+                  <button id="cloud-connect" type="button">Connect once</button>
+                </div>
+              </div>
+            </div>
+            <p id="cloud-status" class="muted" role="status" aria-live="polite"></p>
+          </div>
 
-    <section>
-      <h2>Computer use (disabled by default)</h2>
-      <div class="row">
-        <label for="computer-use-level">Control level</label>
-        <select id="computer-use-level">
-          <option value="off">Off (no tools exposed)</option>
-          <option value="observe_only">Observe only (screenshot)</option>
-          <option value="ask_every_action">Ask every action (native approval)</option>
-          <option value="trusted_allowlist">Trusted session (app allowlist)</option>
-          <option value="trusted_chat">Trusted chat (all non-denied apps)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="computer-trusted-expiry">Trusted chat expiry</label>
-        <select id="computer-trusted-expiry">
-          <option value="30m">30 minutes</option>
-          <option value="2h">2 hours</option>
-          <option value="forever">Forever (until revoke, kill switch, or leaving Trusted chat)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="computer-elevated-policy">Elevated (admin/root) actions policy</label>
-        <select id="computer-elevated-policy">
-          <option value="ask">Ask (default; allows elevated PowerShell after approval)</option>
-          <option value="always_allow">Always allow</option>
-          <option value="always_refuse">Always refuse</option>
-        </select>
-      </div>
-      <div id="cooldown-banner" class="note" style="display: none"></div>
-      <label for="allowed-apps" class="muted">Allowed app names (one per line, used only in Trusted session allowlist):</label>
-      <textarea id="allowed-apps" placeholder="notepad.exe&#10;code"></textarea>
-      <div class="actions">
-        <button id="save-allowed-apps" class="secondary" type="button">Save app allowlist</button>
-      </div>
-      <label for="denied-apps" class="muted" style="display: block; margin-top: 10px">User app denylist (one per line, empty by default; no invented automatic denylist):</label>
-      <textarea id="denied-apps" placeholder="keepass.exe&#10;1password"></textarea>
-      <div class="actions">
-        <button id="save-denied-apps" class="secondary" type="button">Save app denylist</button>
-      </div>
-      <div style="margin-top: 12px">
-        <h3 style="margin: 0 0 6px 0; font-size: 13px">Named Trusted chat capability tokens (separate from main bearer token)</h3>
-        <p class="muted" style="margin: 0 0 6px 0">These tokens also authorize the file tools. They are revoked when Computer use leaves Trusted chat.</p>
-        <div class="actions" style="margin-top: 0">
-          <input id="trusted-chat-label" type="text" placeholder="Side chat name" style="flex: 1; min-width: 160px" />
-          <select id="trusted-chat-expiry">
-            <option value="30m">30 min</option>
-            <option value="2h">2 hours</option>
-            <option value="forever">Forever</option>
+          <div id="choice-quick" class="choice-card">
+            <div class="choice-header">
+              <strong>Private quick connection</strong>
+              <span id="choice-quick-badge" class="badge" style="display: none">Active</span>
+            </div>
+            <p class="muted" style="margin: 6px 0">
+              Nothing leaves this computer except the connection itself, but the address changes every time Rusty restarts, so you will paste a new link into Muse after every restart.
+            </p>
+            <div class="actions">
+              <button id="quick-connect" class="secondary" type="button">Use private quick connection</button>
+            </div>
+            <div class="row" style="margin-top: 8px">
+              <label for="tunnel-auto-copy">Auto-copy new quick link when ready (link only, never token)</label>
+              <input id="tunnel-auto-copy" type="checkbox" />
+            </div>
+            <p id="tunnel-autocopy-status" class="muted" role="status" style="display: none"></p>
+          </div>
+
+          <div id="choice-own" class="choice-card">
+            <div class="choice-header">
+              <strong>Use my own connection</strong>
+              <span id="choice-own-badge" class="badge" style="display: none">Active</span>
+            </div>
+            <p class="muted" style="margin: 6px 0">
+              For advanced users. Create your own Cloudflare tunnel, or an equivalent server setup, point its public hostname at Rusty on this computer (<code id="stable-service-url">http://127.0.0.1:...</code>), then paste that hostname and the tunnel token here. You manage the domain, the tunnel and its security yourself.
+            </p>
+            <div class="row">
+              <label for="stable-hostname">Public hostname</label>
+              <input id="stable-hostname" class="copy-field" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.example.com" />
+            </div>
+            <div class="row">
+              <label for="stable-token">Tunnel token</label>
+              <input id="stable-token" class="copy-field" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the tunnel token" />
+            </div>
+            <div class="actions">
+              <button id="stable-save" type="button">Save</button>
+              <button id="stable-clear" class="secondary" type="button">Clear</button>
+            </div>
+            <p id="stable-clear-note" class="muted" style="display: none; margin: 6px 0 0 0">
+              Your permanent cloud connection is active above. Use Private quick connection to switch off the cloud.
+            </p>
+            <p class="muted" style="margin: 6px 0 0 0">
+              Connector link once saved: <code id="stable-connector-url">https://&lt;hostname&gt;/mcp</code>
+            </p>
+            <p id="stable-status" class="muted" role="status"></p>
+          </div>
+        </div>
+
+        <p class="muted" style="margin-top: 10px">
+          Helper tool version: <span id="tunnel-version">...</span>
+        </p>
+      </section>
+
+      <section id="updates-section">
+        <h2>Updates</h2>
+        <div class="row">
+          <span>Version</span>
+          <span class="badge" id="version-badge">...</span>
+        </div>
+        <div class="row">
+          <span>Package mode</span>
+          <span class="muted" id="install-mode">...</span>
+        </div>
+        <div class="row">
+          <label for="update-channel">Update channel</label>
+          <select id="update-channel">
+            <option value="stable">Stable</option>
+            <option value="beta">Beta</option>
           </select>
-          <button id="create-trusted-chat" type="button">Create token</button>
         </div>
-        <ul id="trusted-chat-list" class="folder-list"></ul>
-      </div>
-      <p class="muted">
-        Actions are audited without typed text, command arguments, or screenshot bytes. On Wayland, direct screen capture and input injection return explicit restriction errors; X11 and Windows support local controls.
-      </p>
-    </section>
+        <div class="row">
+          <label for="update-auto">Check for updates automatically</label>
+          <input id="update-auto" type="checkbox" />
+        </div>
+        <div class="actions">
+          <button id="check-updates" type="button">Check now</button>
+        </div>
+        <p class="muted">
+          Switching from Beta to Stable stays forward-only: automatic updates wait until a stable release newer than your beta version ships.
+        </p>
+      </section>
 
-    <section>
-      <h2>Safety and audit log</h2>
-      <div class="actions">
-        <button id="kill-switch" class="danger" type="button">Kill Switch (Confirm; 2x Emergency Stop)</button>
-        <button id="refresh-audit" class="secondary" type="button">Refresh audit log</button>
-      </div>
-      <p class="muted">
-        Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while the dialog is open for an emergency bypass). Effects: stops the MCP bridge and the tunnel; rotates the bridge bearer token, so paste the new token into the muse.ai connector afterwards; revokes Trusted chat tokens and sets file access and computer use to Off; stops the processes Rusty Muse started for the AI and the child processes it can still find; processes it started with administrator or root rights may survive, and the notification afterwards says how many; cancels any approval that is still open; starts a 30-minute cooldown before Trusted chat can be used again.
-      </p>
-      <pre id="audit-log" class="audit">No audit entries yet.</pre>
-    </section>
+      <section id="window-section">
+        <h2>Window and memory</h2>
+        <div class="row">
+          <label for="destroy-enabled">Enable destroy (closes hidden page to save memory after threshold)</label>
+          <input id="destroy-enabled" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="hidden-threshold">Hidden threshold (minutes, 1 to 1440)</label>
+          <input id="hidden-threshold" type="number" min="1" max="1440" />
+        </div>
+        <div class="row">
+          <label for="start-with-system">Start with Windows / desktop</label>
+          <input id="start-with-system" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="zoom-factor">Page zoom</label>
+          <div class="actions" style="margin-top: 0">
+            <select id="zoom-factor">
+              <option value="0.8">80%</option>
+              <option value="1">100%</option>
+              <option value="1.1">110%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+              <option value="2.25">225%</option>
+              <option value="2.5">250%</option>
+            </select>
+            <button id="zoom-reset" class="secondary" type="button">Reset</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="download-dialog">Show download complete dialog</label>
+          <input id="download-dialog" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="icon-animation">Animate tray and taskbar icon</label>
+          <input id="icon-animation" type="checkbox" />
+        </div>
+        <div id="reduced-motion-note" class="muted" style="display: none">
+          System reduced motion is active, so icon animation stays paused on the static icon.
+        </div>
+        <div class="row">
+          <label for="gpu-acceleration">GPU hardware acceleration</label>
+          <input id="gpu-acceleration" type="checkbox" />
+        </div>
+        <div class="note">
+          Changing GPU acceleration requires restarting Rusty Muse. GPU-off mode uses a separate profile folder, so sign in to muse.ai once in that mode.
+        </div>
+        <div id="linux-safe-mode-group" style="display: none">
+          <div class="row">
+            <label for="linux-safe-mode">Linux safe mode (software rendering and XWayland fallback)</label>
+            <input id="linux-safe-mode" type="checkbox" />
+          </div>
+          <div id="linux-render-summary" class="muted"></div>
+          <div class="note">
+            Opt-in fallback for Linux setups showing black bands, blank screens, or repeated resets. Takes effect on restart (or launch with <code>--safe-mode</code>). Keeps your normal sign-in profile.
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Folders and support</h2>
+        <div class="actions">
+          <button id="open-downloads" class="secondary" type="button">Open Downloads folder</button>
+          <button id="open-config" class="secondary" type="button">Open config folder</button>
+          <button id="save-log" class="secondary" type="button">Save log for support</button>
+        </div>
+      </section>
+
+      <section id="files-section">
+        <h2>File access (off by default)</h2>
+        <div class="row">
+          <label for="file-access-level">Access level</label>
+          <select id="file-access-level">
+            <option value="off">Off</option>
+            <option value="read_only">Read-only (granted folders)</option>
+            <option value="read_write_ask">Read and write (granted folders)</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="file-approval-default">Write approval default</label>
+          <select id="file-approval-default">
+            <option value="allow">Allow inside granted folders</option>
+            <option value="ask">Ask before each write</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="file-show-dotfiles">Show hidden dotfiles (secrets like .env and .ssh stay blocked)</label>
+          <input id="file-show-dotfiles" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="file-follow-symlinks">Follow links that stay inside the granted folder</label>
+          <input id="file-follow-symlinks" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="file-chunked-transfer">Transfer large files in chunks</label>
+          <input id="file-chunked-transfer" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="file-max-file-mb">Max file size (MB, 1 to 25)</label>
+          <input id="file-max-file-mb" type="number" min="1" max="25" />
+        </div>
+        <div class="row">
+          <label for="file-max-chunk-mb">Max chunk size (MB, 1 to 5)</label>
+          <input id="file-max-chunk-mb" type="number" min="1" max="5" />
+        </div>
+        <div class="row">
+          <label for="mcp-port">Local port (127.0.0.1 only)</label>
+          <input id="mcp-port" type="number" min="1024" max="65535" />
+        </div>
+        <p id="mcp-port-lock-note" class="muted" style="display: none; margin: 2px 0 6px 0">
+          Locked while your permanent cloud connection is active. Switch to Private quick connection or Use my own connection to change the port.
+        </p>
+        <div class="row">
+          <span>Local bridge status</span>
+          <span class="badge" id="mcp-status">Stopped</span>
+        </div>
+        <div class="row">
+          <span>Local address</span>
+          <code id="mcp-endpoint">http://127.0.0.1:38451/mcp</code>
+        </div>
+        <div id="token-row" class="row" style="display: none">
+          <label for="mcp-token">Access token</label>
+          <div class="actions" style="margin-top: 0">
+            <input id="mcp-token" type="password" autocomplete="off" readonly />
+            <button id="show-token" class="secondary" type="button" aria-controls="mcp-token">Show</button>
+            <button id="copy-token" class="secondary" type="button">Copy</button>
+            <button id="rotate-token" class="secondary" type="button">Rotate token</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="add-folder" type="button">Add folder...</button>
+        </div>
+        <ul id="folder-list" class="folder-list"></ul>
+        <p class="muted">
+          To let Muse reach this computer, choose a connection option at the top of this window.
+        </p>
+      </section>
+
+      <section id="computer-section">
+        <h2>Computer use (off by default)</h2>
+        <div class="row">
+          <label for="computer-use-level">Control level</label>
+          <select id="computer-use-level">
+            <option value="off">Off</option>
+            <option value="observe_only">Observe only (screenshot)</option>
+            <option value="ask_every_action">Ask before each action</option>
+            <option value="trusted_allowlist">Trusted apps list</option>
+            <option value="trusted_chat">Trusted chat (all apps not blocked)</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="computer-trusted-expiry">Trusted chat expiry</label>
+          <select id="computer-trusted-expiry">
+            <option value="30m">30 minutes</option>
+            <option value="2h">2 hours</option>
+            <option value="forever">Until revoked or turned off</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="computer-elevated-policy">Admin / root actions</label>
+          <select id="computer-elevated-policy">
+            <option value="ask">Ask first (default)</option>
+            <option value="always_allow">Always allow</option>
+            <option value="always_refuse">Always refuse</option>
+          </select>
+        </div>
+        <div id="cooldown-banner" class="note" style="display: none"></div>
+        <label for="allowed-apps" class="muted">Allowed app names (one per line, for Trusted apps list):</label>
+        <textarea id="allowed-apps" placeholder="notepad.exe&#10;code"></textarea>
+        <div class="actions">
+          <button id="save-allowed-apps" class="secondary" type="button">Save allowed apps</button>
+        </div>
+        <label for="denied-apps" class="muted" style="display: block; margin-top: 10px">Blocked apps (one per line, empty by default):</label>
+        <textarea id="denied-apps" placeholder="keepass.exe&#10;1password"></textarea>
+        <div class="actions">
+          <button id="save-denied-apps" class="secondary" type="button">Save blocked apps</button>
+        </div>
+        <div style="margin-top: 12px">
+          <h3 style="margin: 0 0 6px 0; font-size: 13px">Side-chat tokens (separate from your main token)</h3>
+          <p class="muted" style="margin: 0 0 6px 0">Stored encrypted on Windows and owner-only on Linux. Revoked automatically when leaving Trusted chat.</p>
+          <div class="actions" style="margin-top: 0">
+            <input id="trusted-chat-label" type="text" aria-label="Side chat name" placeholder="Side chat name" style="flex: 1; min-width: 160px" />
+            <select id="trusted-chat-expiry" aria-label="Side chat expiry">
+              <option value="30m">30 min</option>
+              <option value="2h">2 hours</option>
+              <option value="forever">Forever</option>
+            </select>
+            <button id="create-trusted-chat" type="button">Create token</button>
+          </div>
+          <ul id="trusted-chat-list" class="folder-list"></ul>
+        </div>
+        <p class="muted">
+          Actions are logged without typed text, command arguments, or screenshots. On Wayland, screen capture and input return a clear restriction message; X11 and Windows support local controls (primary monitor only on Windows in v1.2).
+        </p>
+      </section>
+
+      <section id="safety-section">
+        <h2>Safety and activity log</h2>
+        <div class="actions">
+          <button id="kill-switch" class="danger" type="button">Kill Switch (Confirm; 2x Emergency Stop)</button>
+          <button id="refresh-audit" class="secondary" type="button">Refresh log</button>
+        </div>
+        <p class="muted">
+          Kill Switch asks "Are you sure?" first (press <code>Ctrl+Alt+Shift+K</code> a second time while open to bypass confirmation). Effects: stops the bridge and connection; rotates the main token; revokes side-chat tokens and sets file access and computer use to Off; stops AI-started processes and descendants it can find (elevated survivors are counted and named); cancels open approvals; starts a 30-minute cooldown before Trusted chat can be used again.
+        </p>
+        <pre id="audit-log" class="audit">No activity logged yet.</pre>
+      </section>
+    </main>
 
     <script src="options.js"></script>
   </body>

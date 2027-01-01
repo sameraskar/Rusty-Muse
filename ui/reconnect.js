@@ -10,7 +10,7 @@
 
   const POLL_MS = 1000;
   const READY_PHASES = ["ready", "ready_dns_warning"];
-  const HANDOFF_GUIDANCE = "Paste this link to Mira. Token unchanged, do not paste token.";
+  const HANDOFF_GUIDANCE = "Paste this link into Muse. Token unchanged, do not paste token.";
 
   const startBtn = document.getElementById("btn-start");
   const optionsBtn = document.getElementById("btn-options");
@@ -72,15 +72,15 @@
     const detail = state.detail ? ": " + state.detail : "";
     switch (state.phase) {
       case "downloading":
-        return "Downloading the connection helper" + detail;
+        return "Downloading the connection helper...";
       case "verifying":
-        return "Checking the downloaded helper" + detail;
+        return "Checking the downloaded helper...";
       case "starting":
-        return "Starting your connection" + detail;
+        return "Starting your connection...";
       case "waiting_dns":
-        return "Waiting for the new link to become reachable" + detail;
+        return "Waiting for the new link to become reachable...";
       case "health_checking":
-        return "Checking your new link" + detail;
+        return "Checking your new link...";
       case "ready":
         return state.auto_copied
           ? "Connection ready and link copied to clipboard. " + HANDOFF_GUIDANCE
@@ -90,7 +90,7 @@
       case "error":
         return "The connection could not start" + detail;
       default:
-        return (state.phase || "Working") + detail;
+        return "Working...";
     }
   }
 

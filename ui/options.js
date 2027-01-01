@@ -11,7 +11,7 @@
   const statusEl = document.getElementById("status");
   function setStatus(message, isError) {
     statusEl.textContent = message || "";
-    statusEl.style.color = isError ? "#f87171" : "#7cc4ff";
+    statusEl.style.color = isError ? "var(--danger-text, #f87171)" : "var(--accent-text, #f29d72)";
   }
 
   // Token fields stay masked. Show reveals one for 30 seconds or until the
@@ -89,6 +89,7 @@
   let lastFoldersKey = null;
   let lastTrustedChatsKey = null;
   let lastStableEndpoint = null;
+  let lastCloudProvisioned = false;
 
   function renderState(state) {
     document.getElementById("version-badge").textContent = state.version + " (" + state.platform + ")";
@@ -121,11 +122,20 @@
           : "";
       }
     }
+    const portInput = document.getElementById("mcp-port");
+    const portLockNote = document.getElementById("mcp-port-lock-note");
+    const portLocked = Boolean(state.tunnel_provisioned && state.stable_endpoint);
+    if (portInput) {
+      portInput.disabled = portLocked;
+    }
+    if (portLockNote) {
+      portLockNote.style.display = portLocked ? "block" : "none";
+    }
     syncEditableValue("mcp-port", state.mcp_port);
     document.getElementById("mcp-endpoint").textContent = state.mcp_endpoint;
     document.getElementById("mcp-status").textContent = state.mcp_running
       ? "Listening on 127.0.0.1"
-      : "Stopped (zero listeners)";
+      : "Stopped";
 
     const tokenRow = document.getElementById("token-row");
     const tokenInput = document.getElementById("mcp-token");
@@ -226,6 +236,7 @@
         return loadAudit();
       })
       .catch(function (err) {
+        if (fieldId) clearDirty(fieldId);
         setStatus(String(err), true);
         loadState();
       });
@@ -252,7 +263,11 @@
   });
   document.getElementById("hidden-threshold").addEventListener("change", function (e) {
     const minutes = parseInt(e.target.value, 10);
-    if (!Number.isFinite(minutes)) return;
+    if (!Number.isFinite(minutes)) {
+      clearDirty("hidden-threshold");
+      loadState();
+      return;
+    }
     updateSetting("hidden_threshold_minutes", minutes, "Hidden threshold updated.", "hidden-threshold");
   });
   document.getElementById("start-with-system").addEventListener("change", function (e) {
@@ -317,7 +332,11 @@
   });
   document.getElementById("mcp-port").addEventListener("change", function (e) {
     const port = parseInt(e.target.value, 10);
-    if (!Number.isFinite(port)) return;
+    if (!Number.isFinite(port)) {
+      clearDirty("mcp-port");
+      loadState();
+      return;
+    }
     updateSetting("mcp_port", port, "MCP port updated.", "mcp-port");
   });
   document.getElementById("add-folder").addEventListener("click", function () {
@@ -522,14 +541,16 @@
   function renderStableEndpoint(state) {
     const tunnel = state.tunnel || {};
     const warning = document.getElementById("tunnel-url-rotates");
-    warning.textContent = tunnel.url_rotates ? QUICK_URL_ROTATES : "";
-    warning.style.display = tunnel.url_rotates ? "block" : "none";
+    const showRotates = Boolean(tunnel.url_rotates) && tunnel.state !== "disabled";
+    warning.textContent = showRotates ? QUICK_URL_ROTATES : "";
+    warning.style.display = showRotates ? "block" : "none";
 
     const hasStable = Boolean(state.stable_endpoint);
     const isCloudProvisioned = hasStable && Boolean(state.tunnel_provisioned);
     const isOwnStable = hasStable && !state.tunnel_provisioned;
     const isQuickActive = !hasStable && isTunnelActive(tunnel);
     lastStableEndpoint = state.stable_endpoint || null;
+    lastCloudProvisioned = isCloudProvisioned;
 
     // Users already on a permanent connection (cloud or own) never see the beta
     // access code prompt.
@@ -565,10 +586,22 @@
     document.getElementById("stable-token").placeholder = isOwnStable
       ? "Token stored (leave empty to keep it)"
       : "Paste the tunnel token";
+    const clearBtn = document.getElementById("stable-clear");
+    const clearNote = document.getElementById("stable-clear-note");
+    if (clearBtn) {
+      clearBtn.disabled = !isOwnStable;
+    }
+    if (clearNote) {
+      clearNote.style.display = isCloudProvisioned ? "block" : "none";
+    }
   }
 
-  function saveStableEndpoint(hostname, token, message) {
-    invoke("options_set_stable_endpoint", { hostname: hostname, token: token })
+  function saveStableEndpoint(hostname, token, message, forceClearCloud) {
+    const payload = { hostname: hostname, token: token };
+    if (forceClearCloud) {
+      payload.forceClearCloud = true;
+    }
+    invoke("options_set_stable_endpoint", payload)
       .then(function (next) {
         clearDirty("stable-hostname");
         document.getElementById("stable-token").value = "";
@@ -623,7 +656,7 @@
       runTunnelAction("enable", "Starting private quick connection...");
     };
     if (lastStableEndpoint) {
-      invoke("options_set_stable_endpoint", { hostname: "", token: "" })
+      invoke("options_set_stable_endpoint", { hostname: "", token: "", forceClearCloud: true })
         .then(function (next) {
           clearDirty("stable-hostname");
           document.getElementById("stable-hostname").value = "";
@@ -654,8 +687,14 @@
     saveStableEndpoint(hostname, token, "Own connection saved.");
   });
   document.getElementById("stable-clear").addEventListener("click", function () {
+    if (lastCloudProvisioned) {
+      const msg = "Your permanent cloud connection is active above. Use Private quick connection to switch off the cloud.";
+      document.getElementById("stable-status").textContent = msg;
+      setStatus(msg, true);
+      return;
+    }
     document.getElementById("stable-hostname").value = "";
-    saveStableEndpoint("", "", "Own connection cleared; private quick connection will be used.");
+    saveStableEndpoint("", "", "Own connection cleared; private quick connection will be used.", false);
   });
 
   function copyInputValue(inputId, label) {
@@ -756,13 +795,21 @@
   });
   document.getElementById("file-max-file-mb").addEventListener("change", function (e) {
     const mb = parseInt(e.target.value, 10);
-    if (!Number.isFinite(mb)) return;
+    if (!Number.isFinite(mb)) {
+      clearDirty("file-max-file-mb");
+      loadState();
+      return;
+    }
     updateSetting("file_max_file_mb", mb, "Max file size updated.", "file-max-file-mb");
   });
   document.getElementById("file-max-chunk-mb").addEventListener("change", function (e) {
     const mb = parseInt(e.target.value, 10);
-    if (!Number.isFinite(mb)) return;
-    updateSetting("file_max_chunk_mb", mb, "Max chunk size updated.", "file-max-chunk-mb");
+    if (!Number.isFinite(mb)) {
+      clearDirty("file-max-chunk-mb");
+      loadState();
+      return;
+    }
+    updateSetting("file-max-chunk-mb", mb, "Max chunk size updated.", "file-max-chunk-mb");
   });
 
   document.getElementById("computer-use-level").addEventListener("change", function (e) {

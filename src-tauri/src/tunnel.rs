@@ -110,7 +110,8 @@ impl Default for RuntimeState {
             public_url: None,
             connector_url: None,
             health_ok: false,
-            detail: "Tunnel is disabled (zero download, zero tunnel).".to_string(),
+            detail: "Off. Nothing is downloaded and nothing connects until you turn it on."
+                .to_string(),
             auto_copied: false,
         }
     }
@@ -740,12 +741,7 @@ pub fn stop() {
     kill_child(DL_CHILD.take_any());
     kill_child(TUNNEL_CHILD.take_any());
     DL_BYTES.store(0, Ordering::Relaxed);
-    set_state(
-        "disabled",
-        "Tunnel stopped (zero tunnel active).",
-        None,
-        false,
-    );
+    set_state("disabled", "Off. No connection is active.", None, false);
 }
 
 /// Cancels an active download (or stops the tunnel if already starting/running).
@@ -780,7 +776,7 @@ pub fn remove_binary(app: &AppHandle) -> Result<(), String> {
     }
     set_state(
         "disabled",
-        "Tunnel tool removed (zero download, zero tunnel).",
+        "Connection helper removed. Nothing is active.",
         None,
         false,
     );
@@ -875,7 +871,7 @@ fn start_worker(app: &AppHandle, allow_download: bool) -> Result<(), String> {
         crate::tray::sync_tunnel_link_item(app, false);
         set_state(
             "starting",
-            "Verifying cloudflared and starting built-in tunnel...",
+            "Checking the connection helper and starting...",
             None,
             false,
         );
@@ -1217,11 +1213,11 @@ impl HealthCheckError {
     pub fn user_message(&self, host: &str) -> String {
         match self {
             Self::DnsResolve(detail) => format!(
-                "Could not resolve {host} locally (DNS propagation or VPN/local resolver lag): {detail}"
+                "Could not reach {host} using your local lookup yet (network or VPN delay): {detail}"
             ),
             Self::Connect(detail) => format!("Could not connect to {host}: {detail}"),
             Self::Tls(detail) => format!("TLS handshake failed for {host}: {detail}"),
-            Self::HttpStatus(code) => format!("Tunnel reached, but returned HTTP {code}"),
+            Self::HttpStatus(code) => format!("Reached the connection, but got HTTP {code}"),
             Self::InvalidBody(detail) => format!("Unexpected MCP initialize response: {detail}"),
             Self::Other(code, detail) => format!("curl exit {code}: {detail}"),
         }
@@ -1529,8 +1525,8 @@ pub fn url_rotates_warning(mode: &TunnelMode) -> Option<&'static str> {
     }
 }
 
-const QUICK_URL_ROTATES: &str = "Quick tunnel URL changes every time the tunnel or Rusty Muse \
-    restarts; set up a stable endpoint to keep the muse.ai connector URL fixed.";
+const QUICK_URL_ROTATES: &str = "This quick link changes when Rusty Muse restarts. \
+    Choose Connect once with the cloud to keep one permanent link.";
 
 /// Validates and returns the URL-only clipboard payload for quick-tunnel
 /// handoff. Rejects anything that is not a plain `https://<host>/mcp` URL with
@@ -1598,16 +1594,16 @@ pub fn plan_ready_handoff(mode: &TunnelMode, ctx: HandoffContext) -> HandoffPlan
 /// Notification title and body when a quick tunnel reaches Ready and the
 /// reconnect UI is not already visible. Contains no token and no URL.
 pub fn ready_notification_text(auto_copied: bool) -> (&'static str, &'static str) {
-    const TITLE: &str = "Rusty Muse tunnel ready";
+    const TITLE: &str = "Rusty Muse link ready";
     if auto_copied {
         (
             TITLE,
-            "New quick-tunnel link copied to clipboard. Paste it to Mira. Token unchanged, do not paste token.",
+            "New quick link copied to clipboard. Paste it into Muse. Token unchanged, do not paste token.",
         )
     } else {
         (
             TITLE,
-            "New quick-tunnel link is ready. Open tunnel link from the tray or click to copy it for Mira. Token unchanged, do not paste token.",
+            "New quick link is ready. Open connection link from the tray or click to copy it for Muse. Token unchanged, do not paste token.",
         )
     }
 }
@@ -1662,7 +1658,7 @@ fn handle_tunnel_ready(app: &AppHandle, kind: &TunnelMode, connector_url: &str) 
         });
     } else if plan.send_notification {
         let (title, body) = ready_notification_text(auto_copied);
-        crate::notify::toast_with_action(app, title, body, "Open tunnel link", |app_cb| {
+        crate::notify::toast_with_action(app, title, body, "Open connection link", |app_cb| {
             let app_open = app_cb.clone();
             let _ = app_cb.run_on_main_thread(move || {
                 crate::reconnect_ui::open_for_ready(&app_open);
@@ -1689,12 +1685,12 @@ fn start_and_monitor(
     let kind = resolve_start_mode(hostname.as_deref(), secret_exists, tunnel_token.as_deref())?;
     let (starting, named_url, endpoint_note) = match &kind {
         TunnelMode::Named { hostname } => (
-            format!("Starting Cloudflare named tunnel for {hostname}..."),
+            format!("Starting permanent connection for {hostname}..."),
             Some(format!("https://{hostname}")),
-            format!("Stable endpoint https://{hostname}/mcp"),
+            format!("Permanent link https://{hostname}/mcp"),
         ),
         TunnelMode::Quick => (
-            "Starting Cloudflare quick tunnel...".to_string(),
+            "Starting private quick connection...".to_string(),
             None,
             QUICK_URL_ROTATES.to_string(),
         ),
@@ -1783,7 +1779,7 @@ fn start_and_monitor(
     set_state(
         "waiting_dns",
         &format!(
-            "Waiting for DNS propagation for {host} (up to 96 s; Connector URL is ready to copy)... {endpoint_note}"
+            "Waiting for {host} to become reachable (up to 96 seconds; your link is ready to copy)... {endpoint_note}"
         ),
         Some(public_url.clone()),
         false,
@@ -3034,7 +3030,8 @@ mod tests {
             assert!(!combined.contains("trycloudflare"));
             assert!(!combined.contains("bearer"));
             assert!(!title.contains('\u{2014}') && !body.contains('\u{2014}'));
-            assert!(body.contains("Mira"));
+            assert!(body.contains("Muse"));
+            assert!(!body.contains("Mira"));
             assert!(body.contains("Token unchanged"));
         }
     }

@@ -4,15 +4,34 @@
     <meta charset="utf-8" />
     <title>Rusty Muse - offline</title>
     <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #141210;
+        --text: #f3ede6;
+        --muted: #b8aa9d;
+        --accent: #b53f16;
+        --accent-hover: #973311;
+        --focus: #f4a476;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f6f1eb;
+          --text: #1c1815;
+          --muted: #5c5147;
+          --accent: #a63811;
+          --accent-hover: #862c0d;
+          --focus: #9a330f;
+        }
+      }
       html,
       body {
         height: 100%;
       }
       body {
         margin: 0;
-        background: #10161d;
-        color: #e8edf2;
-        font-family: "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -21,33 +40,38 @@
         max-width: 30rem;
         padding: 2rem;
         text-align: center;
+        border-top: 4px solid var(--accent);
       }
       h1 {
         font-size: 1.5rem;
-        font-weight: 600;
+        font-weight: 700;
         margin: 0 0 0.75rem;
       }
       p {
-        color: #a9b6c4;
+        color: var(--muted);
         line-height: 1.5;
         margin: 0 0 1.5rem;
       }
       a.retry {
         display: inline-block;
-        padding: 0.6rem 1.4rem;
-        border-radius: 0.4rem;
-        background: #2b7fd4;
+        padding: 0.65rem 1.4rem;
+        border-radius: 4px;
+        background: var(--accent);
         color: #ffffff;
         text-decoration: none;
         font-weight: 600;
       }
       a.retry:hover {
-        background: #3a8de0;
+        background: var(--accent-hover);
+      }
+      a.retry:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
       }
       small {
         display: block;
         margin-top: 1.5rem;
-        color: #6d7b89;
+        color: var(--muted);
       }
     </style>
   </head>

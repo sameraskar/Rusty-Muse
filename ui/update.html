@@ -6,36 +6,43 @@
     <title>Rusty Muse Update</title>
     <style>
       :root {
-        --bg: #0f141b;
-        --surface: #171f2a;
-        --border: #2a3748;
-        --text: #eef2f6;
-        --muted: #b0bccb;
-        --accent: #3b82f6;
-        --accent-hover: #2563eb;
-        --btn-sec-bg: #243142;
-        --btn-sec-hover: #304156;
-        --code-bg: #0c1117;
-        --badge-bg: #1e3a5f;
-        --badge-text: #bfdbfe;
-        --focus: #93c5fd;
+        color-scheme: dark light;
+        --bg: #141210;
+        --surface: #1d1a17;
+        --border: #7c6d60;
+        --text: #f3ede6;
+        --muted: #b8aa9d;
+        --accent: #b53f16;
+        --accent-hover: #973311;
+        --btn-sec-bg: #332c26;
+        --btn-sec-hover: #423931;
+        --code-bg: #12100e;
+        --badge-bg: #352b23;
+        --badge-text: #f3ede6;
+        --focus: #f4a476;
       }
 
       @media (prefers-color-scheme: light) {
         :root {
-          --bg: #f6f8fb;
-          --surface: #ffffff;
-          --border: #d0d7e2;
-          --text: #111827;
-          --muted: #4b5563;
-          --accent: #2563eb;
-          --accent-hover: #1d4ed8;
-          --btn-sec-bg: #e5e7eb;
-          --btn-sec-hover: #d1d5db;
-          --code-bg: #eff3f8;
-          --badge-bg: #dbeafe;
-          --badge-text: #1e40af;
-          --focus: #1d4ed8;
+          --bg: #f6f1eb;
+          --surface: #fffdf9;
+          --border: #8a7c6e;
+          --text: #1c1815;
+          --muted: #5c5147;
+          --accent: #a63811;
+          --accent-hover: #862c0d;
+          --btn-sec-bg: #e4dbd0;
+          --btn-sec-hover: #d8cdc0;
+          --code-bg: #efe8df;
+          --badge-bg: #ebe2d7;
+          --badge-text: #1c1815;
+          --focus: #9a330f;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
         }
       }
 
