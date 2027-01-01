@@ -3,6 +3,54 @@
 All user facing changes to Rusty Muse. Versions match the installer version.
 
 ## [Unreleased]
+## [1.2.0-beta.22] - 2027-01-01
+Fixes all findings from the `2027-01-01` pre-`1.2.0` audit on `beta`
+(`8243793`): repo hygiene and workflow guards, bridge and file security
+hardening, window lifecycle races and Windows foreground raise, Linux Safe
+Mode reachability without WebKit, and a warm Bauhaus accessible redesign of
+**Rusty Options** and popups. Stable `1.1.6`, `latest.json`, bundle
+identifier, binary name, and icon morph remain untouched.
+- Repo hygiene and workflows: removed tracked `.mlai/CONVENTIONS.md`, ignored
+  tool dot folders and `.local-notes/` in `.gitignore`, removed internal audit
+  report filenames from `CHANGELOG.md` and `docs/releases/v1.2.0-beta.10.md`
+  through `beta.13.md`, and added hygiene checks plus the AppImage `AppRun`
+  env override guard to `.github/workflows/release.yml`, `build.yml`, and
+  `beta-release.yml`.
+- Security and bridge hardening: `resolve_start_mode` fails closed when a
+  saved permanent hostname lacks a readable/decryptable secret (no silent
+  downgrade to quick mode); `validate_hostname` rejects IPv4 literals,
+  `.localhost`, and exact/subdomain `trycloudflare.com` without rejecting
+  lookalikes; cloud provisioning pins response hostnames to `.inventads.com`;
+  chunked file writes use `O_NOFOLLOW` on Linux and
+  `FILE_FLAG_OPEN_REPARSE_POINT` plus handle metadata checks on Windows;
+  Trusted chat capability tokens migrate out of plaintext `config.json` into
+  `secret_store` (`trusted-chat-<id>.secret`, DPAPI on Windows, `0600` on
+  Linux); `mcp_port` locks while a cloud connection is active; elevated
+  Windows PowerShell launches with `CREATE_NO_WINDOW`; primary-monitor-only
+  Windows capture scope is documented.
+- Window lifecycle and focus: fixed `recreate_window` phase wedge on create
+  error, moved `resume` before `show` in the live-window branch, closed the
+  `CloseRequested`-to-`Destroyed` summon race with `destroy_closing` /
+  `queue_summon_if_destroying`, and added Win32 `AttachThreadInput` fallback
+  in `raise_window_foreground`.
+- Linux Safe Mode and relaunch: added tray **Restart in safe mode** and
+  `.desktop` **Launch in Safe Mode** actions reachable without WebKitGTK,
+  extended Safe Mode relaunch PID wait to 30 seconds, treated empty env vars
+  as unset, updated recovery dialog wording when `GDK_BACKEND` is user-set,
+  and added fractional-scaling unit tests (125%, 150%, 175%, 200%).
+- Options and popup UI: disabled Choice 3 **Clear** (and guarded it in Rust)
+  so it cannot wipe an active Cloud connection; snapped rejected/empty numeric
+  fields back to live config values; replaced generic slate/blue styles with a
+  WCAG AA dark/light warm Bauhaus copper palette matching the icon across
+  `options.html`, `reconnect.html`, `update.html`, and `offline.html` with
+  `<main>`, `:focus-visible`, reduced-motion support, labeled controls, and
+  plain-word copy; hid the rotating-link warning when Off; removed hardcoded
+  assistant name `Mira` from public UI/toasts and renamed **Open tunnel link**
+  to **Open connection link**.
+- Docs alignment: updated `README.md` (installer size ~3 MB, `install_id`,
+  `tunnel_provisioned`, AppImage bundled libs, current labels), `SECURITY.md`,
+  `TESTING.md`, and `TESTING-LINUX.md` (adding `beta.22` rows).
+
 ## [1.2.0-beta.21] - 2026-12-30
 Focused Linux rendering, fractional-scaling layout, safe mode, and WebProcess
 crash-loop recovery fix on `beta` ahead of the stable `1.2.0` merge,

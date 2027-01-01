@@ -18,10 +18,11 @@ muse.ai or Meta.
   prints it).
 - The direct Linux assets from the
   [beta prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue):
-  `Rusty-Muse-1.2.0-beta.21-Linux-x64.deb` and
-  `Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage` (note: `1.2.0-beta.1` through
+  `Rusty-Muse-1.2.0-beta.22-Linux-x64.deb` and
+  `Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage` (note: `1.2.0-beta.1` through
   `1.2.0-beta.20` predate the `beta.21` Linux compositing/layout/recovery fix,
-  so run the retest steps below on `1.2.0-beta.21` or newer).
+  and `1.2.0-beta.22` adds tray/desktop Safe Mode reachability and pre-1.2.0
+  audit fixes, so run the retest steps below on `1.2.0-beta.22` or newer).
 - The checklist remains a real desktop test. The CI package and test results
   do not settle the download filename, no-tray GNOME or X11 AltGr checks.
 - Note your distribution, version, desktop environment and session type:
@@ -36,7 +37,7 @@ muse.ai or Meta.
 ### The .deb
 
 1. Install it:
-   `sudo apt install ./Rusty-Muse-1.2.0-beta.21-Linux-x64.deb`.
+   `sudo apt install ./Rusty-Muse-1.2.0-beta.22-Linux-x64.deb`.
 2. The package must install with no missing dependency prompt on a fresh
    Ubuntu with a desktop session. Declared dependencies: `libwebkit2gtk-4.1-0`,
    `libgtk-3-0`, `libayatana-appindicator3-1`, `librsvg2-2`.
@@ -47,8 +48,8 @@ muse.ai or Meta.
 
 ### The AppImage
 
-1. Run `chmod +x Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
-2. Run `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
+1. Run `chmod +x Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`.
+2. Run `./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`.
    If it refuses with a FUSE error, install `libfuse2` (Ubuntu 22.04 and
    later) or run it with `--appimage-extract-and-run`.
 3. The same window and tray icon appear as with the `.deb`.
@@ -64,7 +65,7 @@ differs. Do not edit the steps to make them pass; a fail is useful.
 | --- | --- | --- |
 | Start the app on X11 | Window opens on muse.ai, title says Rusty Muse | |
 | Sign in with email, confirmation code and authenticator | Sign-in completes inside the window, no external browser window opens | |
-| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`) | Window opens on muse.ai and renders cleanly with no black bands and no resets. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER, WEBKIT_DISABLE_COMPOSITING_MODE`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
+| Wayland with the proprietary NVIDIA driver: start with no variables set (`env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`) | Window opens on muse.ai and renders cleanly with no black bands and no resets. The log contains `Wayland NVIDIA workaround applied: __NV_DISABLE_EXPLICIT_SYNC, WEBKIT_DISABLE_DMABUF_RENDERER, WEBKIT_DISABLE_COMPOSITING_MODE`. On X11, with `GDK_BACKEND=x11`, or on a non-NVIDIA driver no workaround line appears | |
 
 ### 2. Persistence
 
@@ -431,6 +432,20 @@ tail -n 60 ~/.config/com.samer.musewrapper/logs/muse.log
 | beta.21-L7 (Download real filename): download a chat attachment from muse.ai, then download it a second time | First file saves in `~/Downloads` under its real suggested filename (not bare `download`); second saves as a numbered copy | not run |
 | beta.21-L8 (Safe Mode and reset-loop cap): verify **Linux safe mode** toggle under **Rusty Options -> Window and memory** and `--safe-mode` launch; optionally run `pkill -f WebKitWebProcess` 3 times inside 30s | `--safe-mode` launches cleanly (software rendering + XWayland when `DISPLAY` is set) while keeping sign-in; 3 rapid web process terminations stop auto-rebuild and show the native GTK3 **Rusty Muse recovery** dialog with **Relaunch in Safe Mode**, **Retry**, **Save log for support** and **Quit** | not run |
 
+### 30. Owner machine tests for 1.2.0-beta.22 on Linux
+
+All rows below are **not run**. Run them on
+`Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage` or `.deb` alongside section 29
+(`beta.21-L1`..`beta.21-L8`) and record pass or fail only after running them.
+
+| Step | Expect | Result |
+| --- | --- | --- |
+| beta.22-L1 (Safe Mode reachable without WebKit): right-click tray -> **Restart in safe mode**; also check the desktop launcher context menu **Launch in Safe Mode** | Both relaunch Rusty Muse in Safe Mode without opening **Rusty Options** or a terminal, keeping sign-in profile intact | not run |
+| beta.22-L2 (User `GDK_BACKEND=wayland` recovery wording): trigger 3 rapid WebProcess resets with `GDK_BACKEND=wayland` set in env | Recovery dialog accurately says Safe Mode switches to software rendering and keeps your existing `GDK_BACKEND` override | not run |
+| beta.22-L3 (Empty env var treated as unset): launch on Wayland + NVIDIA with `WEBKIT_DISABLE_COMPOSITING_MODE=""` | Empty variable is treated as unset rather than suppressing the scoped NVIDIA workaround | not run |
+| beta.22-L4 (Trusted chat token mode `0600` & secret store): create a side-chat token at `trusted_chat` | `config.json` omits plaintext token; `trusted-chat-<id>.secret` is created with mode `0600` | not run |
+| beta.22-L5 (Options Bauhaus dark/light theme & keyboard focus): inspect **Rusty Options** in KDE/GNOME dark and light modes | High-contrast copper/charcoal dark and paper/copper light themes, visible focus rings, plain-word connection copy | not run |
+
 ## Results
 
 | Area | Passed | Failed | Limit or note |
@@ -464,6 +479,7 @@ tail -n 60 ~/.config/com.samer.musewrapper/logs/muse.log
 | beta.19 checks (section 27) | | | not run |
 | beta.20 checks (section 28) | | | not run |
 | beta.21 checks (section 29) | | | not run |
+| beta.22 checks (section 30) | | | not run |
 | Wayland NVIDIA rendering | | | not run on beta.21 |
 | AppImage GStreamer lines | | | |
 
@@ -519,21 +535,21 @@ result:
 
 1. Run plain with no variables set and capture terminal output + `muse.log`:
 
-   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage 2>&1 | tee ~/rusty-muse-beta21-terminal.log`
+   `env -u GDK_BACKEND -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE -u __NV_DISABLE_EXPLICIT_SYNC ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage 2>&1 | tee ~/rusty-muse-beta22-terminal.log`
 
 2. Test Safe Mode directly:
 
-   `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage --safe-mode 2>&1 | tee ~/rusty-muse-beta21-safemode.log`
+   `./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage --safe-mode 2>&1 | tee ~/rusty-muse-beta22-safemode.log`
 
 3. Report the session, desktop, scale and graphics driver using the commands in
    section 29 (`echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`, `kscreen-doctor -o`,
    `nvidia-smi`, `lspci -nnk | grep -A3 -E 'VGA|3D'`, `glxinfo -B`).
 4. If Safe Mode fails or you want to isolate individual variables, test each
    switch on its own:
-   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
-   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
-   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
-   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`
+   - `env __NV_DISABLE_EXPLICIT_SYNC=1 ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`
+   - `env WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`
+   - `env GDK_BACKEND=x11 ./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`
 5. Report whether the `.deb` shows the same behavior as the AppImage.
 
 ## Known limits to expect on Linux

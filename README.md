@@ -214,13 +214,13 @@ plain-word options:
   in `bridge-token.secret` stays unchanged until you click **Rotate token** or
   trigger the **Kill Switch**. When a private quick connection becomes **Ready**
   after start, restart or update, the link-only handoff popup displays only the
-  new link with a one-click **Copy link** button (`Paste this link to Mira.
+  new link with a one-click **Copy link** button (`Paste this link into Muse.
   Token unchanged, do not paste token.`) plus a clear note pointing to
   **Connect once with the cloud**. Optional auto-copy in **Rusty Options** is
   off by default and copies the link only (never the token). If the handoff
   window is not already visible (for example after a hidden tray launch), Rusty
   Muse sends a desktop notification with no token and no URL (clicking it on
-  Linux, or clicking **Open tunnel link** in the tray menu on Windows and
+  Linux, or clicking **Open connection link** in the tray menu on Windows and
   Linux, opens the link handoff window). While Rusty Muse stays tray-resident
   across hide and show, the link stays unchanged and no handoff runs.
 - **Use my own connection**: for advanced users. Create your own Cloudflare
@@ -263,7 +263,7 @@ welcome on GitHub Issues.
 
 ### Release path and rollback
 
-- Version path: `1.2.0-beta.21`, then further `1.2.0-beta.N` builds only if
+- Version path: `1.2.0-beta.22`, then further `1.2.0-beta.N` builds only if
   testing finds fixes, then `1.2.0`. `1.2.0` is newer than every
   `1.2.0-beta.N`, so the forward-only update check accepts it.
 - The stable `1.2.0` release ships Windows (`Muse_1.2.0_x64-setup.exe`) and
@@ -323,7 +323,7 @@ section describes Linux beta behavior and the shared beta release downloads.
 - **Where it comes from**: beta prereleases are published on the
   [GitHub prereleases page](https://github.com/sameraskar/Rusty-Muse/releases?q=prerelease%3Atrue).
   Each page has direct Windows, `.deb` and AppImage downloads with SHA-256
-  checksums. The current beta version is `1.2.0-beta.21`. Beta builds default
+  checksums. The current beta version is `1.2.0-beta.22`. Beta builds default
   to the `beta` update channel (`beta-latest.json` on the rolling
   `beta-channel` prerelease): Windows NSIS and Linux AppImage builds
   (`APPIMAGE` set) auto-update with signature verification, while `.deb`
@@ -331,10 +331,10 @@ section describes Linux beta behavior and the shared beta release downloads.
   `1.1.6` stay on `latest.json` and see no update from this prerelease.
 - **Install**: download the direct `.deb` asset for Debian, Ubuntu and Linux
   Mint, then run
-  `sudo apt install ./Rusty-Muse-1.2.0-beta.21-Linux-x64.deb`.
+  `sudo apt install ./Rusty-Muse-1.2.0-beta.22-Linux-x64.deb`.
   For other distributions, download the direct AppImage asset, then run
-  `chmod +x Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage` followed by
-  `./Rusty-Muse-1.2.0-beta.21-Linux-x64.AppImage`.
+  `chmod +x Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage` followed by
+  `./Rusty-Muse-1.2.0-beta.22-Linux-x64.AppImage`.
   If an older distribution lacks FUSE 2, install `libfuse2` or run the file
   with `--appimage-extract-and-run`.
 - **Minimum**: the Linux builds are made on Ubuntu 22.04, so they need glibc
@@ -574,7 +574,7 @@ it yourself.
 - **Destroy now**: destroys the window and the WebView immediately instead of
   waiting for the hidden threshold. The tray icon stays, and summoning recreates
   the window.
-- **Open tunnel link**: enabled while a quick tunnel is Ready; opens the
+- **Open connection link**: enabled while a quick connection is Ready; opens the
   URL-only handoff popup so you can copy the new Connector URL in one click
   (greyed out when disabled or using a stable named endpoint).
 - **Rusty Options**: opens the isolated local settings window alongside the tray
@@ -635,10 +635,10 @@ automatically (while a disabled tunnel stays disabled):
 - **Quick tunnel (default)**: the quick-tunnel Connector URL changes while your
   persistent bearer token stays the same. The URL-only handoff popup shows live
   startup progress, then presents the new Connector URL with a one-click **Copy
-  link** button and `Paste this link to Mira. Token unchanged, do not paste
+  link** button and `Paste this link into Muse. Token unchanged, do not paste
   token.` (the bearer token is never shown or copied in the handoff popup). If
   the popup is not visible when Ready arrives, a notification fires with no
-  token and no URL, and **Open tunnel link** in the tray menu opens the popup.
+  token and no URL, and **Open connection link** in the tray menu opens the popup.
 - **Open Options**: opens **Rusty Options** and keeps the tunnel running.
 - **Close** (also Escape or closing the window): closes the popup and keeps the
   tunnel running.
