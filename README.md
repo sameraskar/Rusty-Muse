@@ -388,7 +388,9 @@ section describes Linux beta behavior and the shared beta release downloads.
   of hiding it, and `Ctrl+Alt+M` only brings the window forward. That fallback
   is pending the no-AppIndicator hardware check in `TESTING-LINUX.md`.
 - **Screenshots**: `Ctrl+Alt+S` captures the primary screen to the clipboard
-  on X11. Wayland clients may not read the screen, so on Wayland the capture
+  on X11 (Windows computer-use capture and mouse coordinates also intentionally
+  target the primary monitor only in v1.2). Wayland clients may not read the
+  screen, so on Wayland the capture
   fails gracefully with a logged reason and no crash; use your desktop's own
   screenshot tool there.
 - **Notifications**: download completion and other shell messages go through
@@ -706,7 +708,7 @@ defaults instead of failing.
 | `computer_use.elevated_policy` | `"ask"`, `"always_allow"` or `"always_refuse"` | `"ask"` | What happens with an elevated foreground window or an elevated command. |
 | `computer_use.trusted_expiry` | `"30m"`, `"2h"` or `"forever"` | `"30m"` | How long general Trusted chat lasts once the level is set to `trusted_chat`. |
 | `computer_use.trusted_expires_at` | number or null | `null` | Unix epoch seconds when general Trusted chat ends, written by Rusty Muse. `null` with `forever`, or when the level is not `trusted_chat`. |
-| `computer_use.trusted_chats` | list of objects | `[]` | Trusted chat capability tokens for side chats: `id`, `label`, `token`, `expiry`, `created_at_epoch`, `expires_at_epoch`. Entries with an empty `id` or `token` are dropped. |
+| `computer_use.trusted_chats` | list of objects | `[]` | Trusted chat capability session metadata: `id`, `label`, `expiry`, `created_at_epoch`, `expires_at_epoch`. Token values are stored in `trusted-chat-<id>.secret` (DPAPI on Windows, `0600` on Linux), never written in plaintext to `config.json` (legacy plaintext entries migrate automatically on startup). |
 | `computer_use.trust_cooldown_until` | number or null | `null` | Unix epoch seconds until which Trusted chat stays off, set to 30 minutes after a kill switch. |
 | `tunnel_enabled` | boolean | `false` | Built-in Cloudflare tunnel (named or quick fallback). While `true`, the tunnel starts again at every launch once the bridge runs and the verified `cloudflared` is in place. |
 | `tunnel_hostname` | string or null | `null` | Optional public hostname for a Cloudflare named tunnel (`https://<hostname>/mcp`). Combined with the stored tunnel token (`tunnel-token.secret`) it provides a fixed Connector URL across restarts and updates; blank or invalid values sanitize to `null`. |
@@ -715,13 +717,12 @@ defaults instead of failing.
 | `tunnel_auto_copy_url` | boolean | `false` | Optional: automatically copy the new quick-tunnel Connector URL (URL only, never the bearer token) to the clipboard when a quick tunnel reaches Ready. Ignored in stable named-endpoint mode and when the tunnel is disabled. |
 | `tunnel_reconnect_pending` | string or null | `null` | Version whose install stopped a running tunnel. Written before the update installs, cleared at startup (popup skipped when a stable named endpoint is active). |
 
-`config.json` holds the Trusted chat capability tokens in plain text, so
-treat it like a password file. On Linux it is written with mode `0600`
-(readable by you only); on Windows it sits in your own `%LOCALAPPDATA%`, which
-other standard users cannot read. The bridge bearer token (`bridge-token.secret`)
-and optional Cloudflare named tunnel token (`tunnel-token.secret`) are stored
-separately in the same folder, never in `config.json`: DPAPI-encrypted for the
-current user on Windows, and owner-only `0600` files on Linux. Every save goes
+`config.json` no longer stores Trusted chat capability tokens in plaintext:
+each side-chat token moves to `trusted-chat-<id>.secret` (DPAPI-encrypted for
+the current user on Windows, owner-only `0600` on Linux) alongside the bridge
+bearer token (`bridge-token.secret`) and optional named tunnel token
+(`tunnel-token.secret`). On Linux `config.json` is also written with mode
+`0600`. Every save goes
 through a new, randomly named temporary file that is created exclusively and
 then renamed over the target file, so a crash never leaves half a file.
 

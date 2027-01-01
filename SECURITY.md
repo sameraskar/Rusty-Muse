@@ -123,7 +123,10 @@ is useful, but read it first and remove anything personal.
     created exclusively (it fails if anything, a symlink included, already
     has that name) inside the target's verified parent folder, then renamed
     over the target. A planted file or symlink is never opened, followed or
-    truncated, and a failed write removes its temporary file. `config.json`
+    truncated, and a failed write removes its temporary file. Non-truncating or
+    offset chunk writes open the target with `O_NOFOLLOW` on Linux x86_64/arm
+    and `FILE_FLAG_OPEN_REPARSE_POINT` plus an open-handle metadata check on
+    Windows, closing the symlink TOCTOU race. `config.json`
     is saved the same way, with mode `0600` on Linux. `fs_read_file` with
     `limit: 0` is an error.
   - The MCP HTTP server binds `127.0.0.1` only, rejects any `Origin` header
@@ -139,13 +142,16 @@ is useful, but read it first and remove anything personal.
     JSON-RPC batch array gets `400` with error `-32600` (batches are not
     supported). A malformed `Authorization` header, non-ASCII bytes included,
     is treated as unauthorized.
-  - **Trusted chat capability tokens** are named side-chat tokens stored in
-    `config.json` under `computer_use.trusted_chats`, separate from the main
-    bearer token. They skip approval only while `computer_use.level` is
-    `trusted_chat`. Changing the level away from `trusted_chat`, or loading a
-    config with a lower level, deletes them all and writes one
-    `drop_trusted_chats` audit line with the count, so any request using a
-    deleted token receives HTTP `401 Unauthorized`. While active and not in
+  - **Trusted chat capability tokens** are named side-chat tokens whose
+    metadata lives in `config.json` under `computer_use.trusted_chats` and
+    whose secret values live in `trusted-chat-<id>.secret` (DPAPI-encrypted on
+    Windows, owner-only `0600` on Linux; legacy plaintext values migrate on
+    startup and are stripped from `config.json`). They skip approval only while
+    `computer_use.level` is `trusted_chat`. Changing the level away from
+    `trusted_chat`, or loading a config with a lower level, deletes both the
+    entries and their `.secret` files and writes one `drop_trusted_chats` audit
+    line with the count, so any request using a deleted token receives HTTP
+    `401 Unauthorized`. While active and not in
     cooldown they also authorize the file access tools; during the 30-minute
     kill-switch cooldown side-chat tokens are rejected with `401` even for file
     tools while the main bearer token stays valid. The main 256-bit bearer
@@ -248,7 +254,9 @@ is useful, but read it first and remove anything personal.
     reconnect window still blocks screenshots. Rusty Options shows tokens masked;
     **Show** reveals one for 30 seconds or until the window loses focus, and
     **Copy** never unmasks it. The reconnect popup never receives, displays or
-    copies any token. A screenshot is capped
+    copies any token. Windows screenshot capture and coordinate injection
+    intentionally target the primary monitor only in v1.2 (secondary monitors
+    are out of scope). A screenshot is capped
     at 8 MB of PNG data and downscaled to fit.
   - **Approvals** left unanswered for 120 seconds close as Deny and are
     audited. Every approval records the kill switch epoch when it opens; an

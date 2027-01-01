@@ -1,5 +1,9 @@
 //! Windows computer-use backend (GDI screenshot, fail-closed elevation check,
 //! and SendInput mouse/keyboard controls).
+//!
+//! Scope decision (v1.2): capture and mouse coordinate mapping intentionally
+//! target the primary monitor only (`SM_CXSCREEN` / `SM_CYSCREEN`). Secondary
+//! monitors are out of scope for this release.
 #![cfg(windows)]
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND};

@@ -24,7 +24,14 @@ use serde::Deserialize;
 use crate::config::Config;
 
 pub const PROVISION_ENDPOINT: &str = "https://provision.inventads.com/v1/provision";
+pub const PROVISION_HOST_SUFFIX: &str = ".inventads.com";
 const USER_AGENT_PREFIX: &str = "RustyMuse";
+
+/// Returns true only for subdomains strictly beneath `.inventads.com`.
+pub fn is_provisioned_hostname(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower.ends_with(PROVISION_HOST_SUFFIX) && lower.len() > PROVISION_HOST_SUFFIX.len()
+}
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -152,6 +159,9 @@ pub fn parse_provision_response(
             let raw_token = parsed.tunnel_token.ok_or(ProvisionError::ProvisionFailed)?;
             let hostname = crate::tunnel::validate_hostname(&raw_host)
                 .map_err(|_| ProvisionError::ProvisionFailed)?;
+            if !is_provisioned_hostname(&hostname) {
+                return Err(ProvisionError::ProvisionFailed);
+            }
             let tunnel_token = raw_token.trim().to_string();
             crate::tunnel::validate_tunnel_token(&tunnel_token)
                 .map_err(|_| ProvisionError::ProvisionFailed)?;
@@ -319,6 +329,9 @@ pub fn apply_provisioned_endpoint(
     provisioned: &ProvisionedEndpoint,
 ) -> Result<(), String> {
     let host = crate::tunnel::validate_hostname(&provisioned.hostname)?;
+    if !is_provisioned_hostname(&host) {
+        return Err("Cloud setup returned an unexpected hostname.".to_string());
+    }
     crate::tunnel::validate_tunnel_token(&provisioned.tunnel_token)?;
     crate::secret_store::save(dir, crate::tunnel::TUNNEL_SECRET, &provisioned.tunnel_token)
         .map_err(|e| format!("Could not store the connection secret: {e}"))?;
@@ -523,5 +536,29 @@ mod tests {
         assert!(cfg.contains("header = \"X-Invite-Code: code-123\""));
         assert!(cfg.contains(id));
         assert!(!cfg.contains('\r'));
+    }
+
+    #[test]
+    fn parse_provision_response_pins_inventads_suffix_and_rejects_ipv4() {
+        for bad in [
+            "evil.example.com",
+            "inventads.com",
+            "myinventads.com",
+            "127.0.0.1",
+            "169.254.169.254",
+        ] {
+            let body = format!(
+                r#"{{"hostname":"{bad}","tunnel_token":"{SAMPLE_TOKEN}","existing":false}}"#
+            );
+            assert_eq!(
+                parse_provision_response(200, &body),
+                Err(ProvisionError::ProvisionFailed),
+                "unexpected hostname {bad} must be rejected"
+            );
+        }
+        let good = format!(
+            r#"{{"hostname":"u-123456789abc.inventads.com","tunnel_token":"{SAMPLE_TOKEN}","existing":false}}"#
+        );
+        assert!(parse_provision_response(200, &good).is_ok());
     }
 }

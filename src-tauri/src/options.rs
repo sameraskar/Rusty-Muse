@@ -395,6 +395,7 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
     computer_use::bump_kill_epoch();
     let cooldown_until = config::now_epoch_secs().saturating_add(config::TRUST_COOLDOWN_SECS);
     let mut report = computer_use::KillReport::default();
+    let mut revoked_ids = Vec::new();
     run_kill_switch_tunnel_stop_and_config(
         || {
             report = computer_use::kill_ai_processes();
@@ -408,12 +409,22 @@ pub fn execute_kill_switch(app: &AppHandle, source: &str) {
                 cfg.file_access.level = FileAccessLevel::Off;
                 cfg.computer_use.level = ComputerUseLevel::Off;
                 cfg.computer_use.trusted_expires_at = None;
-                cfg.computer_use.trusted_chats.clear();
+                revoked_ids = cfg
+                    .computer_use
+                    .trusted_chats
+                    .drain(..)
+                    .map(|s| s.id)
+                    .collect();
                 cfg.computer_use.trust_cooldown_until = Some(cooldown_until);
                 cfg.tunnel_enabled = false;
             });
         },
     );
+    if let Some(dir) = tunnel::config_dir(app) {
+        for id in revoked_ids {
+            crate::secret_store::delete_trusted_chat_token(&dir, &id);
+        }
+    }
     let detail = kill_switch_audit_detail(&report);
     crate::hotkeys::sync_kill_switch_hotkey(app, false);
     audit::record("bridge", "kill_switch", "killed", source, &detail);
@@ -530,6 +541,8 @@ pub fn options_set_setting(
             if !(1024..=65535).contains(&port) {
                 return Err("port must be between 1024 and 65535".to_string());
             }
+            let current = app.state::<AppCore>().config_snapshot();
+            mcp_port_change_allowed(&current, port as u16)?;
             windowing::change_config(&app, |config| config.mcp_port = port as u16);
         }
         "file_access_level" => {
@@ -596,10 +609,26 @@ pub fn options_set_setting(
             let level: ComputerUseLevel = serde_json::from_value(value)
                 .map_err(|_| "invalid computer use level".to_string())?;
             let mut revoked = 0usize;
+            let mut revoked_ids = Vec::new();
             windowing::change_config(&app, |config| {
                 let now = config::now_epoch_secs();
+                if level != ComputerUseLevel::TrustedChat {
+                    revoked_ids = config
+                        .computer_use
+                        .trusted_chats
+                        .iter()
+                        .map(|s| s.id.clone())
+                        .collect();
+                }
                 revoked = config::apply_computer_use_level(&mut config.computer_use, level, now);
             });
+            if !revoked_ids.is_empty() {
+                if let Some(dir) = tunnel::config_dir(&app) {
+                    for id in revoked_ids {
+                        crate::secret_store::delete_trusted_chat_token(&dir, &id);
+                    }
+                }
+            }
             audit::record(
                 "computer_use",
                 "set_level",
@@ -1037,6 +1066,20 @@ pub async fn options_provision_cloud_endpoint(
     Ok(snapshot(&app))
 }
 
+/// Prevents changing `mcp_port` away from the port mapped by a cloud-provisioned
+/// connection (which would otherwise fail remote ingress with HTTP 502).
+pub fn mcp_port_change_allowed(config: &config::Config, new_port: u16) -> Result<(), String> {
+    if config.tunnel_provisioned && config.tunnel_hostname.is_some() && new_port != config.mcp_port
+    {
+        return Err(
+            "Local port is locked while your permanent cloud connection is active. \
+             Switch to Private quick connection or Use my own connection to change the port."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// Decides whether Rusty Options may create a Trusted chat capability token now.
 pub fn trusted_chat_creation_allowed(
     cfg: &config::ComputerUseConfig,
@@ -1073,6 +1116,11 @@ pub fn options_create_trusted_chat(
     trusted_chat_creation_allowed(&cfg.computer_use, now)?;
     let id = mcp_server::random_hex(8)?;
     let token = mcp_server::random_hex(32)?;
+    let Some(dir) = tunnel::config_dir(&app) else {
+        return Err("No config folder to store the side-chat token in.".to_string());
+    };
+    crate::secret_store::save_trusted_chat_token(&dir, &id, &token)
+        .map_err(|e| format!("Could not store side-chat token securely: {e}"))?;
     let expires_at_epoch = expiry.duration_secs().map(|secs| now.saturating_add(secs));
     let session = TrustedChatSession {
         id,
@@ -1105,6 +1153,9 @@ pub fn options_revoke_trusted_chat(
     windowing::change_config(&app, |config| {
         config.computer_use.trusted_chats.retain(|s| s.id != id);
     });
+    if let Some(dir) = tunnel::config_dir(&app) {
+        crate::secret_store::delete_trusted_chat_token(&dir, &id);
+    }
     audit::record(
         "computer_use",
         "revoke_trusted_chat",
@@ -1363,6 +1414,22 @@ mod tests {
             !dialogs_src.contains("updater is not wired for Linux yet"),
             "dialogs.rs doc comment must reflect Linux updater wiring"
         );
+    }
+
+    #[test]
+    fn mcp_port_is_locked_while_cloud_connection_is_provisioned() {
+        let mut cfg = config::Config::default();
+        assert!(mcp_port_change_allowed(&cfg, 40000).is_ok());
+
+        cfg.tunnel_provisioned = true;
+        cfg.tunnel_hostname = Some("u-abc123.inventads.com".to_string());
+        assert!(mcp_port_change_allowed(&cfg, cfg.mcp_port).is_ok());
+        let err = mcp_port_change_allowed(&cfg, 40000)
+            .expect_err("changing mcp_port while cloud provisioned must fail");
+        assert!(err.contains("locked"));
+
+        cfg.tunnel_provisioned = false;
+        assert!(mcp_port_change_allowed(&cfg, 40000).is_ok());
     }
 
     #[test]

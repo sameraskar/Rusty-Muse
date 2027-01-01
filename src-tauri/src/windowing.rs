@@ -73,10 +73,29 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     crate::file_bridge::set_app_dirs(app_dirs);
     crate::computer_use::set_app_handle(app.clone());
 
-    let config = config::load(&config_file);
-    if !config_file.exists() {
+    let mut config = config::load(&config_file);
+    let mut needs_save = !config_file.exists();
+    if let Some(cfg_dir) = config_file.parent() {
+        let (dropped, resave) =
+            crate::secret_store::migrate_and_hydrate_trusted_chats(cfg_dir, &mut config);
+        if dropped > 0 {
+            log::warn!("dropped {dropped} unreadable or revoked trusted chat token(s) at startup");
+            crate::audit::record(
+                "computer_use",
+                "drop_trusted_chats",
+                "allowed",
+                &format!("{dropped} token(s)"),
+                "secret missing or unreadable",
+            );
+            needs_save = true;
+        }
+        if resave {
+            needs_save = true;
+        }
+    }
+    if needs_save {
         if let Err(error) = config::save(&config_file, &config) {
-            log::warn!("could not write the default config: {error}");
+            log::warn!("could not write the config: {error}");
         }
     }
 

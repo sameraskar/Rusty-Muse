@@ -51,6 +51,89 @@ pub fn delete(dir: &Path, name: &str) {
     let _ = std::fs::remove_file(secret_path(dir, name));
 }
 
+/// Safe secret-store key for a Trusted chat capability token. Only ASCII
+/// alphanumeric, `-`, and `_` characters are accepted so a hand-edited config
+/// cannot escape the config directory.
+pub fn trusted_chat_secret_name(id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(format!("trusted-chat-{trimmed}"))
+}
+
+pub fn save_trusted_chat_token(dir: &Path, id: &str, token: &str) -> std::io::Result<()> {
+    let Some(name) = trusted_chat_secret_name(id) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid trusted chat id",
+        ));
+    };
+    save(dir, &name, token)
+}
+
+pub fn load_trusted_chat_token(dir: &Path, id: &str) -> Option<String> {
+    let name = trusted_chat_secret_name(id)?;
+    load(dir, &name).filter(|t| !t.trim().is_empty())
+}
+
+pub fn delete_trusted_chat_token(dir: &Path, id: &str) {
+    if let Some(name) = trusted_chat_secret_name(id) {
+        delete(dir, &name);
+    }
+}
+
+/// Migrates any legacy plaintext Trusted chat tokens out of `config.json` into
+/// `secret_store` (DPAPI on Windows, `0600` on Linux), and hydrates sessions
+/// whose `token` field was omitted on disk. Returns `(dropped_count, resave_config)`.
+pub fn migrate_and_hydrate_trusted_chats(
+    dir: &Path,
+    config: &mut crate::config::Config,
+) -> (usize, bool) {
+    let mut dropped = 0usize;
+    let mut resave = false;
+    let mut kept = Vec::with_capacity(config.computer_use.trusted_chats.len());
+    let mut to_delete = Vec::new();
+    let in_trusted_chat = config.computer_use.level == crate::config::ComputerUseLevel::TrustedChat;
+
+    for mut session in config.computer_use.trusted_chats.drain(..) {
+        if !in_trusted_chat || trusted_chat_secret_name(&session.id).is_none() {
+            to_delete.push(session.id);
+            dropped += 1;
+            continue;
+        }
+        if !session.token.trim().is_empty() {
+            match save_trusted_chat_token(dir, &session.id, &session.token) {
+                Ok(()) => {
+                    resave = true;
+                    kept.push(session);
+                }
+                Err(error) => {
+                    log::warn!("could not migrate trusted chat token to secret store: {error}");
+                    to_delete.push(session.id);
+                    dropped += 1;
+                }
+            }
+        } else if let Some(tok) = load_trusted_chat_token(dir, &session.id) {
+            session.token = tok;
+            kept.push(session);
+        } else {
+            to_delete.push(session.id);
+            dropped += 1;
+        }
+    }
+    for id in to_delete {
+        delete_trusted_chat_token(dir, &id);
+    }
+    config.computer_use.trusted_chats = kept;
+    (dropped, resave)
+}
+
 /// Returns true when a non-empty secret file exists under `name` in `dir`,
 /// without reading or decrypting its contents (avoids per-snapshot DPAPI calls).
 pub fn exists(dir: &Path, name: &str) -> bool {
@@ -358,5 +441,61 @@ mod tests {
         assert!(old.is_err(), "old token must be rejected after rotation");
         let new = crate::mcp_server::authenticate_token(Some(&rotated), &rotated, &cfg, 0);
         assert!(new.is_ok(), "new token must be accepted after rotation");
+    }
+
+    #[test]
+    fn trusted_chat_tokens_migrate_into_secret_store_and_drop_if_unreadable() {
+        let dir = TempDir::new("trusted_chat_migration");
+        let cfg_path = dir.path().join("config.json");
+        let legacy_tok = "legacy-plaintext-side-chat-token-0123456789abcdef";
+        let mut cfg = Config::default();
+        cfg.computer_use.level = crate::config::ComputerUseLevel::TrustedChat;
+        cfg.computer_use.trusted_chats.push(crate::config::TrustedChatSession {
+            id: "chat-abc123".to_string(),
+            label: "Side".to_string(),
+            token: legacy_tok.to_string(),
+            expiry: crate::config::TrustedExpiry::Forever,
+            created_at_epoch: 100,
+            expires_at_epoch: None,
+        });
+
+        // Simulate legacy plaintext JSON on disk.
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&cfg).expect("serialize legacy"),
+        )
+        .expect("write legacy config");
+        let mut loaded = crate::config::load(&cfg_path);
+        let (dropped, resave) = migrate_and_hydrate_trusted_chats(dir.path(), &mut loaded);
+        assert_eq!(dropped, 0);
+        assert!(resave);
+        assert_eq!(loaded.computer_use.trusted_chats[0].token, legacy_tok);
+
+        // Re-save strips plaintext token from config.json.
+        crate::config::save(&cfg_path, &loaded).expect("resave redacted config");
+        let on_disk = std::fs::read_to_string(&cfg_path).expect("read config");
+        assert!(
+            !on_disk.contains(legacy_tok),
+            "config.json must not hold trusted chat token in plaintext after migration"
+        );
+
+        // Reload hydrates token from secret_store.
+        let mut reloaded = crate::config::load(&cfg_path);
+        assert_eq!(reloaded.computer_use.trusted_chats.len(), 1);
+        assert!(reloaded.computer_use.trusted_chats[0].token.is_empty());
+        let (dropped2, resave2) = migrate_and_hydrate_trusted_chats(dir.path(), &mut reloaded);
+        assert_eq!(dropped2, 0);
+        assert!(!resave2);
+        assert_eq!(reloaded.computer_use.trusted_chats[0].token, legacy_tok);
+
+        // Deleting or corrupting the secret drops the session fail-closed.
+        delete_trusted_chat_token(dir.path(), "chat-abc123");
+        let mut missing = crate::config::load(&cfg_path);
+        let (dropped3, _) = migrate_and_hydrate_trusted_chats(dir.path(), &mut missing);
+        assert_eq!(dropped3, 1);
+        assert!(missing.computer_use.trusted_chats.is_empty());
+
+        // Path-traversal id rejected.
+        assert!(trusted_chat_secret_name("../bridge-token").is_none());
     }
 }

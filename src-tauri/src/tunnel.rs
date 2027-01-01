@@ -1369,12 +1369,21 @@ pub fn validate_hostname(raw: &str) -> Result<String, String> {
     if host.len() > 253 {
         return Err("The hostname is longer than 253 characters.".to_string());
     }
-    if host.ends_with("trycloudflare.com") {
+    if host == "trycloudflare.com" || host.ends_with(".trycloudflare.com") {
         return Err("Use a hostname on your own domain, not trycloudflare.com.".to_string());
+    }
+    if host == "localhost" || host.ends_with(".localhost") {
+        return Err("Use a public domain name, not localhost.".to_string());
     }
     let labels: Vec<&str> = host.split('.').collect();
     if labels.len() < 2 {
         return Err("Enter a full hostname such as mcp.example.com.".to_string());
+    }
+    if labels
+        .last()
+        .is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err("Enter a domain name, not an IP address.".to_string());
     }
     for label in labels {
         if label.is_empty()
@@ -1445,6 +1454,31 @@ pub fn tunnel_mode(hostname: Option<&str>, has_token: bool) -> TunnelMode {
             hostname: hostname.to_string(),
         },
         _ => TunnelMode::Quick,
+    }
+}
+
+/// Resolves the tunnel mode for starting `cloudflared`. Fails closed when a
+/// named hostname is saved but its token file is missing or cannot be read or
+/// decrypted, so a corrupt/migrated secret never silently downgrades to a
+/// public quick tunnel.
+pub fn resolve_start_mode(
+    hostname: Option<&str>,
+    secret_exists: bool,
+    loaded_token: Option<&str>,
+) -> Result<TunnelMode, String> {
+    match (hostname, loaded_token) {
+        (Some(host), Some(secret)) if !secret.is_empty() => Ok(TunnelMode::Named {
+            hostname: host.to_string(),
+        }),
+        (Some(host), _) if secret_exists => Err(format!(
+            "Saved permanent connection secret for {host} could not be read or decrypted. \
+             Reconnect in Rusty Options to store a fresh secret."
+        )),
+        (Some(host), _) => Err(format!(
+            "Saved permanent connection hostname {host} is missing its stored secret. \
+             Reconnect or clear the saved connection in Rusty Options."
+        )),
+        (None, _) => Ok(TunnelMode::Quick),
     }
 }
 
@@ -1645,9 +1679,14 @@ fn start_and_monitor(
     token: &str,
 ) -> Result<(), String> {
     let hostname = app.state::<AppCore>().config_snapshot().tunnel_hostname;
-    let tunnel_token =
-        config_dir(app).and_then(|dir| crate::secret_store::load(&dir, TUNNEL_SECRET));
-    let kind = tunnel_mode(hostname.as_deref(), tunnel_token.is_some());
+    let dir = config_dir(app);
+    let secret_exists = dir
+        .as_deref()
+        .is_some_and(|d| crate::secret_store::exists(d, TUNNEL_SECRET));
+    let tunnel_token = dir
+        .as_deref()
+        .and_then(|d| crate::secret_store::load(d, TUNNEL_SECRET));
+    let kind = resolve_start_mode(hostname.as_deref(), secret_exists, tunnel_token.as_deref())?;
     let (starting, named_url, endpoint_note) = match &kind {
         TunnelMode::Named { hostname } => (
             format!("Starting Cloudflare named tunnel for {hostname}..."),
@@ -2135,6 +2174,12 @@ mod tests {
             too_long.as_str(),
             "under_score.example.com",
             "abc.trycloudflare.com",
+            "trycloudflare.com",
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "0.0.0.0",
+            "api.localhost",
             "mcp .example.com",
             "mcp.exa\tmple.com",
         ];
@@ -2144,6 +2189,27 @@ mod tests {
                 "hostname {raw:?} must be rejected"
             );
         }
+        assert_eq!(
+            validate_hostname("mytrycloudflare.com"),
+            Ok("mytrycloudflare.com".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_start_mode_fails_closed_when_saved_hostname_secret_is_unreadable() {
+        assert_eq!(resolve_start_mode(None, false, None), Ok(TunnelMode::Quick));
+        assert_eq!(
+            resolve_start_mode(Some("u-abc.inventads.com"), true, Some("tok")),
+            Ok(TunnelMode::Named {
+                hostname: "u-abc.inventads.com".to_string()
+            })
+        );
+        let corrupt = resolve_start_mode(Some("u-abc.inventads.com"), true, None)
+            .expect_err("corrupt secret must fail closed");
+        assert!(corrupt.contains("could not be read or decrypted"));
+        let missing = resolve_start_mode(Some("u-abc.inventads.com"), false, None)
+            .expect_err("missing secret must fail closed");
+        assert!(missing.contains("missing its stored secret"));
     }
 
     #[test]

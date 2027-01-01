@@ -1867,7 +1867,10 @@ fn spawn_tracked_command(
                 arg_list,
                 wd
             );
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let output = Command::new("powershell.exe")
+                .creation_flags(CREATE_NO_WINDOW)
                 .args(["-NoProfile", "-Command", &script])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())

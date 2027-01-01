@@ -1081,18 +1081,7 @@ pub fn call_tool_with_live_config(
                     .map_err(|e| format!("atomic write failed: {e}"))?;
                 data.len() as u64
             } else {
-                if let Ok(meta) = fs::symlink_metadata(&verified) {
-                    if is_symlink_or_reparse(&meta) {
-                        return Err("refusing to open symlink target directly".to_string());
-                    }
-                }
-                let mut file = OpenOptions::new()
-                    .create(true)
-                    .read(true)
-                    .write(true)
-                    .truncate(false)
-                    .open(&verified)
-                    .map_err(|e| format!("open for chunk write failed: {e}"))?;
+                let mut file = open_chunk_write_nofollow(&verified)?;
                 file.seek(SeekFrom::Start(offset))
                     .map_err(|e| format!("seek failed: {e}"))?;
                 file.write_all(&data)
@@ -1124,6 +1113,49 @@ pub fn call_tool_with_live_config(
         }
         _ => Err(format!("unknown file bridge tool: {name}")),
     }
+}
+
+/// Opens `path` for chunked read/write without following a symlink or Windows
+/// reparse point (closing the metadata-then-open TOCTOU window).
+fn open_chunk_write_nofollow(path: &Path) -> Result<fs::File, String> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true).truncate(false);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NOFOLLOW: i32 = 0o400000;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NOFOLLOW: i32 = 0o100000;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path).map_err(|e| {
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if is_symlink_or_reparse(&meta) {
+                return "refusing to open symlink target directly".to_string();
+            }
+        }
+        format!("open for chunk write failed: {e}")
+    })?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("metadata check on opened chunk target failed: {e}"))?;
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
+        return Err("refusing to open symlink target directly".to_string());
+    }
+    Ok(file)
 }
 
 /// Creates a temporary directory outside denied grant markers (such as
@@ -1996,6 +2028,29 @@ mod tests {
             res2.is_err(),
             "ancestor-symlinked grant must fail closed at runtime: {res2:?}"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn chunk_write_nofollow_refuses_symlink_and_allows_regular_file() {
+        let base = safe_test_dir("chunk-nofollow");
+        let regular = base.join("regular.txt");
+        let mut f = open_chunk_write_nofollow(&regular).expect("open regular file");
+        f.write_all(b"ok").expect("write regular file");
+        drop(f);
+        assert_eq!(fs::read(&regular).expect("read regular"), b"ok");
+
+        #[cfg(unix)]
+        {
+            let target = base.join("outside.txt");
+            let link = base.join("planted.txt");
+            fs::write(&target, "secret").expect("write target");
+            std::os::unix::fs::symlink(&target, &link).expect("plant symlink");
+            assert!(
+                open_chunk_write_nofollow(&link).is_err(),
+                "O_NOFOLLOW must refuse symlink target on chunk write"
+            );
+        }
         let _ = fs::remove_dir_all(&base);
     }
 }

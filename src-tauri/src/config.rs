@@ -435,7 +435,7 @@ impl Config {
             .retain(|entry| !entry.trim().is_empty());
         self.computer_use
             .trusted_chats
-            .retain(|entry| !entry.id.trim().is_empty() && !entry.token.trim().is_empty());
+            .retain(|entry| !entry.id.trim().is_empty());
         if self
             .tunnel_reconnect_pending
             .as_deref()
@@ -533,7 +533,13 @@ pub fn save(path: &Path, config: &Config) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(config).map_err(std::io::Error::other)?;
+    // Trusted chat capability tokens live in secret_store (DPAPI on Windows,
+    // 0600 on Linux) and are never written in plaintext to config.json.
+    let mut persisted = config.clone();
+    for session in &mut persisted.computer_use.trusted_chats {
+        session.token.clear();
+    }
+    let text = serde_json::to_string_pretty(&persisted).map_err(std::io::Error::other)?;
     write_atomically(path, &format!("{text}\n"))
 }
 
